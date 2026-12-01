@@ -203,20 +203,26 @@ class SettleIslandService : NotificationListenerService() {
 
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
-    fun setScreenRec(active: Boolean) {
-        handler.post { view?.setScreenRecording(active) }
+    }
+    }
+    }
     }
 
-    fun setCast(active: Boolean, target: String = "") {
-        handler.post { view?.setCastSession(active, target) }
-    }
 
     fun showOtp(app: String, code: String) {
-        handler.post { view?.showOtpCode(app, code) }
+        h.post { island?.showOtpCode(app, code) }
     }
 
     fun updateLiveActivity(t: String, sub: String, badge: String) {
-        handler.post { view?.setLiveActivity(t, sub, badge) }
+        h.post { island?.setLiveActivity(t, sub, badge) }
+    }
+
+    fun setScreenRec(active: Boolean) {
+        h.post { island?.setScreenRecording(active) }
+    }
+
+    fun setCast(active: Boolean, target: String = "") {
+        h.post { island?.setCastSession(active, target) }
     }
 
     override fun onDestroy() { cleanup(); super.onDestroy() }

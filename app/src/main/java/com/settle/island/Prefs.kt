@@ -27,60 +27,6 @@ object Prefs {
         }
     }
 
-    fun applyPreset(c: android.content.Context, presetKey: String) {
-        val e = sp(c).edit()
-        when (presetKey) {
-            "oled" -> {
-                e.putString("bg", "black")
-                    .putString("accent", "white")
-                    .putFloat("glow", 0.35f)
-                    .putBoolean("movingGradient", false)
-                    .putBoolean("borderBeam", false)
-                    .putString("notifParticles", "off")
-                    .putBoolean("waveProgress", false)
-            }
-            "neon" -> {
-                e.putString("bg", "neon")
-                    .putString("accent", "violet")
-                    .putFloat("glow", 1.0f)
-                    .putBoolean("movingGradient", true)
-                    .putBoolean("borderBeam", true)
-                    .putString("notifParticles", "sparks")
-                    .putString("sparkColor", "violet")
-                    .putBoolean("waveProgress", true)
-            }
-            "album" -> {
-                e.putString("bg", "art")
-                    .putString("accent", "art")
-                    .putFloat("glow", 0.85f)
-                    .putBoolean("movingGradient", false)
-                    .putBoolean("borderBeam", false)
-                    .putString("notifParticles", "sparks")
-                    .putString("sparkColor", "accent")
-                    .putBoolean("waveProgress", true)
-            }
-            "glass" -> {
-                e.putString("bg", "glass")
-                    .putString("accent", "sky")
-                    .putFloat("glow", 0.70f)
-                    .putBoolean("movingGradient", false)
-                    .putBoolean("borderBeam", true)
-                    .putString("notifParticles", "stars")
-                    .putBoolean("waveProgress", true)
-            }
-            "rgb" -> {
-                e.putString("bg", "black")
-                    .putString("accent", "crimson")
-                    .putFloat("glow", 1.0f)
-                    .putBoolean("movingGradient", true)
-                    .putBoolean("borderBeam", true)
-                    .putString("notifParticles", "pixel_boom")
-                    .putBoolean("waveProgress", true)
-            }
-        }
-        e.apply()
-    }
-
     val SPARK_COLORS = listOf(
         "accent" to "Theme Accent",
         "gold" to "Gold",
@@ -140,7 +86,6 @@ object Prefs {
         val particleTriggers: String = "all",
         val smartOtp: Boolean = true,
         val liveDeliveries: Boolean = true,
-        val hideLandscape: Boolean = true,
         val lockDimMode: Boolean = true,
         val clipboardPocket: Boolean = true,
         val screenRecCast: Boolean = true,
