@@ -208,7 +208,9 @@ class SettleIslandService : NotificationListenerService() {
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
-        instance = null cleanup(); super.onDestroy() }
+        instance = null
+        cleanup()
+    }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         refresh()
