@@ -2,6 +2,7 @@ package com.settle.island
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -25,10 +26,13 @@ class SettleIslandService : NotificationListenerService() {
     private lateinit var wm: WindowManager
     private lateinit var msm: MediaSessionManager
     private lateinit var cn: ComponentName
+    private lateinit var lp: LP
+    private lateinit var cfg: Prefs.Cfg
     private var island: IslandView? = null
     private var ctl: MediaController? = null
     private var viz: Visualizer? = null
     private var vizTried = false
+    private var pausedHide = false
 
     private val cb = object : MediaController.Callback() {
         override fun onMetadataChanged(m: MediaMetadata?) = meta(m)
@@ -36,6 +40,8 @@ class SettleIslandService : NotificationListenerService() {
         override fun onSessionDestroyed() = pick()
     }
     private val sessionsCb = MediaSessionManager.OnActiveSessionsChangedListener { pick(it) }
+    private val spl = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> applyCfg() }
+    private val hideRun = Runnable { pausedHide = true; refresh() }
     private val loop = object : Runnable {
         override fun run() { start(); startViz(); h.postDelayed(this, 3000) }
     }
@@ -49,6 +55,7 @@ class SettleIslandService : NotificationListenerService() {
         wm = getSystemService(WindowManager::class.java)
         msm = getSystemService(MediaSessionManager::class.java)
         cn = ComponentName(this, SettleIslandService::class.java)
+        cfg = Prefs.read(this)
         val v = IslandView(this).apply {
             visibility = View.GONE
             onAction = { a ->
@@ -56,24 +63,55 @@ class SettleIslandService : NotificationListenerService() {
                 when (a) {
                     "prev" -> t?.skipToPrevious()
                     "next" -> t?.skipToNext()
+                    "open" -> try { ctl?.sessionActivity?.send() } catch (_: Exception) {}
                     else -> if (ctl?.playbackState?.state == PlaybackState.STATE_PLAYING) t?.pause() else t?.play()
                 }
             }
             onSeek = { ctl?.transportControls?.seekTo(it) }
         }
-        val lp = LP(
+        lp = LP(
             LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_APPLICATION_OVERLAY,
             LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCH_MODAL or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (8 * resources.displayMetrics.density).toInt()
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+        place()
         wm.addView(v, lp)
         island = v
+        v.cfg = cfg
+        Prefs.sp(this).registerOnSharedPreferenceChangeListener(spl)
         msm.addOnActiveSessionsChangedListener(sessionsCb, cn)
         pick(msm.getActiveSessions(cn))
+        if (cfg.preview) v.setDemo(true)
+        refresh()
+    }
+
+    private fun place() {
+        val d = resources.displayMetrics.density
+        lp.x = (cfg.x * d).toInt()
+        lp.y = if (cfg.shape.attached) 0 else (cfg.y * d).toInt()
+    }
+
+    private fun applyCfg() {
+        val v = island ?: return
+        val old = cfg
+        cfg = Prefs.read(this)
+        v.cfg = cfg
+        place()
+        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+        if (cfg.preview != old.preview) {
+            if (cfg.preview) v.setDemo(true) else { v.setDemo(false); meta(ctl?.metadata); state(ctl?.playbackState) }
+        }
+        refresh()
+    }
+
+    private fun refresh() {
+        val v = island ?: return
+        val playing = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING
+        val show = cfg.enabled && (cfg.preview || (ctl != null && !pausedHide && (playing || cfg.showPaused)))
+        v.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     private fun pick(l: List<MediaController>? = null) {
@@ -83,13 +121,15 @@ class SettleIslandService : NotificationListenerService() {
         if (n?.sessionToken == ctl?.sessionToken) return
         ctl?.unregisterCallback(cb)
         ctl = n
-        if (n == null) { island?.visibility = View.GONE; return }
+        pausedHide = false
+        if (n == null) { refresh(); return }
         n.registerCallback(cb)
         meta(n.metadata); state(n.playbackState)
-        island?.visibility = View.VISIBLE
+        refresh()
     }
 
     private fun meta(m: MediaMetadata?) {
+        if (cfg.preview) return
         val art: Bitmap? = m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
         island?.setTrack(
@@ -100,8 +140,14 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     private fun state(s: PlaybackState?) {
-        island?.setPlayback(s)
-        if (s?.state != PlaybackState.STATE_PLAYING) pick()
+        if (!cfg.preview) island?.setPlayback(s)
+        h.removeCallbacks(hideRun)
+        if (s?.state == PlaybackState.STATE_PLAYING) pausedHide = false
+        else {
+            if (cfg.hideAfter > 0) h.postDelayed(hideRun, cfg.hideAfter * 1000L)
+            pick()
+        }
+        refresh()
     }
 
     private fun startViz() {
@@ -117,15 +163,16 @@ class SettleIslandService : NotificationListenerService() {
                 }, Visualizer.getMaxCaptureRate() / 2, false, true)
                 enabled = true
             }
-        } catch (_: Exception) { /* falls back to the built-in animated bars */ }
+        } catch (_: Exception) { /* falls back to the built-in animated visuals */ }
     }
 
     private fun cleanup() {
-        h.removeCallbacks(loop)
+        h.removeCallbacks(loop); h.removeCallbacks(hideRun)
         try { viz?.release() } catch (_: Exception) {}
         viz = null; vizTried = false
         ctl?.unregisterCallback(cb); ctl = null
         if (island != null) {
+            try { Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(spl) } catch (_: Exception) {}
             try { msm.removeOnActiveSessionsChangedListener(sessionsCb) } catch (_: Exception) {}
             try { wm.removeView(island) } catch (_: Exception) {}
             island = null
