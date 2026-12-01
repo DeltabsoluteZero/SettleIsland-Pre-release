@@ -1,7 +1,12 @@
-name: Build APK
+name: Build & Release APK
 on:
   push:
+    branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,8 +21,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
-      - run: gradle assembleDebug
+      - name: Build Signed APK
+        run: |
+          gradle assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk SettleIsland-v2.0.${{ github.run_number }}.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: SettleIsland-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: SettleIsland-v2.0.${{ github.run_number }}
+          path: SettleIsland-v2.0.${{ github.run_number }}.apk
+      - name: Publish OTA Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.${{ github.run_number }}
+          name: SettleIsland v2.0.${{ github.run_number }}
+          body: Automated build #${{ github.run_number }} (${{ github.sha }})
+          files: SettleIsland-v2.0.${{ github.run_number }}.apk
