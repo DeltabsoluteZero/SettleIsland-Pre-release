@@ -553,8 +553,11 @@ class MainActivity : ComponentActivity() {
         val (bg, setBg) = str("bg", "transparent")
         val (glow, setGlow) = flt("glow", 100f)
         val (movingGradient, setMovingGradient) = bool("movingGradient", true)
+        val (borderBeam, setBorderBeam) = bool("borderBeam", false)
+        val (showAlbumArt, setShowAlbumArt) = bool("showAlbumArt", true)
         val (spinArt, setSpinArt) = bool("spinArt", false)
         val (showVizCompact, setShowVizCompact) = bool("showVizCompact", true)
+        val (perAppProfiles, setPerAppProfiles) = bool("perAppProfiles", true)
         val (autoDimNight, setAutoDimNight) = bool("autoDimNight", true)
         val (burnInShift, setBurnInShift) = bool("burnInShift", true)
 
@@ -599,10 +602,15 @@ class MainActivity : ComponentActivity() {
             SliderRow("Visualizer sensitivity", vizGain, 50f..200f, "%", setVizGain)
             Text("Accent color", style = MaterialTheme.typography.labelLarge)
             AccentChips(accent, setAccent)
-            SwitchRow("Moving gradient color", "Smoothly shifts dual-tone gradient colors across the island", movingGradient, setMovingGradient)
+            SwitchRow("Moving gradient color", "Diagonal Left to Bottom-Right flowing gradient", movingGradient, setMovingGradient)
+            SwitchRow("Orbiting border beam", "Animated comet light trail orbiting around the pill border", borderBeam, setBorderBeam)
             SliderRow("Border glow intensity", glow, 0f..150f, "%", setGlow)
-            SwitchRow("Spinning vinyl art", "Rotates album cover like a disc while playing", spinArt, setSpinArt)
+            SwitchRow("Show album art cover", "Display album artwork thumbnail inside the island", showAlbumArt, setShowAlbumArt)
+            if (showAlbumArt) {
+                SwitchRow("Spinning vinyl art", "Rotates album cover like a disc while playing", spinArt, setSpinArt)
+            }
             SwitchRow("Compact visualizer", "Show mini equalizer when island is collapsed", showVizCompact, setShowVizCompact)
+            SwitchRow("Per-app color profiles", "Auto-adapt accent colors for Spotify, YouTube & SoundCloud", perAppProfiles, setPerAppProfiles)
             SwitchRow("Night & battery auto-dim", "Softens glow brightness in dark mode or battery saver", autoDimNight, setAutoDimNight)
             SwitchRow("AMOLED burn-in shift", "Subtle 1px periodic shift to protect OLED displays", burnInShift, setBurnInShift)
         }
@@ -658,7 +666,11 @@ class MainActivity : ComponentActivity() {
     @Composable private fun TelemetryAndNotifCard() {
         val (showDeviceBadge, setShowDeviceBadge) = bool("showDeviceBadge", true)
         val (showFpsPill, setShowFpsPill) = bool("showFpsPill", false)
+        val (showNetSpeed, setShowNetSpeed) = bool("showNetSpeed", false)
         val (showBattery, setShowBattery) = bool("showBattery", true)
+        val (privacyDots, setPrivacyDots) = bool("privacyDots", true)
+        val (flashlightPill, setFlashlightPill) = bool("flashlightPill", true)
+        val (builtInTimer, setBuiltInTimer) = bool("builtInTimer", true)
         val (systemPills, setSystemPills) = bool("systemPills", true)
         val (chronometerPill, setChronometerPill) = bool("chronometerPill", true)
         val (navAndCallPills, setNavAndCallPills) = bool("navAndCallPills", true)
@@ -666,13 +678,17 @@ class MainActivity : ComponentActivity() {
         val (notifDuration, setNotifDuration) = flt("notifDuration", 4f)
         val mutedCount = remember(resetTick) { (sp.getStringSet("blockedApps", emptySet()) ?: emptySet()).size }
 
-        Section("Live Activities, Device & Alerts") {
+        Section("Live Activities, Telemetry & Alerts") {
             SwitchRow("Listening device, codec & earbud %", "Show Bluetooth/Headphones, codec, headset battery & volume", showDeviceBadge, setShowDeviceBadge)
             SwitchRow("Live FPS tracker", "Show real-time screen FPS in island (even when idle)", showFpsPill, setShowFpsPill)
+            SwitchRow("Live network speed", "Show real-time download/upload speed (↓KB/s or MB/s)", showNetSpeed, setShowNetSpeed)
             SwitchRow("Phone battery percentage", "Display phone battery % next to audio output", showBattery, setShowBattery)
+            SwitchRow("Mic & camera privacy dots", "Show green/orange indicator dot when camera or mic is active", privacyDots, setPrivacyDots)
+            SwitchRow("Flashlight toggle pill", "Pop a quick Turn-Off pill whenever the torch is turned on", flashlightPill, setFlashlightPill)
+            SwitchRow("Built-in focus stopwatch", "Tap the idle island to start/pause a focus timer", builtInTimer, setBuiltInTimer)
             SwitchRow("Turn-by-turn navigation & calls", "Show Google Maps/Waze directions and active call timers", navAndCallPills, setNavAndCallPills)
             SwitchRow("Charging & ringer alerts", "Pop open a pill on charger plug-in or silent/vibrate switch", systemPills, setSystemPills)
-            SwitchRow("Timers, download ring & split pill", "Show Clock timers, download progress & dual-activity split bubble", chronometerPill, setChronometerPill)
+            SwitchRow("Timers, download ring & split pill", "Show Clock timers, download progress & liquid split bubble", chronometerPill, setChronometerPill)
             SwitchRow("Incoming notifications", "Pop open a banner with quick actions & inline reply", notifEnabled, setNotifEnabled)
             if (notifEnabled) {
                 SliderRow("Notification duration", notifDuration, 2f..10f, "s", setNotifDuration)
@@ -750,13 +766,13 @@ class MainActivity : ComponentActivity() {
     @Composable private fun GestureCard() {
         Section("Gestures & Shortcuts") {
             Text(
-                "• Tap pill: expand or collapse\n" +
+                "• Tap pill: expand/collapse (or start/pause focus stopwatch when idle)\n" +
                 "• Drag progress bar: scrub to any part of the song\n" +
                 "• Double-tap left / right in card: seek -10s / +10s\n" +
                 "• Drag vertically on right edge: adjust media volume\n" +
                 "• Tap ≡ button in expanded player: toggle lyrics / track info drawer\n" +
                 "• Tap top-right app icon badge: switch active media player\n" +
-                "• Swipe left / right: next or previous track\n" +
+                "• Swipe left / right: next/previous track (or reset focus stopwatch)\n" +
                 "• Tap Reply chip on message: inline quick-reply without leaving app\n" +
                 "• Quick Settings tile: toggle SettleIsland from status bar",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -29,9 +29,11 @@ private class SpringInterp(private val zeta: Float = .72f, private val w0: Float
 }
 
 /**
- * The island. Handles Media playback, Dual-Activity Split Pill, Turn-by-Turn Navigation,
- * Active/Incoming Call pill, Lyrics/Queue drawer, BT Headset Battery, Drag-to-Position overlay,
- * OLED Burn-In shift, and Night Auto-Dim.
+ * The island. Features:
+ * - Left-to-bottom-right diagonal moving gradient color + toggleable album cover art
+ * - Fluid liquid metaball split secondary bubble & orbiting border-beam comet
+ * - Live network speed, mic/camera privacy dots, flashlight toggle pill, built-in stopwatch/focus timer
+ * - Turn-by-turn navigation, active call pill, lyrics drawer, BT earbud battery, drag-to-position
  */
 class IslandView(ctx: Context) : View(ctx) {
     var onAction: (String) -> Unit = {}
@@ -41,6 +43,7 @@ class IslandView(ctx: Context) : View(ctx) {
     var onNotifTap: () -> Unit = {}
     var onNotifAction: (Int) -> Unit = {}
     var onNotifReply: (Int) -> Unit = {}
+    var onToggleTorchOff: () -> Unit = {}
     var onDragPosition: (Float, Float) -> Unit = { _, _ -> }
     var onPinchScale: (Float) -> Unit = {}
 
@@ -76,13 +79,14 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun hasSplitBubble(): Boolean {
         val primaryPlaying = playing || demo
-        val secondaryActive = hasActiveTimer || hasDownloadProgress
-        return primaryPlaying && secondaryActive && !notifActive && !sysAlertActive && !navActive && !callActive && !cfg.dragMode
+        val secondaryActive = hasActiveTimer || hasDownloadProgress || localStopwatchRunning
+        return primaryPlaying && secondaryActive && !notifActive && !sysAlertActive && !navActive && !callActive && !torchActive && !cfg.dragMode
     }
 
     private fun wC(): Float {
         val fpsExtra = if (cfg.showFpsPill && !hasGap()) 34f else 0f
-        val base = if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw + fpsExtra
+        val netExtra = if (cfg.showNetSpeed && !hasGap()) 44f else 0f
+        val base = if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw + fpsExtra + netExtra
         return min(dp(base), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
     }
     private fun hC() = dp(cfg.shape.ch)
@@ -95,12 +99,13 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         callActive -> dp(136f) + off()
         navActive -> dp(116f) + off()
+        torchActive -> dp(92f) + off()
         sysAlertActive -> dp(86f) + off()
         else -> dp(196f) + off()
     }
     private fun bodyW() = min(lerp(wC(), wE(), k), width.toFloat())
     private fun bodyH() = min(lerp(hC(), hE(), k), height.toFloat())
-    private fun splitExtraW(): Float = if (hasSplitBubble()) (hC() + dp(8f)) * (1f - k) else 0f
+    private fun splitExtraW(): Float = if (hasSplitBubble()) (hC() + dp(10f)) * (1f - k) else 0f
     private fun bodyLeft() = (width - (bodyW() + splitExtraW())) / 2f
 
     // Media state
@@ -108,19 +113,28 @@ class IslandView(ctx: Context) : View(ctx) {
     private var art: Bitmap? = null; private var prevArt: Bitmap? = null; private var artT = 1f
     private var artAccent = Color.rgb(124, 92, 255)
     private var artAccent2 = Color.rgb(61, 220, 151)
-    private var playerAppName = ""; private var playerAppIcon: Bitmap? = null; private var playerCount = 1
+    private var playerAppName = ""; private var playerPkg = ""; private var playerAppIcon: Bitmap? = null; private var playerCount = 1
     private var playing = false; private var optimisticUntil = 0L; private var seekLockUntil = 0L
     private var duration = 0L; private var demo = false; private var demoIdx = 0
     private var basePos = 0L; private var baseTime = 0L; private var speed = 1f
     private var lyricsDrawerOpen = false
     private var liveLyricLine = ""
 
-    // Device & FPS telemetry
+    // Device, FPS, Network & Privacy telemetry
     private var deviceName = "Speaker"; private var deviceKind = "speaker"; private var deviceCodec = ""
     private var btDeviceBat = -1
     private var volumePct = 80; private var batteryPct = 100; private var charging = false
     private var currentFps = 60
     private var fpsFrames = 0; private var fpsWindowStart = 0L; private var fpsRunning = false
+    private var netSpeedLabel = "0 KB/s"
+    var micInUse = false; private set
+    var camInUse = false; private set
+    var torchActive = false; private set
+
+    // Built-in focus stopwatch/timer
+    var localStopwatchRunning = false; private set
+    private var localStopwatchStartMs = 0L
+    private var localStopwatchAccumMs = 0L
 
     // System hardware alert state (charging, ringer, battery low)
     var sysAlertActive = false; private set
@@ -136,7 +150,6 @@ class IslandView(ctx: Context) : View(ctx) {
     // Turn-by-turn navigation state
     var navActive = false; private set
     private var navDistance = ""; private var navStreet = ""; private var navDir = "straight"
-    private var navIcon: Bitmap? = null
 
     // Incoming / active call state
     var callActive = false; private set
@@ -197,10 +210,10 @@ class IslandView(ctx: Context) : View(ctx) {
     private val agcPeak = FloatArray(4) { 28f }
     private val bars = FloatArray(4); private var bass = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
-    private val clip = Path(); private val edge = Path(); private val icon = Path()
+    private val clip = Path(); private val edge = Path(); private val icon = Path(); private val gooPath = Path()
     private val gradMatrix = Matrix()
-    private val collapse = Runnable { if (!demo && !notifActive && !sysAlertActive && !cfg.dragMode) setExpanded(false) }
-    private val pendingSingleBodyTap = Runnable { if (expanded && !demo && !notifActive && !sysAlertActive && !cfg.dragMode) setExpanded(false) }
+    private val collapse = Runnable { if (!demo && !notifActive && !sysAlertActive && !torchActive && !cfg.dragMode) setExpanded(false) }
+    private val pendingSingleBodyTap = Runnable { if (expanded && !demo && !notifActive && !sysAlertActive && !torchActive && !cfg.dragMode) setExpanded(false) }
     private var x0 = 0f; private var y0 = 0f; private var longFired = false; private var zone = Z_BODY
     private var lastBodyTapMs = 0L; private var lastBodyTapX = 0f; private var lastBodyTapY = 0f
     private val longPress = Runnable { longFired = true; buzz(); onAction("open") }
@@ -312,6 +325,14 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun accents(): Pair<Int, Int> {
+        if (cfg.perAppProfiles && cfg.accent == "art" && playerPkg.isNotEmpty()) {
+            when {
+                playerPkg.contains("spotify") -> return 0xFF1ED760.toInt() to 0xFF1DB954.toInt()
+                playerPkg.contains("youtube") -> return 0xFFFF0033.toInt() to 0xFFFF6B6B.toInt()
+                playerPkg.contains("soundcloud") -> return 0xFFFF5500.toInt() to 0xFFFF9E44.toInt()
+                playerPkg.contains("apple.android.music") -> return 0xFFFA243C.toInt() to 0xFFFF758F.toInt()
+            }
+        }
         if (cfg.accent == "art") return artAccent to artAccent2
         val primary = when (cfg.accent) {
             "violet" -> 0xFF7C5CFF.toInt()
@@ -386,6 +407,10 @@ class IslandView(ctx: Context) : View(ctx) {
         return fmt(diff)
     }
 
+    private fun localStopwatchMs(): Long {
+        return localStopwatchAccumMs + if (localStopwatchRunning) max(0L, SystemClock.elapsedRealtime() - localStopwatchStartMs) else 0L
+    }
+
     // ---- public updates from service --------------------------------------------------------
     fun setDeviceTelemetry(route: DeviceTelemetry.AudioRoute, bat: Pair<Int, Boolean>) {
         deviceName = route.name
@@ -398,8 +423,35 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    fun setPlayerMeta(appName: String, appIcon: Bitmap?, count: Int = 1) {
+    fun setNetworkSpeed(label: String) {
+        netSpeedLabel = label
+        if (cfg.showNetSpeed) invalidate()
+    }
+
+    fun setPrivacyIndicators(mic: Boolean, cam: Boolean) {
+        if (micInUse != mic || camInUse != cam) {
+            micInUse = mic
+            camInUse = cam
+            requestLayout()
+            invalidate()
+        }
+    }
+
+    fun setTorchState(on: Boolean) {
+        if (torchActive == on) return
+        torchActive = on
+        if (on && cfg.flashlightPill) {
+            setExpanded(true)
+        } else if (!on && expanded && !demo && !notifActive && !callActive && !sysAlertActive) {
+            setExpanded(false)
+        }
+        requestLayout()
+        invalidate()
+    }
+
+    fun setPlayerMeta(appName: String, pkg: String, appIcon: Bitmap?, count: Int = 1) {
         playerAppName = appName
+        playerPkg = pkg
         playerAppIcon = appIcon
         playerCount = count.coerceAtLeast(1)
         invalidate()
@@ -410,11 +462,10 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    fun setNavigation(distance: String, street: String, dir: String, iconBmp: Bitmap?) {
+    fun setNavigation(distance: String, street: String, dir: String) {
         navDistance = distance
         navStreet = street
         navDir = dir
-        navIcon = iconBmp
         navActive = true
         requestLayout()
         invalidate()
@@ -556,7 +607,7 @@ class IslandView(ctx: Context) : View(ctx) {
         if (changed) liveLyricLine = ""
         title = t; artist = a; albumName = album; art = bmp; duration = dur
         bmp?.let { extractDualAccent(it) }
-        if (changed && cfg.peek && !notifActive && !sysAlertActive && !callActive && !cfg.dragMode) peek()
+        if (changed && cfg.peek && !notifActive && !sysAlertActive && !callActive && !torchActive && !cfg.dragMode) peek()
         invalidate()
     }
 
@@ -578,7 +629,6 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    /** Interactive demo mode so the island can be lined up and all controls tested without music playing. */
     fun setDemo(on: Boolean) {
         demo = on
         if (on) {
@@ -598,26 +648,8 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     fun setDragAlignmentMode(on: Boolean) {
-        if (on) {
-            setExpanded(false)
-        }
+        if (on) setExpanded(false)
         requestLayout()
-        invalidate()
-    }
-
-    private fun loadDemoTrack(idx: Int) {
-        val (t, a, dur) = DEMO_TRACKS[idx]
-        title = t; artist = a; albumName = "SettleIsland Demo"; art = null; duration = dur
-        playing = true; basePos = 0L; baseTime = SystemClock.elapsedRealtime(); speed = 1f
-        val demoAccents = listOf(
-            Color.rgb(124, 92, 255) to Color.rgb(61, 220, 151),
-            Color.rgb(61, 220, 151) to Color.rgb(77, 171, 247),
-            Color.rgb(77, 171, 247) to Color.rgb(255, 107, 107)
-        )
-        val pair = demoAccents[idx % demoAccents.size]
-        artAccent = pair.first
-        artAccent2 = pair.second
-        popButton()
         invalidate()
     }
 
@@ -658,6 +690,22 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     }
 
+    private fun loadDemoTrack(idx: Int) {
+        val (t, a, dur) = DEMO_TRACKS[idx]
+        title = t; artist = a; albumName = "SettleIsland Demo"; art = null; duration = dur
+        playing = true; basePos = 0L; baseTime = SystemClock.elapsedRealtime(); speed = 1f
+        val demoAccents = listOf(
+            Color.rgb(124, 92, 255) to Color.rgb(61, 220, 151),
+            Color.rgb(61, 220, 151) to Color.rgb(77, 171, 247),
+            Color.rgb(77, 171, 247) to Color.rgb(255, 107, 107)
+        )
+        val pair = demoAccents[idx % demoAccents.size]
+        artAccent = pair.first
+        artAccent2 = pair.second
+        popButton()
+        invalidate()
+    }
+
     // ---- animation ---------------------------------------------------------------------------
     private fun setExpanded(e: Boolean) {
         if (expanded == e) return
@@ -687,7 +735,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun peek() { setExpanded(true); removeCallbacks(collapse); postDelayed(collapse, cfg.collapse * 1000L) }
     private fun scheduleCollapse() {
         removeCallbacks(collapse)
-        if (expanded && !demo && !notifActive && !sysAlertActive && !callActive && !cfg.dragMode) postDelayed(collapse, cfg.collapse * 1000L)
+        if (expanded && !demo && !notifActive && !sysAlertActive && !callActive && !torchActive && !cfg.dragMode) postDelayed(collapse, cfg.collapse * 1000L)
     }
 
     private fun pressTo(v: Float) {
@@ -738,14 +786,14 @@ class IslandView(ctx: Context) : View(ctx) {
     override fun onMeasure(w: Int, h: Int) {
         if (big) setMeasuredDimension((wE() + dp(16f)).roundToInt(), (hE() + dp(16f)).roundToInt())
         else {
-            val splitPad = if (hasSplitBubble()) (hC() + dp(10f)).roundToInt() else 0
+            val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
             setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f)).roundToInt())
         }
     }
 
     // ---- touch: drag-to-position, zones, scrubbing, double-tap seek, volume drag ------------
     private fun zoneAt(x: Float, y: Float): Int {
-        if (!expanded || notifActive || sysAlertActive || callActive || navActive) return Z_BODY
+        if (!expanded || notifActive || sysAlertActive || callActive || navActive || torchActive) return Z_BODY
         val o = off()
         val localX = x - bodyLeft()
         val hasPlayerBadge = playerAppIcon != null || playerAppName.isNotEmpty()
@@ -755,7 +803,7 @@ class IslandView(ctx: Context) : View(ctx) {
             !lyricsDrawerOpen && y in (o + dp(76f))..(o + dp(125f)) && duration > 0 -> Z_BAR
             y in o..(o + dp(44f)) && localX in (bodyW() - dp(44f) - playerReserve)..(bodyW() - playerReserve - dp(6f)) -> Z_LYRICS_BTN
             hasPlayerBadge && y in o..(o + dp(44f)) && localX >= bodyW() - playerReserve - dp(6f) -> Z_PLAYER
-            y in (o + dp(12f))..(o + dp(80f)) && localX in dp(12f)..dp(84f) -> Z_ART
+            cfg.showAlbumArt && y in (o + dp(12f))..(o + dp(80f)) && localX in dp(12f)..dp(84f) -> Z_ART
             localX >= bodyW() - dp(38f) && y in (o + dp(44f))..(o + dp(125f)) -> Z_VOL
             else -> Z_BODY
         }
@@ -791,7 +839,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
         when (e.actionMasked) {
             MotionEvent.ACTION_OUTSIDE -> {
-                if (expanded && !demo && cfg.outsideCollapse && !callActive) {
+                if (expanded && !demo && cfg.outsideCollapse && !callActive && !torchActive) {
                     if (notifActive) {
                         dismissNotification()
                         return false
@@ -808,7 +856,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 x0 = e.x; y0 = e.y; longFired = false; volDrag = false
                 removeCallbacks(collapse)
                 zone = zoneAt(e.x, e.y); pressTo(1f)
-                if (zone == Z_BODY && !notifActive && !sysAlertActive && !callActive) postDelayed(longPress, 650)
+                if (zone == Z_BODY && !notifActive && !sysAlertActive && !callActive && !torchActive) postDelayed(longPress, 650)
                 if (zone == Z_BAR) { scrub = fracAt(e.x); invalidate() }
                 if (zone == Z_VOL) { volStartY = e.y; volStartPct = volumePct }
             }
@@ -843,6 +891,15 @@ class IslandView(ctx: Context) : View(ctx) {
                 removeCallbacks(longPress); pressTo(0f)
                 val dx = e.x - x0; val dy = e.y - y0
                 val moved = hypot(dx, dy) > dp(14f)
+
+                if (torchActive) {
+                    springJelly()
+                    if (!moved) {
+                        buzz()
+                        onToggleTorchOff()
+                    }
+                    return true
+                }
 
                 if (sysAlertActive) {
                     springJelly()
@@ -909,6 +966,21 @@ class IslandView(ctx: Context) : View(ctx) {
                 }
                 volDrag = false
                 springJelly()
+
+                // Built-in Focus Stopwatch tap when idle (no music playing)
+                if (!playing && !demo && title.isEmpty() && cfg.builtInTimer && !moved && !longFired) {
+                    buzz()
+                    if (localStopwatchRunning) {
+                        localStopwatchAccumMs += SystemClock.elapsedRealtime() - localStopwatchStartMs
+                        localStopwatchRunning = false
+                    } else {
+                        localStopwatchStartMs = SystemClock.elapsedRealtime()
+                        localStopwatchRunning = true
+                    }
+                    requestLayout()
+                    invalidate()
+                    return true
+                }
 
                 val o = off()
                 val localX = e.x - bodyLeft()
@@ -1014,7 +1086,18 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun released(e: MotionEvent) {
         val dx = e.x - x0; val dy = e.y - y0
         when {
-            abs(dx) > dp(48f) && abs(dx) > abs(dy) -> { buzz(); triggerAction(if (dx < 0) "next" else "prev") }
+            abs(dx) > dp(48f) && abs(dx) > abs(dy) -> {
+                if (!playing && !demo && title.isEmpty() && localStopwatchAccumMs > 0L) {
+                    buzz()
+                    localStopwatchRunning = false
+                    localStopwatchAccumMs = 0L
+                    requestLayout()
+                    invalidate()
+                } else {
+                    buzz()
+                    triggerAction(if (dx < 0) "next" else "prev")
+                }
+            }
             dy > dp(36f) && !expanded -> setExpanded(true)
             dy < -dp(36f) && expanded -> setExpanded(false)
             !expanded -> setExpanded(true)
@@ -1188,26 +1271,52 @@ class IslandView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
     }
 
+    /** Fluid liquid-gooey metaball bridge + detached circular secondary bubble. */
     private fun drawSplitSecondaryBubble(c: Canvas, acc: Int, dim: Float) {
         if (!hasSplitBubble() || k > 0.35f) return
-        val alpha = ((1f - k / 0.35f) * 255).toInt().coerceIn(0, 255)
+        val morph = (1f - k / 0.35f).coerceIn(0f, 1f)
+        val alpha = (morph * 255).toInt().coerceIn(0, 255)
         if (alpha <= 8) return
         val bs = hC()
-        val bx = bodyLeft() + bodyW() + dp(6f)
-        val cx = bx + bs / 2f
-        val cy = bs / 2f
+        val r = bs / 2f
+        val mainRight = bodyLeft() + bodyW()
+        val gap = dp(8f) * morph
+        val bx = mainRight + gap
+        val cx = bx + r
+        val cy = r
 
+        val fillCol = if (cfg.bg == "glass" || cfg.bg == "transparent") {
+            Color.argb((alpha * 0.82f).toInt(), 16, 18, 24)
+        } else {
+            Color.argb(alpha, 0, 0, 0)
+        }
         p.style = Paint.Style.FILL
-        p.color = if (cfg.bg == "glass" || cfg.bg == "transparent") Color.argb((alpha * 0.78f).toInt(), 16, 18, 24) else Color.argb(alpha, 0, 0, 0)
-        c.drawCircle(cx, cy, bs / 2f, p)
+        p.color = fillCol
+
+        // Liquid metaball neck stretching between main pill and secondary bubble
+        if (gap < dp(12f)) {
+            val neckHalf = r * (0.58f * (1f - morph * 0.45f))
+            val x1 = mainRight - dp(4f)
+            val x2 = cx
+            val midX = (x1 + x2) / 2f
+            gooPath.reset()
+            gooPath.moveTo(x1, cy - r * 0.88f)
+            gooPath.cubicTo(midX, cy - neckHalf, midX, cy - neckHalf, x2, cy - r * 0.88f)
+            gooPath.lineTo(x2, cy + r * 0.88f)
+            gooPath.cubicTo(midX, cy + neckHalf, midX, cy + neckHalf, x1, cy + r * 0.88f)
+            gooPath.close()
+            c.drawPath(gooPath, p)
+        }
+
+        c.drawCircle(cx, cy, r, p)
 
         p.style = Paint.Style.STROKE
         p.strokeWidth = dp(1.4f)
         p.color = Color.argb((alpha * 0.65f * dim).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
-        c.drawCircle(cx, cy, bs / 2f - dp(0.8f), p)
+        c.drawCircle(cx, cy, r - dp(0.8f), p)
 
         if (hasDownloadProgress) {
-            val rRing = bs / 2f - dp(3.5f)
+            val rRing = r - dp(3.5f)
             p.strokeWidth = dp(2.2f)
             p.strokeCap = Paint.Cap.ROUND
             p.color = Color.argb(alpha / 3, 255, 255, 255)
@@ -1227,6 +1336,14 @@ class IslandView(ctx: Context) : View(ctx) {
             val secsOnly = ((max(0L, timerTargetMs - System.currentTimeMillis()) / 1000L) % 60).toString().padStart(2, '0')
             c.drawText(":$secsOnly", cx, cy + dp(3f), p)
             p.textAlign = Paint.Align.LEFT
+        } else if (localStopwatchRunning) {
+            p.style = Paint.Style.FILL
+            p.typeface = boldTypeface; p.textSize = dp(8.5f)
+            p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
+            p.textAlign = Paint.Align.CENTER
+            val secsOnly = ((localStopwatchMs() / 1000L) % 60).toString().padStart(2, '0')
+            c.drawText(":$secsOnly", cx, cy + dp(3f), p)
+            p.textAlign = Paint.Align.LEFT
         }
         p.style = Paint.Style.FILL
     }
@@ -1240,10 +1357,11 @@ class IslandView(ctx: Context) : View(ctx) {
         val acc = when {
             callActive -> Color.rgb(61, 220, 151)
             navActive -> Color.rgb(77, 171, 247)
+            torchActive -> Color.rgb(255, 212, 59)
             sysAlertActive -> sysColor
             else -> baseAcc
         }
-        val acc2 = if (callActive || navActive || sysAlertActive) acc else baseAcc2
+        val acc2 = if (callActive || navActive || torchActive || sysAlertActive) acc else baseAcc2
         val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
         val rad = lerp(dp(sh.cr), dp(34f), kc).coerceAtMost(min(w, h) / 2)
         val nowMs = SystemClock.elapsedRealtime()
@@ -1255,7 +1373,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val burnShiftX = if (cfg.burnInShift && !cfg.dragMode) sin((System.currentTimeMillis() % 60_000L) / 60_000f * (2f * PI.toFloat())) * dp(1.5f) else 0f
         val burnShiftY = if (cfg.burnInShift && !cfg.dragMode) cos((System.currentTimeMillis() % 90_000L) / 90_000f * (2f * PI.toFloat())) * dp(1.2f) else 0f
 
-        if (playing && cfg.spinArt && !notifActive && !sysAlertActive && !callActive && !navActive) {
+        if (playing && cfg.spinArt && cfg.showAlbumArt && !notifActive && !sysAlertActive && !callActive && !navActive && !torchActive) {
             artAngle = (artAngle + dt * 36f) % 360f
         } else if (!cfg.spinArt) {
             artAngle = 0f
@@ -1321,42 +1439,46 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // Toggleable moving gradient color wash across the island body
+        // Diagonal Left (top-left) to South-Right (bottom-right) moving gradient color wash
         if (cfg.movingGradient) {
-            val phase = t * 0.72f
-            val dx = cos(phase) * (w * 0.65f)
-            val dy = sin(phase * 0.85f) * (h * 0.65f)
-            val cx = w / 2f
-            val cy = h / 2f
             val baseAlpha = when (cfg.bg) {
-                "black" -> 96
-                "transparent" -> 82
-                "glass" -> 88
-                "neon" -> 115
-                else -> 105
+                "black" -> 104
+                "transparent" -> 88
+                "glass" -> 94
+                "neon" -> 122
+                else -> 110
             }
             val bodyAlpha = (baseAlpha * dim).toInt().coerceIn(0, 255)
-            val hsv3 = FloatArray(3)
-            Color.colorToHSV(acc, hsv3)
-            hsv3[0] = (hsv3[0] + 28f * sin(phase * 0.65f) + 360f) % 360f
-            hsv3[1] = max(hsv3[1], 0.55f)
-            hsv3[2] = max(hsv3[2], 0.85f)
-            val accMid = Color.HSVToColor(hsv3)
+            val hsvMid = FloatArray(3)
+            Color.colorToHSV(acc, hsvMid)
+            hsvMid[0] = (hsvMid[0] + 24f) % 360f
+            hsvMid[1] = max(hsvMid[1], 0.55f)
+            hsvMid[2] = max(hsvMid[2], 0.85f)
+            val accMid = Color.HSVToColor(hsvMid)
 
             val g1 = Color.argb(bodyAlpha, Color.red(acc), Color.green(acc), Color.blue(acc))
-            val g2 = Color.argb((bodyAlpha * 0.85f).toInt(), Color.red(accMid), Color.green(accMid), Color.blue(accMid))
+            val g2 = Color.argb((bodyAlpha * 0.88f).toInt(), Color.red(accMid), Color.green(accMid), Color.blue(accMid))
             val g3 = Color.argb(bodyAlpha, Color.red(acc2), Color.green(acc2), Color.blue(acc2))
-            p.shader = LinearGradient(
-                cx - dx, cy - dy, cx + dx, cy + dy,
-                intArrayOf(g1, g2, g3),
-                floatArrayOf(0f, 0.5f, 1f),
-                Shader.TileMode.MIRROR
+
+            // Vector strictly oriented from Left (0, 0) to South-Right (w, h), sliding along the diagonal
+            val diagLen = hypot(w, h).coerceAtLeast(1f)
+            val ux = w / diagLen
+            val uy = h / diagLen
+            val slide = (t * dp(46f)) % (diagLen * 2f)
+            val lg = LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(g1, g2, g3, g2, g1),
+                floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f),
+                Shader.TileMode.REPEAT
             )
+            gradMatrix.setTranslate(ux * slide, uy * slide)
+            lg.setLocalMatrix(gradMatrix)
+            p.shader = lg
             c.drawPath(clip, p)
             p.shader = null
         }
 
-        // dual-tone ambient border glow ring
+        // dual-tone ambient border glow ring + orbiting border-beam comet
         val glowBoost = if (cfg.bg == "neon" || cfg.movingGradient) 1.45f else 1f
         val glowAlpha = ((48 + bass * 207) * cfg.glow * glowBoost * dim).toInt().coerceIn(0, 255)
         if (cfg.dragMode || glowAlpha > 2) {
@@ -1369,12 +1491,19 @@ class IslandView(ctx: Context) : View(ctx) {
             } else {
                 val c1 = Color.argb(glowAlpha, Color.red(acc), Color.green(acc), Color.blue(acc))
                 val c2 = Color.argb(glowAlpha, Color.red(acc2), Color.green(acc2), Color.blue(acc2))
-                if (cfg.movingGradient || cfg.bg == "neon" || cfg.bg == "glass") {
+                if (cfg.movingGradient) {
+                    val diagLen = hypot(w, h).coerceAtLeast(1f)
+                    val ux = w / diagLen
+                    val uy = h / diagLen
+                    val slide = (t * dp(46f)) % (diagLen * 2f)
+                    val lg = LinearGradient(0f, 0f, w, h, intArrayOf(c1, c2, c1), null, Shader.TileMode.REPEAT)
+                    gradMatrix.setTranslate(ux * slide, uy * slide)
+                    lg.setLocalMatrix(gradMatrix)
+                    p.shader = lg
+                    c.drawPath(edge, p)
+                    p.shader = null
+                } else if (cfg.bg == "neon" || cfg.bg == "glass") {
                     val sg = SweepGradient(w / 2f, h / 2f, intArrayOf(c1, c2, c1), null)
-                    if (cfg.movingGradient) {
-                        gradMatrix.setRotate((t * 68f) % 360f, w / 2f, h / 2f)
-                        sg.setLocalMatrix(gradMatrix)
-                    }
                     p.shader = sg
                     c.drawPath(edge, p)
                     p.shader = null
@@ -1390,6 +1519,26 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawPath(edge, p)
         }
 
+        // Orbiting Border Beam Comet Trail
+        if (cfg.borderBeam && !cfg.dragMode) {
+            body(edge, dp(1f), dp(1f), w - dp(1f), h - dp(1f), rad)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(2.4f)
+            val beamTail = Color.argb(0, Color.red(acc), Color.green(acc), Color.blue(acc))
+            val beamMid = Color.argb((210 * dim).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+            val beamHead = Color.argb((255 * dim).toInt(), 255, 255, 255)
+            val sg = SweepGradient(
+                w / 2f, h / 2f,
+                intArrayOf(beamTail, beamTail, beamMid, beamHead, beamTail),
+                floatArrayOf(0f, 0.72f, 0.90f, 0.98f, 1f)
+            )
+            gradMatrix.setRotate((t * 145f) % 360f, w / 2f, h / 2f)
+            sg.setLocalMatrix(gradMatrix)
+            p.shader = sg
+            c.drawPath(edge, p)
+            p.shader = null
+        }
+
         p.style = Paint.Style.FILL
         c.save(); c.clipPath(clip)
 
@@ -1402,6 +1551,28 @@ class IslandView(ctx: Context) : View(ctx) {
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
             c.restore(); c.restore()
+            return
+        }
+
+        // ---- FLASHLIGHT QUICK-TOGGLE PILL ---------------------------------------------------
+        if (torchActive && cfg.flashlightPill && !notifActive && !callActive) {
+            val s = lerp(dp(22f), dp(42f), kc)
+            val ax = dp(14f)
+            val ay = lerp((hc - s) / 2f, o + (h - o - s) / 2f, kc)
+            p.color = Color.argb(56, 255, 212, 59)
+            c.drawCircle(ax + s / 2f, ay + s / 2f, s / 2f, p)
+            p.color = Color.rgb(255, 212, 59)
+            c.drawCircle(ax + s / 2f, ay + s / 2f, s * 0.24f, p)
+
+            val tx = ax + s + dp(10f)
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(14f); p.color = Color.WHITE
+            c.drawText("Flashlight On", tx, ay + s * 0.42f, p)
+            p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.rgb(255, 212, 59)
+            c.drawText("Tap to turn off", tx, ay + s * 0.82f, p)
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
@@ -1490,7 +1661,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             applyTextShadow(false)
             c.restore(); c.restore()
-            if (cfg.movingGradient) postInvalidateOnAnimation()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
@@ -1528,7 +1699,7 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawText(fitText(sysSub, maxW), tx, cy + dp(15f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
-            if (cfg.movingGradient) postInvalidateOnAnimation()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
@@ -1599,7 +1770,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
             applyTextShadow(false)
             c.restore(); c.restore()
-            if (cfg.movingGradient) postInvalidateOnAnimation()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
@@ -1644,21 +1815,48 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             applyTextShadow(false)
             c.restore(); c.restore()
-            if (cfg.movingGradient) postInvalidateOnAnimation()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
-        // ---- ALBUM ART ----------------------------------------------------------------------
+        // ---- ALBUM ART (TURN ON / OFF ABLE) -------------------------------------------------
         val ca = dp(if (hasGap()) 22f else 24f)
         val axC = if (hasGap()) (wc - gp) / 4 - ca / 2 else dp(6f)
         val s = lerp(ca, dp(64f), kc); val ax = lerp(axC, dp(16f), kc); val ay = lerp((hc - ca) / 2, o + dp(16f), kc)
-        val ar = if (cfg.spinArt) s / 2f else lerp(s / 2, dp(14f), kc)
-        c.save(); edge.reset(); edge.addRoundRect(ax, ay, ax + s, ay + s, ar, ar, Path.Direction.CW); c.clipPath(edge)
-        if (cfg.spinArt && artAngle != 0f) c.rotate(artAngle, ax + s / 2f, ay + s / 2f)
-        val pa = prevArt
-        if (artT < 1f && pa != null) { artLayer(c, pa, ax, ay, s, acc, 255); artLayer(c, art, ax, ay, s, acc, (artT * 255).toInt()) }
-        else artLayer(c, art, ax, ay, s, acc, 255)
-        c.restore()
+        if (cfg.showAlbumArt) {
+            val ar = if (cfg.spinArt) s / 2f else lerp(s / 2, dp(14f), kc)
+            c.save(); edge.reset(); edge.addRoundRect(ax, ay, ax + s, ay + s, ar, ar, Path.Direction.CW); c.clipPath(edge)
+            if (cfg.spinArt && artAngle != 0f) c.rotate(artAngle, ax + s / 2f, ay + s / 2f)
+            val pa = prevArt
+            if (artT < 1f && pa != null) { artLayer(c, pa, ax, ay, s, acc, 255); artLayer(c, art, ax, ay, s, acc, (artT * 255).toInt()) }
+            else artLayer(c, art, ax, ay, s, acc, 255)
+            c.restore()
+        }
+
+        val contentStartX = if (cfg.showAlbumArt) {
+            ax + s + dp(10f)
+        } else {
+            lerp(if (hasGap()) (wc - gp) / 4 - dp(10f) else dp(14f), dp(18f), kc)
+        }
+
+        // ---- BUILT-IN FOCUS STOPWATCH PILL (when idle & enabled) ----------------------------
+        val stopwatchMode = !playing && !demo && title.isEmpty() && cfg.builtInTimer && (localStopwatchRunning || localStopwatchAccumMs > 0L) && kc < 0.35f
+        if (stopwatchMode) {
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(13f)
+            p.color = acc
+            val swStr = fmt(localStopwatchMs())
+            c.drawText(swStr, contentStartX, h / 2f + dp(4.5f), p)
+
+            p.typeface = baseTypeface; p.textSize = dp(11f); p.color = Color.argb(210, 255, 255, 255)
+            p.textAlign = Paint.Align.RIGHT
+            c.drawText(if (localStopwatchRunning) "Focus • Tap pause" else "Paused • Swipe reset", w - dp(12f), h / 2f + dp(4f), p)
+            p.textAlign = Paint.Align.LEFT
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            if (localStopwatchRunning || cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
+            return
+        }
 
         // ---- ACTIVE TIMER PILL (when no music is actively playing) --------------------------
         val timerMode = hasActiveTimer && !playing && !demo && kc < 0.35f
@@ -1667,14 +1865,13 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(13f)
             p.color = acc
             val tStr = timerDisplay()
-            val tx0 = ax + s + dp(10f)
-            c.drawText(tStr, tx0, h / 2f + dp(4.5f), p)
+            c.drawText(tStr, contentStartX, h / 2f + dp(4.5f), p)
             val tw0 = p.measureText(tStr)
 
             p.typeface = baseTypeface; p.textSize = dp(11.5f)
             p.color = Color.argb(215, 255, 255, 255)
             val rightKeep = if (cfg.showFpsPill) dp(48f) else dp(12f)
-            val availLbl = max(0f, w - (tx0 + tw0 + dp(10f)) - rightKeep)
+            val availLbl = max(0f, w - (contentStartX + tw0 + dp(10f)) - rightKeep)
             if (availLbl > dp(16f)) {
                 p.textAlign = Paint.Align.RIGHT
                 c.drawText(fitText(timerLabel, availLbl), w - rightKeep, h / 2f + dp(4.2f), p)
@@ -1693,48 +1890,59 @@ class IslandView(ctx: Context) : View(ctx) {
             return
         }
 
-        // ---- COMPACT FPS PILL (when enabled & no music playing) ------------------------------
-        val idleFpsMode = cfg.showFpsPill && !playing && !demo && title.isEmpty() && kc < 0.35f
-        if (idleFpsMode) {
+        // ---- COMPACT TELEMETRY PILL (FPS / NET SPEED when idle) -----------------------------
+        val idleTelemetryMode = (cfg.showFpsPill || cfg.showNetSpeed) && !playing && !demo && title.isEmpty() && kc < 0.35f
+        if (idleTelemetryMode) {
             applyTextShadow(true)
-            p.typeface = boldTypeface; p.textSize = dp(12.5f)
-            p.color = if (currentFps >= 55) Color.rgb(80, 235, 160) else Color.rgb(255, 180, 70)
-            val fpsStr = "$currentFps FPS"
-            val fpsX = ax + s + dp(10f)
-            c.drawText(fpsStr, fpsX, h / 2f + dp(4.5f), p)
-            val fpsW = p.measureText(fpsStr)
+            var curX = contentStartX
+            if (cfg.showFpsPill) {
+                p.typeface = boldTypeface; p.textSize = dp(12f)
+                p.color = if (currentFps >= 55) Color.rgb(80, 235, 160) else Color.rgb(255, 180, 70)
+                val fpsStr = "$currentFps FPS"
+                c.drawText(fpsStr, curX, h / 2f + dp(4.3f), p)
+                curX += p.measureText(fpsStr) + dp(10f)
+            }
+            if (cfg.showNetSpeed) {
+                p.typeface = boldTypeface; p.textSize = dp(11.5f)
+                p.color = Color.rgb(77, 171, 247)
+                c.drawText("↓$netSpeedLabel", curX, h / 2f + dp(4.2f), p)
+                curX += p.measureText("↓$netSpeedLabel") + dp(10f)
+            }
 
             p.typeface = baseTypeface; p.textSize = dp(11f)
             p.color = Color.argb(210, 255, 255, 255)
-            val availDev = max(0f, w - (fpsX + fpsW + dp(12f)) - dp(12f))
-            if (availDev > dp(16f)) {
+            val availDev = max(0f, w - curX - dp(14f))
+            if (availDev > dp(18f)) {
                 p.textAlign = Paint.Align.RIGHT
-                c.drawText(fitText(deviceName, availDev), w - dp(12f), h / 2f + dp(4f), p)
+                c.drawText(fitText(deviceName, availDev), w - dp(14f), h / 2f + dp(4f), p)
                 p.textAlign = Paint.Align.LEFT
             }
             applyTextShadow(false)
             c.restore(); c.restore()
-            if (cfg.movingGradient) postInvalidateOnAnimation()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
-        // ---- TITLE (MARQUEE) + ARTIST + DEVICE/CODEC/BT-BATTERY/FPS BADGE -------------------
-        val tx = ax + s + dp(10f)
+        // ---- TITLE (MARQUEE) + ARTIST + DEVICE/CODEC/BT-BATTERY/FPS/NET BADGE ---------------
+        val tx = contentStartX
         applyTextShadow(true)
 
-        var fpsTagW = 0f
-        val fpsTag = "${currentFps}fps"
-        if (cfg.showFpsPill && kc < 0.35f) {
-            p.typeface = boldTypeface; p.textSize = dp(10.5f)
-            fpsTagW = p.measureText(fpsTag) + dp(14f)
+        var compactTagW = 0f
+        val compactTag = buildString {
+            if (cfg.showNetSpeed && kc < 0.35f) append("↓$netSpeedLabel ")
+            if (cfg.showFpsPill && kc < 0.35f) append("${currentFps}fps")
+        }.trim()
+        if (compactTag.isNotEmpty() && kc < 0.35f) {
+            p.typeface = boldTypeface; p.textSize = dp(10f)
+            compactTagW = p.measureText(compactTag) + dp(12f)
         }
 
         val hasPlayerBadge = kc > 0.45f && (playerAppIcon != null || playerAppName.isNotEmpty())
         val playerBadgeReserve = if (hasPlayerBadge) (if (playerCount > 1) dp(42f) else dp(28f)) else 0f
         val lyricsBtnReserve = if (kc > 0.45f && o == 0f) dp(28f) else 0f
-        val vizSpace = (if (!cfg.showVizCompact && kc < 0.25f) dp(14f) else lerp(dp(42f), dp(48f), kc)) + fpsTagW + playerBadgeReserve + lyricsBtnReserve
+        val vizSpace = (if (!cfg.showVizCompact && kc < 0.25f) dp(14f) else lerp(dp(42f), dp(48f), kc)) + compactTagW + playerBadgeReserve + lyricsBtnReserve
         val maxW = max(0f, w - tx - vizSpace)
-        val displayTitle = title.ifEmpty { "SettleIsland" }
+        val displayTitle = title.ifEmpty { if (cfg.builtInTimer) "Tap to Focus" else "SettleIsland" }
         val ta = if (sh.text) 255 else (ss(.3f, .8f, kc) * 255).toInt()
         var marqueeActive = false
 
@@ -1758,14 +1966,14 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // Compact FPS tag with clean padding beside visualizer
-        if (cfg.showFpsPill && kc < 0.35f) {
+        // Compact FPS / Net speed tag beside visualizer
+        if (compactTag.isNotEmpty() && kc < 0.35f) {
             val fa = ((1f - kc / 0.35f) * 255).toInt()
-            p.typeface = boldTypeface; p.textSize = dp(10.5f)
+            p.typeface = boldTypeface; p.textSize = dp(10f)
             p.color = Color.argb(fa, 80, 235, 160)
             p.textAlign = Paint.Align.RIGHT
             val rightAnchor = if (cfg.showVizCompact) w - dp(42f) else w - dp(14f)
-            c.drawText(fpsTag, rightAnchor, hc / 2f + dp(3.8f), p)
+            c.drawText(compactTag, rightAnchor, hc / 2f + dp(3.8f), p)
             p.textAlign = Paint.Align.LEFT
         }
 
@@ -1813,7 +2021,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     p.typeface = boldTypeface; p.textSize = dp(9.5f)
                     p.color = Color.argb((aa * 235).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
                     p.textAlign = Paint.Align.RIGHT
-                    c.drawText("⇄", cx0 + playerChipW - dp(5f), cy0 + dp(14.5f), p)
+                    c.drawText("⇄", cx0 + chipW - dp(5f), cy0 + dp(14.5f), p)
                     p.textAlign = Paint.Align.LEFT
                 }
             }
@@ -1822,7 +2030,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val showArtist = if (hasActiveTimer) "${timerLabel}: ${timerDisplay()}" else artist.ifEmpty { "Ready" }
             c.drawText(fitText(showArtist, maxW), tx, ay + dp(40f), p)
 
-            if (cfg.showDeviceBadge || cfg.showFpsPill || cfg.showBattery) {
+            if (cfg.showDeviceBadge || cfg.showFpsPill || cfg.showBattery || cfg.showNetSpeed) {
                 val badgeY = ay + dp(58f)
                 val rightLimit = w - dp(16f)
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
@@ -1833,13 +2041,16 @@ class IslandView(ctx: Context) : View(ctx) {
                 val fpsTxt = if (cfg.showFpsPill) "$currentFps FPS" else ""
                 val fpsW = if (fpsTxt.isNotEmpty()) p.measureText(fpsTxt) + dp(8f) else 0f
 
+                val netTxt = if (cfg.showNetSpeed) "↓$netSpeedLabel" else ""
+                val netW = if (netTxt.isNotEmpty()) p.measureText(netTxt) + dp(8f) else 0f
+
                 var bx = tx
                 if (cfg.showDeviceBadge) {
                     val codecPart = if (deviceKind == "bt" && deviceCodec.isNotEmpty()) " • $deviceCodec" else ""
                     val btBatPart = if (deviceKind == "bt" && btDeviceBat in 0..100) " • 🎧$btDeviceBat%" else ""
                     val volSuffix = "$codecPart$btBatPart • $volumePct%"
                     val fixedDevW = dp(13f) + p.measureText(volSuffix) + dp(8f)
-                    val availForName = max(0f, rightLimit - bx - batW - fpsW - fixedDevW)
+                    val availForName = max(0f, rightLimit - bx - batW - fpsW - netW - fixedDevW)
                     p.color = Color.argb((aa * 240).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
                     drawDeviceIcon(c, bx + dp(5f), badgeY - dp(3.5f), dp(4.5f), deviceKind)
                     bx += dp(13f)
@@ -1847,6 +2058,11 @@ class IslandView(ctx: Context) : View(ctx) {
                     val devLabel = "$fittedDev$volSuffix"
                     c.drawText(devLabel, bx, badgeY, p)
                     bx += p.measureText(devLabel) + dp(8f)
+                }
+                if (cfg.showNetSpeed && bx + netW - dp(8f) <= rightLimit) {
+                    p.color = Color.argb((aa * 230).toInt(), 77, 171, 247)
+                    c.drawText(netTxt, bx, badgeY, p)
+                    bx += netW
                 }
                 if (cfg.showFpsPill && bx + fpsW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 80, 235, 160)
@@ -1866,6 +2082,13 @@ class IslandView(ctx: Context) : View(ctx) {
         val vxC = if (hasGap()) w - (wc - gp) / 4 else w - dp(14f) - vw / 2
         val vizAlpha = if (cfg.showVizCompact) 255 else (ss(.15f, .65f, kc) * 255).toInt()
         drawViz(c, lerp(vxC, w - dp(16f) - vw / 2, kc), lerp(hc / 2, if (o > 0) o / 2 else dp(44f), kc), lerp(dp(18f), dp(26f), kc), t, acc, vizAlpha)
+
+        // ---- PRIVACY DOTS (GREEN CAMERA / ORANGE MIC) ---------------------------------------
+        if (cfg.privacyDots && (camInUse || micInUse)) {
+            p.style = Paint.Style.FILL
+            p.color = if (camInUse) Color.rgb(61, 220, 151) else Color.rgb(255, 159, 67)
+            c.drawCircle(w - dp(8f), dp(8f), dp(3.2f), p)
+        }
 
         // ---- LYRICS / TRACK INFO DRAWER OR PROGRESS BAR -------------------------------------
         val pg = ss(.35f, .8f, kc)
@@ -1983,6 +2206,6 @@ class IslandView(ctx: Context) : View(ctx) {
         c.restore() // end main pill body
         drawSplitSecondaryBubble(c, acc, dim)
         c.restore() // end burn-in translate
-        if (cfg.movingGradient || playing || hasActiveTimer || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
+        if (cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     }
 }

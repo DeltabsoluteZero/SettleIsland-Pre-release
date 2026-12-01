@@ -23,8 +23,11 @@ object Prefs {
         val shape: Shape, val x: Float, val y: Float, val scale: Float, val gap: Float,
         val accent: String, val bg: String, val viz: String, val vizGain: Float,
         val font: String, val customFontName: String, val customFontRev: Long,
-        val glow: Float, val movingGradient: Boolean, val spinArt: Boolean, val showVizCompact: Boolean,
-        val showDeviceBadge: Boolean, val showFpsPill: Boolean, val showBattery: Boolean,
+        val glow: Float, val movingGradient: Boolean, val borderBeam: Boolean,
+        val showAlbumArt: Boolean, val spinArt: Boolean, val showVizCompact: Boolean,
+        val showDeviceBadge: Boolean, val showFpsPill: Boolean, val showNetSpeed: Boolean,
+        val showBattery: Boolean, val privacyDots: Boolean, val flashlightPill: Boolean,
+        val perAppProfiles: Boolean, val builtInTimer: Boolean,
         val systemPills: Boolean, val chronometerPill: Boolean,
         val navAndCallPills: Boolean, val burnInShift: Boolean, val autoDimNight: Boolean,
         val notifEnabled: Boolean, val notifDuration: Int, val blockedApps: Set<String>,
@@ -54,11 +57,18 @@ object Prefs {
             customFontRev = s.getLong("customFontRev", 0L),
             glow = s.getFloat("glow", 100f) / 100f,
             movingGradient = s.getBoolean("movingGradient", true),
+            borderBeam = s.getBoolean("borderBeam", false),
+            showAlbumArt = s.getBoolean("showAlbumArt", true),
             spinArt = s.getBoolean("spinArt", false),
             showVizCompact = s.getBoolean("showVizCompact", true),
             showDeviceBadge = s.getBoolean("showDeviceBadge", true),
             showFpsPill = s.getBoolean("showFpsPill", false),
+            showNetSpeed = s.getBoolean("showNetSpeed", false),
             showBattery = s.getBoolean("showBattery", true),
+            privacyDots = s.getBoolean("privacyDots", true),
+            flashlightPill = s.getBoolean("flashlightPill", true),
+            perAppProfiles = s.getBoolean("perAppProfiles", true),
+            builtInTimer = s.getBoolean("builtInTimer", true),
             systemPills = s.getBoolean("systemPills", true),
             chronometerPill = s.getBoolean("chronometerPill", true),
             navAndCallPills = s.getBoolean("navAndCallPills", true),
@@ -92,6 +102,8 @@ object Prefs {
                 .putString("viz", "bars")
                 .putFloat("glow", 35f)
                 .putBoolean("movingGradient", false)
+                .putBoolean("borderBeam", false)
+                .putBoolean("showAlbumArt", true)
                 .putBoolean("spinArt", false)
                 .putBoolean("showVizCompact", true)
             "glass" -> e
@@ -100,6 +112,8 @@ object Prefs {
                 .putString("viz", "wave")
                 .putFloat("glow", 95f)
                 .putBoolean("movingGradient", true)
+                .putBoolean("borderBeam", false)
+                .putBoolean("showAlbumArt", true)
                 .putBoolean("spinArt", false)
                 .putBoolean("showVizCompact", true)
             "cyber" -> e
@@ -108,6 +122,8 @@ object Prefs {
                 .putString("viz", "ring")
                 .putFloat("glow", 145f)
                 .putBoolean("movingGradient", true)
+                .putBoolean("borderBeam", true)
+                .putBoolean("showAlbumArt", true)
                 .putBoolean("spinArt", true)
                 .putBoolean("showVizCompact", true)
             "oled" -> e
@@ -116,6 +132,8 @@ object Prefs {
                 .putString("viz", "dots")
                 .putFloat("glow", 0f)
                 .putBoolean("movingGradient", false)
+                .putBoolean("borderBeam", false)
+                .putBoolean("showAlbumArt", false)
                 .putBoolean("spinArt", false)
                 .putBoolean("showVizCompact", false)
         }

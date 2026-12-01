@@ -19,16 +19,19 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioPlaybackConfiguration
+import android.media.AudioRecordingConfiguration
 import android.media.MediaMetadata
 import android.media.audiofx.Visualizer
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.net.TrafficStats
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -50,6 +53,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.Locale
 
 class SettleIslandService : NotificationListenerService() {
     private data class NotifActionItem(
@@ -62,6 +66,7 @@ class SettleIslandService : NotificationListenerService() {
     private lateinit var wm: WindowManager
     private lateinit var msm: MediaSessionManager
     private lateinit var am: AudioManager
+    private var cm: CameraManager? = null
     private lateinit var cn: ComponentName
     private lateinit var lp: LP
     private lateinit var cfg: Prefs.Cfg
@@ -83,6 +88,11 @@ class SettleIslandService : NotificationListenerService() {
     private var activeNavKey: String? = null
     private var activeCallKey: String? = null
     private var lastRingerMode = -1
+    private var torchCameraId: String? = null
+    private var activeCameras = HashSet<String>()
+    private var micActive = false
+    private var lastTrafficBytes = 0L
+    private var lastTrafficMs = 0L
 
     private val cb = object : MediaController.Callback() {
         override fun onMetadataChanged(m: MediaMetadata?) = meta(m)
@@ -112,6 +122,32 @@ class SettleIslandService : NotificationListenerService() {
             } else if (viz == null && configs?.any { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA } == true) {
                 ensureViz(sid)
             }
+        }
+    }
+
+    private val recordingCb = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>?) {
+            micActive = !configs.isNullOrEmpty()
+            island?.setPrivacyIndicators(micActive, activeCameras.isNotEmpty())
+        }
+    }
+
+    private val torchCb = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (enabled) torchCameraId = cameraId
+            island?.setTorchState(enabled)
+            refresh()
+        }
+    }
+
+    private val camAvailCb = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraUnavailable(cameraId: String) {
+            activeCameras.add(cameraId)
+            island?.setPrivacyIndicators(micActive, activeCameras.isNotEmpty())
+        }
+        override fun onCameraAvailable(cameraId: String) {
+            activeCameras.remove(cameraId)
+            island?.setPrivacyIndicators(micActive, activeCameras.isNotEmpty())
         }
     }
 
@@ -159,8 +195,9 @@ class SettleIslandService : NotificationListenerService() {
             start()
             ensureViz()
             pushTelemetry()
+            updateNetSpeed()
             refresh()
-            h.postDelayed(this, 2500)
+            h.postDelayed(this, 2000)
         }
     }
 
@@ -170,6 +207,27 @@ class SettleIslandService : NotificationListenerService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         refresh()
+    }
+
+    private fun updateNetSpeed() {
+        val v = island ?: return
+        val now = SystemClock.elapsedRealtime()
+        val rx = TrafficStats.getTotalRxBytes()
+        val tx = TrafficStats.getTotalTxBytes()
+        if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) return
+        val total = rx + tx
+        if (lastTrafficMs > 0L && now > lastTrafficMs && total >= lastTrafficBytes) {
+            val dtSec = (now - lastTrafficMs) / 1000.0
+            val bps = ((total - lastTrafficBytes) / dtSec).toLong()
+            val formatted = when {
+                bps >= 1_048_576L -> String.format(Locale.US, "%.1fMB/s", bps / 1_048_576.0)
+                bps >= 1024L -> "${bps / 1024L}KB/s"
+                else -> "${bps}B/s"
+            }
+            v.setNetworkSpeed(formatted)
+        }
+        lastTrafficBytes = total
+        lastTrafficMs = now
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -238,7 +296,7 @@ class SettleIslandService : NotificationListenerService() {
                 }
                 activeNavKey = sbn.key
                 h.post {
-                    island?.setNavigation(title, text.ifEmpty { appName }, dir, null)
+                    island?.setNavigation(title, text.ifEmpty { appName }, dir)
                     refresh()
                 }
                 return
@@ -473,12 +531,24 @@ class SettleIslandService : NotificationListenerService() {
         wm = getSystemService(WindowManager::class.java)
         msm = getSystemService(MediaSessionManager::class.java)
         am = getSystemService(AudioManager::class.java)
+        cm = getSystemService(CameraManager::class.java)
         cn = ComponentName(this, SettleIslandService::class.java)
         cfg = Prefs.read(this)
         lastRingerMode = am.ringerMode
         val density = resources.displayMetrics.density
 
         val v = IslandView(this).apply {
+            onToggleTorchOff = {
+                try {
+                    val manager = cm
+                    val id = torchCameraId ?: manager?.cameraIdList?.firstOrNull()
+                    if (manager != null && id != null) {
+                        manager.setTorchMode(id, false)
+                    }
+                } catch (_: Exception) {}
+                setTorchState(false)
+                refresh()
+            }
             onDragPosition = { nx, ny ->
                 Prefs.sp(this@SettleIslandService).edit().putFloat("x", nx).putFloat("y", ny).apply()
             }
@@ -590,6 +660,9 @@ class SettleIslandService : NotificationListenerService() {
         msm.addOnActiveSessionsChangedListener(sessionsCb, cn)
         am.registerAudioDeviceCallback(audioCb, h)
         am.registerAudioPlaybackCallback(playbackCb, h)
+        am.registerAudioRecordingCallback(recordingCb, h)
+        try { cm?.registerTorchCallback(torchCb, h) } catch (_: Exception) {}
+        try { cm?.registerAvailabilityCallback(camAvailCb, h) } catch (_: Exception) {}
         try {
             registerReceiver(sysReceiver, IntentFilter().apply {
                 addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -658,8 +731,10 @@ class SettleIslandService : NotificationListenerService() {
             ctl?.playbackState?.state == PlaybackState.STATE_BUFFERING
         val allowedOrientation = !cfg.hideLandscape || !isLandscape || cfg.preview || cfg.dragMode
         val hasMedia = ctl != null && !pausedHide && (playing || cfg.showPaused)
+        val hasPrivacy = cfg.privacyDots && (v.micInUse || v.camInUse)
+        val hasTorch = cfg.flashlightPill && v.torchActive
         val show = (cfg.enabled && allowedOrientation && !lockedHidden &&
-            (cfg.preview || v.notifActive || v.callActive || v.navActive || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || cfg.showFpsPill || hasMedia)) || cfg.dragMode
+            (cfg.preview || v.notifActive || v.callActive || v.navActive || hasTorch || hasPrivacy || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || v.localStopwatchRunning || cfg.showFpsPill || cfg.showNetSpeed || hasMedia)) || cfg.dragMode
         rv.visibility = if (show) View.VISIBLE else View.GONE
     }
 
@@ -701,7 +776,7 @@ class SettleIslandService : NotificationListenerService() {
         ctl = n
         pausedHide = false
         if (n == null) {
-            island?.setPlayerMeta("", null, 1)
+            island?.setPlayerMeta("", "", null, 1)
             releaseViz()
             refresh()
             return
@@ -724,7 +799,7 @@ class SettleIslandService : NotificationListenerService() {
         } catch (_: Exception) {
             null
         }
-        island?.setPlayerMeta(pName, pIcon, totalCount)
+        island?.setPlayerMeta(pName, n.packageName, pIcon, totalCount)
     }
 
     private fun meta(m: MediaMetadata?) {
@@ -833,6 +908,9 @@ class SettleIslandService : NotificationListenerService() {
             try { msm.removeOnActiveSessionsChangedListener(sessionsCb) } catch (_: Exception) {}
             try { am.unregisterAudioDeviceCallback(audioCb) } catch (_: Exception) {}
             try { am.unregisterAudioPlaybackCallback(playbackCb) } catch (_: Exception) {}
+            try { am.unregisterAudioRecordingCallback(recordingCb) } catch (_: Exception) {}
+            try { cm?.unregisterTorchCallback(torchCb) } catch (_: Exception) {}
+            try { cm?.unregisterAvailabilityCallback(camAvailCb) } catch (_: Exception) {}
             try { unregisterReceiver(sysReceiver) } catch (_: Exception) {}
             try { wm.removeView(rootView) } catch (_: Exception) {}
             rootView = null
