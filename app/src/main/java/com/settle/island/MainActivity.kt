@@ -435,13 +435,17 @@ class MainActivity : ComponentActivity() {
         val (showDeviceBadge, setShowDeviceBadge) = bool("showDeviceBadge", true)
         val (showFpsPill, setShowFpsPill) = bool("showFpsPill", false)
         val (showBattery, setShowBattery) = bool("showBattery", true)
+        val (systemPills, setSystemPills) = bool("systemPills", true)
+        val (chronometerPill, setChronometerPill) = bool("chronometerPill", true)
         val (notifEnabled, setNotifEnabled) = bool("notifEnabled", true)
         val (notifDuration, setNotifDuration) = flt("notifDuration", 4f)
         Section("Device Info, FPS & Notifications") {
             SwitchRow("Listening device badge", "Show Bluetooth/Headphones/Speaker & volume in island", showDeviceBadge, setShowDeviceBadge)
             SwitchRow("Live FPS tracker", "Show real-time screen FPS in island (even when idle)", showFpsPill, setShowFpsPill)
             SwitchRow("Battery percentage", "Display battery % next to audio output", showBattery, setShowBattery)
-            SwitchRow("Incoming notifications", "Pop open a banner when new messages arrive", notifEnabled, setNotifEnabled)
+            SwitchRow("Charging & ringer alerts", "Pop open a pill on charger plug-in or silent/vibrate switch", systemPills, setSystemPills)
+            SwitchRow("Live timer pill", "Show active Clock countdown timers inside the pill", chronometerPill, setChronometerPill)
+            SwitchRow("Incoming notifications", "Pop open a banner with quick actions when messages arrive", notifEnabled, setNotifEnabled)
             if (notifEnabled) {
                 SliderRow("Notification duration", notifDuration, 2f..10f, "s", setNotifDuration)
             }
@@ -502,7 +506,7 @@ class MainActivity : ComponentActivity() {
                 "• Tap pill: expand or collapse\n" +
                 "• Swipe left / right: next or previous track\n" +
                 "• Swipe down / up: expand or collapse (or dismiss notification)\n" +
-                "• Tap notification banner: open that app directly\n" +
+                "• Tap notification banner or action chip: open app or run action\n" +
                 "• Tap album art or long-press: open music app\n" +
                 "• Tap right timestamp: toggle remaining / total time",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

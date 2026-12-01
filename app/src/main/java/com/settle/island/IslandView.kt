@@ -27,12 +27,13 @@ private class SpringInterp(private val zeta: Float = .72f, private val w0: Float
 
 /**
  * The island. Handles Media playback, Listening Device status, Real-Time FPS tracking,
- * and Incoming Notification banners in one unified spring-animated surface.
+ * Live Timers, System Hardware alerts, and Incoming Notification banners.
  */
 class IslandView(ctx: Context) : View(ctx) {
     var onAction: (String) -> Unit = {}
     var onSeek: (Long) -> Unit = {}
     var onNotifTap: () -> Unit = {}
+    var onNotifAction: (Int) -> Unit = {}
     var cfg: Prefs.Cfg = Prefs.read(ctx)
         set(v) {
             field = v
@@ -60,10 +61,18 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun dp(v: Float) = v * d
     private fun hasGap() = cfg.shape.gap > 0f
     private fun off() = if (hasGap()) dp(30f) else 0f
-    private fun wC() = dp(if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw)
+    private fun wC(): Float {
+        val fpsExtra = if (cfg.showFpsPill && !hasGap()) 40f else 0f
+        val base = if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw + fpsExtra
+        return min(dp(base), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
+    }
     private fun hC() = dp(cfg.shape.ch)
     private fun wE() = min(dp(364f), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
-    private fun hE() = if (notifActive) dp(118f) + off() else dp(196f) + off()
+    private fun hE(): Float = when {
+        notifActive -> (if (notifActions.isNotEmpty()) dp(152f) else dp(118f)) + off()
+        sysAlertActive -> dp(86f) + off()
+        else -> dp(196f) + off()
+    }
     private fun bodyW() = min(lerp(wC(), wE(), k), width.toFloat())
     private fun bodyH() = min(lerp(hC(), hE(), k), height.toFloat())
     private fun bodyLeft() = (width - bodyW()) / 2f
@@ -72,6 +81,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var title = ""; private var artist = ""
     private var art: Bitmap? = null; private var prevArt: Bitmap? = null; private var artT = 1f
     private var artAccent = Color.rgb(124, 92, 255)
+    private var playerAppName = ""; private var playerAppIcon: Bitmap? = null
     private var playing = false; private var optimisticUntil = 0L
     private var duration = 0L; private var demo = false; private var demoIdx = 0
     private var basePos = 0L; private var baseTime = 0L; private var speed = 1f
@@ -82,10 +92,28 @@ class IslandView(ctx: Context) : View(ctx) {
     private var currentFps = 60
     private var fpsFrames = 0; private var fpsWindowStart = 0L; private var fpsRunning = false
 
+    // System hardware alert state (charging, ringer, battery low)
+    var sysAlertActive = false; private set
+    private var sysTitle = ""; private var sysSub = ""
+    private var sysColor = Color.rgb(61, 220, 151); private var sysIconKind = "bolt"
+    private val clearSysAlert = Runnable {
+        sysAlertActive = false
+        if (!notifActive && !demo) setExpanded(false)
+        requestLayout()
+        invalidate()
+    }
+
+    // External chronometer / timer state
+    var hasActiveTimer = false; private set
+    private var timerLabel = "Timer"
+    private var timerTargetMs = 0L
+    private var timerCountDown = true
+
     // Notification alert state
     var notifActive = false; private set
     private var notifApp = ""; private var notifTitle = ""; private var notifText = ""
     private var notifIcon: Bitmap? = null
+    private var notifActions: List<String> = emptyList()
     private val clearNotif = Runnable {
         notifActive = false
         setExpanded(false)
@@ -109,7 +137,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private val bars = FloatArray(4); private var bass = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
     private val clip = Path(); private val edge = Path(); private val icon = Path()
-    private val collapse = Runnable { if (!demo && !notifActive) setExpanded(false) }
+    private val collapse = Runnable { if (!demo && !notifActive && !sysAlertActive) setExpanded(false) }
     private var x0 = 0f; private var y0 = 0f; private var longFired = false; private var zone = Z_BODY
     private val longPress = Runnable { longFired = true; buzz(); onAction("open") }
 
@@ -183,7 +211,14 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun fmt(ms: Long): String {
         val neg = ms < 0
         val a = abs(ms)
-        return "${if (neg) "-" else ""}${a / 60000}:${((a / 1000) % 60).toString().padStart(2, '0')}"
+        val hrs = a / 3_600_000
+        val mins = (a / 60_000) % 60
+        val secs = (a / 1000) % 60
+        return if (hrs > 0) {
+            "${if (neg) "-" else ""}$hrs:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+        } else {
+            "${if (neg) "-" else ""}$mins:${secs.toString().padStart(2, '0')}"
+        }
     }
     private fun buzz() { if (cfg.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
     private fun accent(): Int = when (cfg.accent) {
@@ -203,6 +238,11 @@ class IslandView(ctx: Context) : View(ctx) {
             if (demo && playing) v % duration else v.coerceIn(0, duration)
         } else max(v, 0)
     }
+    private fun timerDisplay(): String {
+        val now = System.currentTimeMillis()
+        val diff = if (timerCountDown) max(0L, timerTargetMs - now) else max(0L, now - timerTargetMs)
+        return fmt(diff)
+    }
 
     // ---- public updates from service --------------------------------------------------------
     fun setDeviceTelemetry(route: DeviceTelemetry.AudioRoute, bat: Pair<Int, Boolean>) {
@@ -214,13 +254,53 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    fun showNotification(app: String, t: String, text: String, iconBmp: Bitmap?) {
+    fun setPlayerMeta(appName: String, appIcon: Bitmap?) {
+        playerAppName = appName
+        playerAppIcon = appIcon
+        invalidate()
+    }
+
+    fun showSystemAlert(t: String, sub: String, color: Int, iconType: String = "bolt", durationMs: Long = 3200L) {
+        if (notifActive || demo) return
+        sysTitle = t
+        sysSub = sub
+        sysColor = color
+        sysIconKind = iconType
+        sysAlertActive = true
+        removeCallbacks(collapse)
+        removeCallbacks(clearSysAlert)
+        requestLayout()
+        setExpanded(true)
+        postDelayed(clearSysAlert, durationMs)
+        invalidate()
+    }
+
+    fun setExternalTimer(label: String, targetWallMs: Long, isCountDown: Boolean) {
+        timerLabel = label.ifBlank { "Timer" }
+        timerTargetMs = targetWallMs
+        timerCountDown = isCountDown
+        hasActiveTimer = true
+        requestLayout()
+        invalidate()
+    }
+
+    fun clearExternalTimer() {
+        if (!hasActiveTimer) return
+        hasActiveTimer = false
+        requestLayout()
+        invalidate()
+    }
+
+    fun showNotification(app: String, t: String, text: String, iconBmp: Bitmap?, actions: List<String> = emptyList()) {
         notifApp = app
         notifTitle = t.ifBlank { app }
         notifText = text
         notifIcon = iconBmp
+        notifActions = actions.take(3)
+        sysAlertActive = false
         notifActive = true
         removeCallbacks(collapse)
+        removeCallbacks(clearSysAlert)
         removeCallbacks(clearNotif)
         requestLayout()
         setExpanded(true)
@@ -245,7 +325,7 @@ class IslandView(ctx: Context) : View(ctx) {
             hsv[1] = max(hsv[1], .5f); hsv[2] = max(hsv[2], .8f)
             artAccent = Color.HSVToColor(hsv)
         }
-        if (changed && cfg.peek && !notifActive) peek()
+        if (changed && cfg.peek && !notifActive && !sysAlertActive) peek()
         invalidate()
     }
 
@@ -269,7 +349,9 @@ class IslandView(ctx: Context) : View(ctx) {
         demo = on
         if (on) {
             notifActive = false
+            sysAlertActive = false
             removeCallbacks(clearNotif)
+            removeCallbacks(clearSysAlert)
             demoIdx = 0
             loadDemoTrack(0)
             removeCallbacks(collapse)
@@ -334,7 +416,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun peek() { setExpanded(true); removeCallbacks(collapse); postDelayed(collapse, cfg.collapse * 1000L) }
     private fun scheduleCollapse() {
         removeCallbacks(collapse)
-        if (expanded && !demo && !notifActive) postDelayed(collapse, cfg.collapse * 1000L)
+        if (expanded && !demo && !notifActive && !sysAlertActive) postDelayed(collapse, cfg.collapse * 1000L)
     }
 
     private fun pressTo(v: Float) {
@@ -360,7 +442,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
     // ---- touch: zones, scrubbing, swipes, long-press -------------------------------------------
     private fun zoneAt(x: Float, y: Float): Int {
-        if (!expanded || notifActive) return Z_BODY
+        if (!expanded || notifActive || sysAlertActive) return Z_BODY
         val o = off()
         val localX = x - bodyLeft()
         return when {
@@ -381,6 +463,10 @@ class IslandView(ctx: Context) : View(ctx) {
                         removeCallbacks(clearNotif)
                         notifActive = false
                     }
+                    if (sysAlertActive) {
+                        removeCallbacks(clearSysAlert)
+                        sysAlertActive = false
+                    }
                     setExpanded(false)
                 }
                 return false
@@ -388,7 +474,7 @@ class IslandView(ctx: Context) : View(ctx) {
             MotionEvent.ACTION_DOWN -> {
                 x0 = e.x; y0 = e.y; longFired = false; removeCallbacks(collapse)
                 zone = zoneAt(e.x, e.y); pressTo(1f)
-                if (zone == Z_BODY && !notifActive) postDelayed(longPress, 650)
+                if (zone == Z_BODY && !notifActive && !sysAlertActive) postDelayed(longPress, 650)
                 if (zone == Z_BAR) { scrub = fracAt(e.x); invalidate() }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -400,12 +486,31 @@ class IslandView(ctx: Context) : View(ctx) {
                 val dx = e.x - x0; val dy = e.y - y0
                 val moved = hypot(dx, dy) > dp(14f)
 
+                if (sysAlertActive) {
+                    buzz()
+                    removeCallbacks(clearSysAlert)
+                    sysAlertActive = false
+                    setExpanded(false)
+                    return true
+                }
+
                 if (notifActive) {
+                    val o = off()
+                    val count = notifActions.size
                     if (dy < -dp(28f)) {
                         buzz()
                         removeCallbacks(clearNotif)
                         notifActive = false
                         setExpanded(false)
+                    } else if (!moved && count > 0 && e.y >= o + dp(104f)) {
+                        val localX = (e.x - bodyLeft() - dp(14f)).coerceAtLeast(0f)
+                        val slotW = (bodyW() - dp(28f)) / count
+                        val idx = (localX / slotW).toInt().coerceIn(0, count - 1)
+                        buzz()
+                        removeCallbacks(clearNotif)
+                        notifActive = false
+                        setExpanded(false)
+                        onNotifAction(idx)
                     } else if (!moved) {
                         buzz()
                         removeCallbacks(clearNotif)
@@ -611,7 +716,7 @@ class IslandView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val sh = cfg.shape; val w = bodyW(); val h = bodyH()
         if (w <= 0f || h <= 0f) return
-        val kc = k.coerceIn(0f, 1f); val acc = accent()
+        val kc = k.coerceIn(0f, 1f); val acc = if (sysAlertActive) sysColor else accent()
         val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
         val rad = lerp(dp(sh.cr), dp(34f), kc).coerceAtMost(min(w, h) / 2)
         val nowMs = SystemClock.elapsedRealtime()
@@ -619,7 +724,7 @@ class IslandView(ctx: Context) : View(ctx) {
         lastFrameMs = nowMs
         val t = nowMs / 1000f
 
-        if (playing && cfg.spinArt && !notifActive) {
+        if (playing && cfg.spinArt && !notifActive && !sysAlertActive) {
             artAngle = (artAngle + dt * 36f) % 360f
         } else if (!cfg.spinArt) {
             artAngle = 0f
@@ -690,7 +795,44 @@ class IslandView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
         c.save(); c.clipPath(clip)
 
-        // ---- NOTIFICATION BANNER MODE (2-line wrapped body) ---------------------------------
+        // ---- SYSTEM HARDWARE ALERT PILL (CHARGING / RINGER / BATTERY) ------------------------
+        if (sysAlertActive) {
+            val s = lerp(dp(22f), dp(42f), kc)
+            val ax = dp(16f)
+            val ay = lerp((hc - s) / 2f, o + (h - o - s) / 2f, kc)
+            p.color = Color.argb(52, Color.red(sysColor), Color.green(sysColor), Color.blue(sysColor))
+            c.drawCircle(ax + s / 2f, ay + s / 2f, s / 2f, p)
+            p.color = sysColor
+            val cx = ax + s / 2f; val cy = ay + s / 2f; val r = s * 0.28f
+            if (sysIconKind == "bell") {
+                c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r * 0.7f), 180f, 180f, true, p)
+                c.drawRect(cx - r, cy, cx + r, cy + r * 0.6f, p)
+                c.drawCircle(cx, cy + r * 0.85f, r * 0.25f, p)
+            } else {
+                icon.reset()
+                icon.moveTo(cx + r * 0.15f, cy - r * 1.15f)
+                icon.lineTo(cx - r * 0.75f, cy + r * 0.1f)
+                icon.lineTo(cx - r * 0.05f, cy + r * 0.1f)
+                icon.lineTo(cx - r * 0.2f, cy + r * 1.15f)
+                icon.lineTo(cx + r * 0.75f, cy - r * 0.1f)
+                icon.lineTo(cx + r * 0.05f, cy - r * 0.1f)
+                icon.close()
+                c.drawPath(icon, p)
+            }
+
+            val tx = ax + s + dp(12f)
+            val maxW = max(0f, w - tx - dp(16f))
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(15f); p.color = Color.WHITE
+            c.drawText(fitText(sysTitle, maxW), tx, cy - dp(2f), p)
+            p.typeface = boldTypeface; p.textSize = dp(12.5f); p.color = sysColor
+            c.drawText(fitText(sysSub, maxW), tx, cy + dp(15f), p)
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            return
+        }
+
+        // ---- NOTIFICATION BANNER MODE (2-line wrapped body + action pills) ------------------
         if (notifActive) {
             val s = lerp(dp(22f), dp(48f), kc)
             val ax = dp(14f)
@@ -730,6 +872,26 @@ class IslandView(ctx: Context) : View(ctx) {
                     }
                 }
             }
+
+            if (notifActions.isNotEmpty() && kc > 0.45f) {
+                val actAlpha = (((kc - 0.45f) / 0.55f) * 255).toInt().coerceIn(0, 255)
+                val btnTop = o + dp(106f)
+                val btnH = dp(30f)
+                val padX = dp(14f)
+                val gapX = dp(8f)
+                val count = notifActions.size
+                val btnW = (w - padX * 2 - gapX * (count - 1)) / count
+                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.textAlign = Paint.Align.CENTER
+                for (i in 0 until count) {
+                    val bl = padX + i * (btnW + gapX)
+                    p.color = Color.argb((actAlpha * 0.16f).toInt(), 255, 255, 255)
+                    c.drawRoundRect(bl, btnTop, bl + btnW, btnTop + btnH, dp(15f), dp(15f), p)
+                    p.color = Color.argb(actAlpha, 255, 255, 255)
+                    c.drawText(fitText(notifActions[i], btnW - dp(12f)), bl + btnW / 2f, btnTop + dp(19f), p)
+                }
+                p.textAlign = Paint.Align.LEFT
+            }
+
             applyTextShadow(false)
             c.restore(); c.restore()
             return
@@ -747,6 +909,39 @@ class IslandView(ctx: Context) : View(ctx) {
         else artLayer(c, art, ax, ay, s, acc, 255)
         c.restore()
 
+        // ---- ACTIVE TIMER PILL (when no music is actively playing) --------------------------
+        val timerMode = hasActiveTimer && !playing && !demo && kc < 0.35f
+        if (timerMode) {
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(13f)
+            p.color = acc
+            val tStr = timerDisplay()
+            val tx0 = ax + s + dp(10f)
+            c.drawText(tStr, tx0, h / 2f + dp(4.5f), p)
+            val tw0 = p.measureText(tStr)
+
+            p.typeface = baseTypeface; p.textSize = dp(11.5f)
+            p.color = Color.argb(215, 255, 255, 255)
+            val rightKeep = if (cfg.showFpsPill) dp(48f) else dp(12f)
+            val availLbl = max(0f, w - (tx0 + tw0 + dp(10f)) - rightKeep)
+            if (availLbl > dp(16f)) {
+                p.textAlign = Paint.Align.RIGHT
+                c.drawText(fitText(timerLabel, availLbl), w - rightKeep, h / 2f + dp(4.2f), p)
+                p.textAlign = Paint.Align.LEFT
+            }
+            if (cfg.showFpsPill) {
+                p.typeface = boldTypeface; p.textSize = dp(10.5f)
+                p.color = Color.rgb(80, 235, 160)
+                p.textAlign = Paint.Align.RIGHT
+                c.drawText("${currentFps}fps", w - dp(12f), h / 2f + dp(3.8f), p)
+                p.textAlign = Paint.Align.LEFT
+            }
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            postInvalidateOnAnimation()
+            return
+        }
+
         // ---- COMPACT FPS PILL (when enabled & no music playing) ------------------------------
         val idleFpsMode = cfg.showFpsPill && !playing && !demo && title.isEmpty() && kc < 0.35f
         if (idleFpsMode) {
@@ -754,13 +949,13 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(12.5f)
             p.color = if (currentFps >= 55) Color.rgb(80, 235, 160) else Color.rgb(255, 180, 70)
             val fpsStr = "$currentFps FPS"
-            val fpsX = ax + s + dp(8f)
+            val fpsX = ax + s + dp(10f)
             c.drawText(fpsStr, fpsX, h / 2f + dp(4.5f), p)
             val fpsW = p.measureText(fpsStr)
 
             p.typeface = baseTypeface; p.textSize = dp(11f)
             p.color = Color.argb(210, 255, 255, 255)
-            val availDev = max(0f, w - (fpsX + fpsW + dp(10f)) - dp(12f))
+            val availDev = max(0f, w - (fpsX + fpsW + dp(12f)) - dp(12f))
             if (availDev > dp(16f)) {
                 p.textAlign = Paint.Align.RIGHT
                 c.drawText(fitText(deviceName, availDev), w - dp(12f), h / 2f + dp(4f), p)
@@ -779,10 +974,11 @@ class IslandView(ctx: Context) : View(ctx) {
         val fpsTag = "${currentFps}fps"
         if (cfg.showFpsPill && kc < 0.35f) {
             p.typeface = boldTypeface; p.textSize = dp(10.5f)
-            fpsTagW = p.measureText(fpsTag) + dp(8f)
+            fpsTagW = p.measureText(fpsTag) + dp(14f)
         }
 
-        val vizSpace = (if (!cfg.showVizCompact && kc < 0.25f) dp(14f) else lerp(dp(40f), dp(48f), kc)) + fpsTagW
+        val playerBadgeReserve = if (kc > 0.45f && (playerAppIcon != null || playerAppName.isNotEmpty())) dp(26f) else 0f
+        val vizSpace = (if (!cfg.showVizCompact && kc < 0.25f) dp(14f) else lerp(dp(42f), dp(48f), kc)) + fpsTagW + playerBadgeReserve
         val maxW = max(0f, w - tx - vizSpace)
         val displayTitle = title.ifEmpty { "SettleIsland" }
         val ta = if (sh.text) 255 else (ss(.3f, .8f, kc) * 255).toInt()
@@ -808,21 +1004,32 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // Compact FPS tag beside visualizer when enabled
+        // Compact FPS tag with clean padding beside visualizer
         if (cfg.showFpsPill && kc < 0.35f) {
             val fa = ((1f - kc / 0.35f) * 255).toInt()
             p.typeface = boldTypeface; p.textSize = dp(10.5f)
             p.color = Color.argb(fa, 80, 235, 160)
             p.textAlign = Paint.Align.RIGHT
-            val rightAnchor = if (cfg.showVizCompact) w - dp(38f) else w - dp(14f)
+            val rightAnchor = if (cfg.showVizCompact) w - dp(42f) else w - dp(14f)
             c.drawText(fpsTag, rightAnchor, hc / 2f + dp(3.8f), p)
             p.textAlign = Paint.Align.LEFT
         }
 
         val aa = ss(.25f, .7f, kc)
         if (aa > .01f && maxW > dp(12f)) {
+            // Player app mini-badge in expanded card
+            val pIcon = playerAppIcon
+            if (pIcon != null && o == 0f) {
+                val ps = dp(18f)
+                val px = w - dp(18f) - ps
+                val py = ay + dp(2f)
+                p.alpha = (aa * 235).toInt()
+                c.drawBitmap(pIcon, null, RectF(px, py, px + ps, py + ps), p)
+                p.alpha = 255
+            }
+
             p.typeface = baseTypeface; p.textSize = dp(13.5f); p.color = Color.argb((aa * 200).toInt(), 255, 255, 255)
-            val showArtist = artist.ifEmpty { "Ready" }
+            val showArtist = if (hasActiveTimer) "${timerLabel}: ${timerDisplay()}" else artist.ifEmpty { "Ready" }
             c.drawText(fitText(showArtist, maxW), tx, ay + dp(40f), p)
 
             // Auto-fitting Listening Device + FPS + Battery status line
@@ -867,7 +1074,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val vw = dp(26f)
         val vxC = if (hasGap()) w - (wc - gp) / 4 else w - dp(14f) - vw / 2
         val vizAlpha = if (cfg.showVizCompact) 255 else (ss(.15f, .65f, kc) * 255).toInt()
-        drawViz(c, lerp(vxC, w - dp(16f) - vw / 2, kc), lerp(hc / 2, if (o > 0) o / 2 else dp(32f), kc), lerp(dp(18f), dp(30f), kc), t, acc, vizAlpha)
+        drawViz(c, lerp(vxC, w - dp(16f) - vw / 2, kc), lerp(hc / 2, if (o > 0) o / 2 else dp(44f), kc), lerp(dp(18f), dp(26f), kc), t, acc, vizAlpha)
 
         // ---- PROGRESS BAR + TIMESTAMPS ------------------------------------------------------
         val pg = ss(.35f, .8f, kc)
@@ -914,6 +1121,6 @@ class IslandView(ctx: Context) : View(ctx) {
             c.restore()
         }
         c.restore(); c.restore()
-        if (playing || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
+        if (playing || hasActiveTimer || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     }
 }
