@@ -841,6 +841,52 @@ class SettleIslandService : NotificationListenerService() {
         refresh()
     }
 
+
+    private fun dispatchFallbackMediaKey(keyCode: Int) {
+        try {
+            val am = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode))
+        } catch (_: Throwable) {}
+    }
+
+    fun mediaPrev() {
+        val ctrl = LiveActivityHub.refreshMediaSessions(this)
+        if (ctrl != null) {
+            try { ctrl.transportControls.skipToPrevious() } catch (_: Throwable) {}
+        } else {
+            dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        }
+        refresh()
+    }
+
+    fun mediaPlayPause() {
+        val ctrl = LiveActivityHub.refreshMediaSessions(this)
+        if (ctrl != null) {
+            try {
+                val st = ctrl.playbackState?.state
+                if (st == android.media.session.PlaybackState.STATE_PLAYING) {
+                    ctrl.transportControls.pause()
+                } else {
+                    ctrl.transportControls.play()
+                }
+            } catch (_: Throwable) {}
+        } else {
+            dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        }
+        refresh()
+    }
+
+    fun mediaNext() {
+        val ctrl = LiveActivityHub.refreshMediaSessions(this)
+        if (ctrl != null) {
+            try { ctrl.transportControls.skipToNext() } catch (_: Throwable) {}
+        } else {
+            dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+        }
+        refresh()
+    }
+
     fun refresh() {
         val latestCfg = Prefs.read(this)
         island?.let { v ->

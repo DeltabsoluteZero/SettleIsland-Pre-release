@@ -262,6 +262,12 @@ class IslandView(ctx: Context) : View(ctx) {
     // Animation, jelly morph, double-tap ripple & touch state
     private var k = 0f
     private var expanded = false
+    private var carouselDragX = 0f
+    private var carouselAnimX = 0f
+    private var dismissDragY = 0f
+    private var dismissAnimY = 0f
+    private var isSwipingCarousel = false
+    private var pendingDismissCard: LiveActivityHub.LiveItem? = null
     private var lastSpringFrameMs = 0L
     private var pageSlideOffset = 0f
     private var swipeDownY = -1f
@@ -1520,9 +1526,9 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 if ((playing || demo)) {
                     when {
-                        ev.x < w * 0.36f -> SettleIslandService.instance?.prev()
-                        ev.x <= w * 0.64f -> SettleIslandService.instance?.playPause()
-                        else -> SettleIslandService.instance?.next()
+                        ev.x < w * 0.36f -> SettleIslandService.instance?.mediaPrev()
+                        ev.x <= w * 0.64f -> SettleIslandService.instance?.mediaPlayPause()
+                        else -> SettleIslandService.instance?.mediaNext()
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                 } else {
