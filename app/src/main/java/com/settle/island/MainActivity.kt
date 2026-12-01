@@ -1,5 +1,6 @@
 package com.settle.island
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -17,61 +18,101 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.*
 
 class MainActivity : Activity() {
 
     private var activeTab = 0
+    private var previewExpanded = false
     private lateinit var tabContent: LinearLayout
-    private lateinit var previewPill: TextView
-    private lateinit var previewSub: TextView
-    private lateinit var statusBadge: TextView
-    private lateinit var toggleServiceBtn: Button
+    private lateinit var simIsland: LinearLayout
+    private lateinit var simTitle: TextView
+    private lateinit var simSub: TextView
+    private lateinit var simDot: View
+    private lateinit var statusDot: View
+    private lateinit var statusLabel: TextView
+    private lateinit var powerBtn: TextView
     private val tabButtons = mutableListOf<TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#080A0F")
-        window.navigationBarColor = Color.parseColor("#080A0F")
+        window.statusBarColor = Color.parseColor("#06080D")
+        window.navigationBarColor = Color.parseColor("#06080D")
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#080A0F"))
-            setPadding(dp(16), dp(14), dp(16), dp(12))
+            setBackgroundColor(Color.parseColor("#06080D"))
+            setPadding(dp(16), dp(12), dp(16), dp(10))
         }
 
-        // 1. Top Header Bar
-        val headerRow = LinearLayout(this).apply {
+        // ── 1. TOP STUDIO HEADER ───────────────────────────────────────────
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(12))
+            setPadding(dp(2), dp(2), dp(2), dp(12))
         }
 
-        val titleCol = LinearLayout(this).apply {
+        val titleStack = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val appTitle = TextView(this).apply {
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(this).apply {
             text = "SettleIsland"
             setTextColor(Color.WHITE)
-            textSize = 22f
+            textSize = 23f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        })
+        titleRow.addView(TextView(this).apply {
+            text = "STUDIO"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 9.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(99).toFloat()
+                setColor(Color.argb(38, 125, 211, 252))
+                setStroke(dp(1), Color.argb(85, 125, 211, 252))
+            }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8)
+            }
+            layoutParams = lp
+        })
+
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, 0)
         }
-        statusBadge = TextView(this).apply {
+        statusDot = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { marginEnd = dp(6) }
+        }
+        statusLabel = TextView(this).apply {
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(2), 0, 0)
         }
-        titleCol.addView(appTitle)
-        titleCol.addView(statusBadge)
+        statusRow.addView(statusDot)
+        statusRow.addView(statusLabel)
 
-        toggleServiceBtn = Button(this).apply {
+        titleStack.addView(titleRow)
+        titleStack.addView(statusRow)
+
+        powerBtn = TextView(this).apply {
             textSize = 12.5f
-            isAllCaps = false
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(18), dp(8), dp(18), dp(8))
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            attachSpringPress(this)
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
@@ -87,69 +128,93 @@ class MainActivity : Activity() {
                 root.postDelayed({ refreshHeaderState() }, 260L)
             }
         }
-        headerRow.addView(titleCol)
-        headerRow.addView(toggleServiceBtn)
-        root.addView(headerRow)
+        header.addView(titleStack)
+        header.addView(powerBtn)
+        root.addView(header)
 
-        // 2. Pinned Liquid Glass Live Preview & Quick Test Stage
-        val heroCard = makeGlassCard(
-            fillColor = Color.argb(34, 130, 175, 255),
-            strokeColor = Color.argb(75, 255, 255, 255),
-            radiusDp = 24
+        // ── 2. INTERACTIVE MINI DYNAMIC ISLAND SIMULATOR ───────────────────
+        val stageCard = makeLiquidGlassCard(
+            topFill = Color.argb(44, 96, 165, 250),
+            botFill = Color.argb(24, 15, 20, 32),
+            topStroke = Color.argb(115, 255, 255, 255),
+            botStroke = Color.argb(32, 147, 197, 253),
+            radiusDp = 26
         ).apply {
             setPadding(dp(14), dp(14), dp(14), dp(12))
         }
 
-        val previewStage = LinearLayout(this).apply {
+        val viewport = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(18), dp(16), dp(18))
+            setPadding(dp(14), dp(16), dp(14), dp(14))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(
-                    Color.argb(46, 90, 145, 255),
-                    Color.argb(24, 255, 255, 255),
-                    Color.argb(38, 175, 110, 255)
+                    Color.parseColor("#131D31"),
+                    Color.parseColor("#0C101B"),
+                    Color.parseColor("#1D1633")
                 )
             ).apply {
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), Color.argb(55, 255, 255, 255))
+                cornerRadius = dp(20).toFloat()
+                setStroke(dp(1), Color.argb(45, 255, 255, 255))
             }
         }
 
-        previewPill = TextView(this).apply {
-            text = "SETTLE ISLAND"
+        simIsland = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            attachSpringPress(this)
+            setOnClickListener {
+                previewExpanded = !previewExpanded
+                updateSimulatorIsland(animate = true)
+            }
+        }
+
+        val simTopRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        simDot = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) }
+        }
+        simTitle = TextView(this).apply {
+            text = "SettleIsland Live"
             setTextColor(Color.WHITE)
-            textSize = 12f
+            textSize = 12.5f
             typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(dp(22), dp(10), dp(22), dp(10))
         }
-        previewSub = TextView(this).apply {
-            text = "Tap a quick test chip below to trigger live on your island"
-            setTextColor(Color.argb(170, 255, 255, 255))
+        simTopRow.addView(simDot)
+        simTopRow.addView(simTitle)
+
+        simSub = TextView(this).apply {
+            text = "Liquid Glass • Tap island to expand/collapse preview"
+            setTextColor(Color.argb(180, 226, 232, 240))
             textSize = 11f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(6), 0, 0)
+            visibility = View.GONE
         }
-        previewStage.addView(previewPill, LinearLayout.LayoutParams(
+
+        simIsland.addView(simTopRow)
+        simIsland.addView(simSub)
+        viewport.addView(simIsland, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
-        previewStage.addView(previewSub)
-        heroCard.addView(previewStage)
+        stageCard.addView(viewport)
 
-        val testStrip = LinearLayout(this).apply {
+        // Sandbox Trigger Chips
+        val testRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, 0)
         }
-        val quickTests = listOf(
+        val tests = listOf(
             "Boom" to "boom",
             "OTP" to "otp",
             "Live App" to "live",
             "Rec" to "rec",
             "Focus" to "focus"
         )
-        for ((lbl, code) in quickTests) {
+        for ((lbl, code) in tests) {
             val chip = TextView(this).apply {
                 text = lbl
                 setTextColor(Color.WHITE)
@@ -159,38 +224,38 @@ class MainActivity : Activity() {
                 setPadding(dp(6), dp(8), dp(6), dp(8))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(99).toFloat()
-                    setColor(Color.argb(38, 255, 255, 255))
+                    setColor(Color.argb(34, 255, 255, 255))
                     setStroke(dp(1), Color.argb(55, 255, 255, 255))
                 }
                 val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     setMargins(dp(3), 0, dp(3), 0)
                 }
                 layoutParams = lp
+                attachSpringPress(this)
                 setOnClickListener { runTestTrigger(code) }
             }
-            testStrip.addView(chip)
+            testRow.addView(chip)
         }
-        heroCard.addView(testStrip)
-        root.addView(heroCard)
+        stageCard.addView(testRow)
+        root.addView(stageCard)
 
-        // 3. Category Tab Bar
-        val tabBar = LinearLayout(this).apply {
+        // ── 3. MATERIAL 3 SEGMENTED PILL TAB BAR ───────────────────────────
+        val tabShell = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
             background = GradientDrawable().apply {
                 cornerRadius = dp(99).toFloat()
-                setColor(Color.parseColor("#121620"))
-                setStroke(dp(1), Color.argb(35, 255, 255, 255))
+                setColor(Color.parseColor("#10141E"))
+                setStroke(dp(1), Color.argb(40, 255, 255, 255))
             }
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(12), 0, dp(10)) }
+            ).apply { setMargins(0, dp(10), 0, dp(10)) }
             layoutParams = lp
         }
 
         tabButtons.clear()
-        val tabNames = listOf("Studio", "Effects", "Smart Hub", "System")
-        tabNames.forEachIndexed { idx, name ->
+        listOf("Studio", "Effects", "Smart Hub", "System").forEachIndexed { idx, name ->
             val tb = TextView(this).apply {
                 text = name
                 textSize = 12.5f
@@ -198,6 +263,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(10), dp(8), dp(10))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                attachSpringPress(this)
                 setOnClickListener {
                     activeTab = idx
                     updateTabStyles()
@@ -205,11 +271,11 @@ class MainActivity : Activity() {
                 }
             }
             tabButtons.add(tb)
-            tabBar.addView(tb)
+            tabShell.addView(tb)
         }
-        root.addView(tabBar)
+        root.addView(tabShell)
 
-        // 4. Scrollable Workspace
+        // ── 4. SCROLLABLE STUDIO WORKSPACE ─────────────────────────────────
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -225,7 +291,7 @@ class MainActivity : Activity() {
 
         setContentView(root)
         refreshHeaderState()
-        updatePreviewPill()
+        updateSimulatorIsland(animate = false)
         updateTabStyles()
         renderActiveTab()
     }
@@ -233,47 +299,88 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshHeaderState()
-        updatePreviewPill()
+        updateSimulatorIsland(animate = false)
+    }
+
+    private fun resolveAccentInt(acc: String): Int = when (acc.lowercase()) {
+        "violet", "purple" -> Color.parseColor("#C084FC")
+        "emerald", "green" -> Color.parseColor("#34D399")
+        "rose", "pink", "red" -> Color.parseColor("#FB7185")
+        "amber", "gold", "orange" -> Color.parseColor("#FBBF24")
+        "white" -> Color.WHITE
+        else -> Color.parseColor("#38BDF8")
     }
 
     private fun refreshHeaderState() {
         val running = SettleIslandService.instance != null
-        statusBadge.text = if (running) "● ACTIVE OVERLAY" else "○ OVERLAY STOPPED"
-        statusBadge.setTextColor(if (running) Color.parseColor("#6EE7B7") else Color.parseColor("#94A3B8"))
-        toggleServiceBtn.text = if (running) "Stop Island" else "Start Island"
-        toggleServiceBtn.setTextColor(if (running) Color.WHITE else Color.parseColor("#081018"))
-        toggleServiceBtn.background = GradientDrawable().apply {
+        statusLabel.text = if (running) "OVERLAY RUNNING" else "OVERLAY STOPPED"
+        statusLabel.setTextColor(if (running) Color.parseColor("#6EE7B7") else Color.parseColor("#94A3B8"))
+        statusDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (running) Color.parseColor("#34D399") else Color.parseColor("#64748B"))
+        }
+        powerBtn.text = if (running) "Stop Island" else "Start Island"
+        powerBtn.setTextColor(if (running) Color.WHITE else Color.parseColor("#06101C"))
+        powerBtn.background = GradientDrawable().apply {
             cornerRadius = dp(99).toFloat()
             setColor(if (running) Color.parseColor("#EF4444") else Color.parseColor("#7DD3FC"))
         }
     }
 
-    private fun updatePreviewPill() {
+    private fun updateSimulatorIsland(animate: Boolean) {
         val c = Prefs.read(this)
-        val fillAlpha = ((c.glassOpacity.coerceIn(10, 95) / 100f) * 220f).toInt()
-        val fillCol = when (c.bg) {
-            "glass", "frosted" -> Color.argb(fillAlpha, 22, 28, 40)
-            "art" -> Color.argb(210, 42, 30, 56)
-            else -> Color.parseColor("#0B0D12")
+        val accColor = resolveAccentInt(c.accent)
+        val fillAlpha = ((c.glassOpacity.coerceIn(12, 95) / 100f) * 225f).toInt()
+        val fillTop = when (c.bg) {
+            "glass", "frosted" -> Color.argb(fillAlpha, 30, 38, 54)
+            "art" -> Color.argb(215, 48, 32, 66)
+            else -> Color.parseColor("#090B10")
         }
-        val strokeCol = if (c.bg == "glass" || c.bg == "frosted")
-            Color.argb(150, 210, 232, 255) else Color.argb(65, 255, 255, 255)
+        val fillBot = when (c.bg) {
+            "glass", "frosted" -> Color.argb((fillAlpha * 1.1f).toInt().coerceAtMost(245), 14, 18, 28)
+            "art" -> Color.argb(230, 22, 16, 36)
+            else -> Color.parseColor("#050609")
+        }
 
-        previewPill.background = GradientDrawable().apply {
-            cornerRadius = dp(99).toFloat()
-            setColor(fillCol)
-            setStroke(dp(1), strokeCol)
+        simIsland.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(fillTop, fillBot)
+        ).apply {
+            cornerRadius = dp(if (previewExpanded) 24 else 99).toFloat()
+            setStroke(
+                dp(1),
+                if (c.bg == "glass" || c.bg == "frosted") Color.argb(165, 224, 242, 254)
+                else Color.argb(75, Color.red(accColor), Color.green(accColor), Color.blue(accColor))
+            )
         }
-        previewPill.text = "SETTLE ISLAND  •  ${c.bg.uppercase()} (${c.glassBlurRadius}dp)"
+
+        simDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(accColor)
+        }
+        simTitle.text = if (previewExpanded) "Now Playing • Liquid Glass" else "SettleIsland  •  ${c.bg.uppercase()}"
+        simSub.text = "Blur ${c.glassBlurRadius}dp • Opacity ${c.glassOpacity}% • Tap to collapse"
+        simSub.visibility = if (previewExpanded) View.VISIBLE else View.GONE
+
+        if (animate) {
+            simIsland.scaleX = 0.92f
+            simIsland.scaleY = 0.92f
+            simIsland.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(260L)
+                .setInterpolator(OvershootInterpolator(1.6f))
+                .start()
+        }
     }
 
     private fun updateTabStyles() {
         tabButtons.forEachIndexed { idx, tv ->
             val sel = idx == activeTab
-            tv.setTextColor(if (sel) Color.parseColor("#09111E") else Color.argb(185, 255, 255, 255))
+            tv.setTextColor(if (sel) Color.parseColor("#07111F") else Color.argb(185, 255, 255, 255))
             tv.background = GradientDrawable().apply {
                 cornerRadius = dp(99).toFloat()
-                setColor(if (sel) Color.parseColor("#93C5FD") else Color.TRANSPARENT)
+                setColor(if (sel) Color.parseColor("#7DD3FC") else Color.TRANSPARENT)
             }
         }
     }
@@ -289,9 +396,11 @@ class MainActivity : Activity() {
         }
     }
 
-    // TAB 1: STUDIO (Presets, Liquid Glass Optics, Geometry)
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 1: STUDIO
+    // ═══════════════════════════════════════════════════════════════════════
     private fun renderStudioTab(c: Prefs.Cfg) {
-        val presetCard = addSectionCard("One-Tap Theme Presets", "Instant studio looks with matched glass, blur & motion")
+        val presetCard = addSectionCard("Theme Presets", "One-tap curated studio profiles")
         addChipGrid(
             presetCard,
             listOf(
@@ -332,12 +441,12 @@ class MainActivity : Activity() {
                     put("notifParticles", "pixel_boom")
                 }
             }
-            updatePreviewPill()
+            updateSimulatorIsland(animate = true)
             renderActiveTab()
             toast("Applied preset")
         }
 
-        val glassCard = addSectionCard("Liquid Glass & Blur Optics", "Behind-window blur radius, translucency & ambient glow")
+        val glassCard = addSectionCard("Liquid Glass & Accent", "Real behind-window blur, glass translucency & accent glow")
         addChipGrid(
             glassCard,
             listOf("Liquid Glass" to "glass", "OLED Black" to "black", "Album Cover" to "art"),
@@ -345,38 +454,74 @@ class MainActivity : Activity() {
         ) { bg ->
             put("bg", bg)
             if (bg == "glass" && c.glassBlurRadius == 0) put("glassBlurRadius", 36)
-            updatePreviewPill()
+            updateSimulatorIsland(animate = true)
             renderActiveTab()
         }
 
-        addSlider(glassCard, "Behind-Window Blur Radius", c.glassBlurRadius, 0, 64, "dp") { v ->
+        addSubLabel(glassCard, "Accent Glow Color")
+        val swatchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        val swatches = listOf(
+            "sky" to Color.parseColor("#38BDF8"),
+            "violet" to Color.parseColor("#C084FC"),
+            "emerald" to Color.parseColor("#34D399"),
+            "rose" to Color.parseColor("#FB7185"),
+            "amber" to Color.parseColor("#FBBF24"),
+            "white" to Color.WHITE
+        )
+        for ((name, col) in swatches) {
+            val selected = c.accent.equals(name, ignoreCase = true)
+            val dot = View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(col)
+                    setStroke(dp(if (selected) 3 else 1), if (selected) Color.WHITE else Color.argb(65, 255, 255, 255))
+                }
+                val lp = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) }
+                layoutParams = lp
+                attachSpringPress(this)
+                setOnClickListener {
+                    put("accent", name)
+                    updateSimulatorIsland(animate = true)
+                    renderActiveTab()
+                }
+            }
+            swatchRow.addView(dot)
+        }
+        glassCard.addView(swatchRow)
+
+        addCapsuleSlider(glassCard, "Behind-Window Blur", c.glassBlurRadius, 0, 64, "dp") { v ->
             put("glassBlurRadius", v)
             if (v > 0) put("bg", "glass")
-            updatePreviewPill()
+            updateSimulatorIsland(animate = false)
         }
-        addSlider(glassCard, "Glass Tint Opacity", c.glassOpacity, 10, 95, "%") { v ->
+        addCapsuleSlider(glassCard, "Glass Tint Opacity", c.glassOpacity, 10, 95, "%") { v ->
             put("glassOpacity", v)
             put("bg", "glass")
-            updatePreviewPill()
+            updateSimulatorIsland(animate = false)
         }
-        addSlider(glassCard, "Outer Rim Glow", (c.glow * 100f).toInt(), 0, 100, "%") { v ->
+        addCapsuleSlider(glassCard, "Outer Rim Glow", (c.glow * 100f).toInt(), 0, 100, "%") { v ->
             put("glow", v / 100f)
         }
 
-        val geomCard = addSectionCard("Island Position & Scale", "Align with your camera cutout and adjust pill size")
-        addToggleRow(geomCard, "Drag-to-Position Mode", "Drag the island directly on screen to move it", c.dragMode) {
+        val geomCard = addSectionCard("Position & Dimensions", "Align with your camera cutout and adjust pill size")
+        addM3SwitchRow(geomCard, "Drag-to-Position Mode", "Drag the island directly on screen to move it", c.dragMode) {
             put("dragMode", it)
         }
-        addToggleRow(geomCard, "Force Expanded Preview", "Keep island expanded while tuning layout", c.preview) {
+        addM3SwitchRow(geomCard, "Force Expanded Preview", "Keep island expanded while tuning layout", c.preview) {
             put("preview", it)
         }
-        addSlider(geomCard, "Horizontal Position (X)", c.x.toInt(), -220, 220, "px") { put("x", it.toFloat()) }
-        addSlider(geomCard, "Vertical Position (Y)", c.y.toInt(), 0, 180, "px") { put("y", it.toFloat()) }
-        addSlider(geomCard, "Island Scale", (c.scale * 100f).toInt(), 70, 150, "%") { put("scale", it / 100f) }
-        addSlider(geomCard, "Split Gap", c.gap.toInt(), 0, 48, "dp") { put("gap", it.toFloat()) }
+        addCapsuleSlider(geomCard, "Horizontal Offset (X)", c.x.toInt(), -220, 220, "px") { put("x", it.toFloat()) }
+        addCapsuleSlider(geomCard, "Vertical Offset (Y)", c.y.toInt(), 0, 180, "px") { put("y", it.toFloat()) }
+        addCapsuleSlider(geomCard, "Island Scale", (c.scale * 100f).toInt(), 70, 150, "%") { put("scale", it / 100f) }
+        addCapsuleSlider(geomCard, "Split Pill Gap", c.gap.toInt(), 0, 48, "dp") { put("gap", it.toFloat()) }
     }
 
-    // TAB 2: EFFECTS (Particles, Spark Colors, Waveforms & Shaders)
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 2: EFFECTS
+    // ═══════════════════════════════════════════════════════════════════════
     private fun renderEffectsTab(c: Prefs.Cfg) {
         val partCard = addSectionCard("Notification Particles", "Choose burst physics when alerts arrive")
         addChipGrid(
@@ -388,7 +533,7 @@ class MainActivity : Activity() {
             renderActiveTab()
         }
 
-        addSubLabel(partCard, "Spark & Glow Color")
+        addSubLabel(partCard, "Spark & Explosion Color")
         addChipGrid(
             partCard,
             listOf("Accent" to "accent", "Gold" to "gold", "Cyan" to "cyan", "Rose" to "rose", "Emerald" to "emerald", "Rainbow" to "rainbow"),
@@ -398,7 +543,7 @@ class MainActivity : Activity() {
             renderActiveTab()
         }
 
-        addSubLabel(partCard, "Trigger Conditions")
+        addSubLabel(partCard, "Trigger Rules")
         addChipGrid(
             partCard,
             listOf("All Alerts" to "all", "VIP Only" to "vip", "Music Only" to "music"),
@@ -409,21 +554,23 @@ class MainActivity : Activity() {
         }
 
         val motionCard = addSectionCard("Shaders & Music Motion", "Toggle border beams, RGB gradients & audio waveform")
-        addToggleRow(motionCard, "Squiggly Waveform Seekbar", "Animated audio wave progress bar in expanded player", c.waveProgress) {
+        addM3SwitchRow(motionCard, "Squiggly Waveform Seekbar", "Interactive animated audio wave bar in player", c.waveProgress) {
             put("waveProgress", it)
         }
-        addToggleRow(motionCard, "Specular Border Beam", "Traveling light highlight along the island rim", c.borderBeam) {
+        addM3SwitchRow(motionCard, "Specular Border Beam", "Traveling light highlight along the island rim", c.borderBeam) {
             put("borderBeam", it)
         }
-        addToggleRow(motionCard, "RGB Moving Gradient", "Continuous rainbow color cycle across background", c.movingGradient) {
+        addM3SwitchRow(motionCard, "RGB Moving Gradient", "Continuous rainbow color cycle across background", c.movingGradient) {
             put("movingGradient", it)
         }
     }
 
-    // TAB 3: SMART HUB (Quick App Dock, Live App Reader, Telemetry & VIP)
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 3: SMART HUB
+    // ═══════════════════════════════════════════════════════════════════════
     private fun renderSmartHubTab(c: Prefs.Cfg) {
         val dockCard = addSectionCard("Swappable Quick App Dock", "Tap any slot below to assign any app from your phone")
-        addToggleRow(dockCard, "Enable Quick App Dock", "Show 4-slot quick launcher row on island", c.quickDockEnabled) {
+        addM3SwitchRow(dockCard, "Enable Quick App Dock", "Show 4-slot quick launcher row on island", c.quickDockEnabled) {
             put("quickDockEnabled", it)
         }
 
@@ -449,6 +596,7 @@ class MainActivity : Activity() {
                     setMargins(dp(4), 0, dp(4), 0)
                 }
                 layoutParams = lp
+                attachSpringPress(this)
                 setOnClickListener {
                     showAppPickerDialog("Swap Dock Slot ${slot + 1}") { pkg, lbl ->
                         val latest = Prefs.read(this@MainActivity)
@@ -471,7 +619,7 @@ class MainActivity : Activity() {
         dockCard.addView(dockRow)
 
         val readerCard = addSectionCard("Universal Live App Reader", "Surface live telemetry, FPS overlays & progress bars from any app")
-        addToggleRow(readerCard, "Read All Active & Progress Apps", "Auto-display ongoing notifications & download progress", c.readAllApps) {
+        addM3SwitchRow(readerCard, "Read All Active & Progress Apps", "Auto-display ongoing notifications & download progress", c.readAllApps) {
             put("readAllApps", it)
         }
 
@@ -504,14 +652,14 @@ class MainActivity : Activity() {
         readerCard.addView(btnRow)
 
         val mediaCard = addSectionCard("Media, Telemetry & Smart Tools", "Control album art, network speed / FPS readout & smart utilities")
-        addToggleRow(mediaCard, "Show Album Art", "Display album cover thumbnail and background art", c.showAlbumArt) { put("showAlbumArt", it) }
-        addToggleRow(mediaCard, "Spinning Album Disc", "Rotate album cover slowly while music plays", c.spinArt) { put("spinArt", it) }
-        addToggleRow(mediaCard, "Show Network Speed (KB/s)", "Show live data throughput badge when idle", c.showNetSpeed) { put("showNetSpeed", it) }
-        addToggleRow(mediaCard, "Show FPS Pill", "Show real-time refresh rate / FPS readout", c.showFpsPill) { put("showFpsPill", it) }
-        addToggleRow(mediaCard, "Smart OTP Code Copier", "Detect 4–8 digit verification codes for 1-tap copy", c.smartOtp) { put("smartOtp", it) }
-        addToggleRow(mediaCard, "Quick Clipboard Pocket", "Keep recent copied text accessible from the island", c.clipboardPocket) { put("clipboardPocket", it) }
-        addToggleRow(mediaCard, "Screen Recording & Cast Pill", "Show live timer during screen capture or casting", c.screenRecCast) { put("screenRecCast", it) }
-        addToggleRow(mediaCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
+        addM3SwitchRow(mediaCard, "Show Album Art", "Display album cover thumbnail and background art", c.showAlbumArt) { put("showAlbumArt", it) }
+        addM3SwitchRow(mediaCard, "Spinning Album Disc", "Rotate album cover slowly while music plays", c.spinArt) { put("spinArt", it) }
+        addM3SwitchRow(mediaCard, "Show Network Speed (KB/s)", "Show live data throughput badge when idle", c.showNetSpeed) { put("showNetSpeed", it) }
+        addM3SwitchRow(mediaCard, "Show FPS Pill", "Show real-time refresh rate / FPS readout", c.showFpsPill) { put("showFpsPill", it) }
+        addM3SwitchRow(mediaCard, "Smart OTP Code Copier", "Detect 4–8 digit verification codes for 1-tap copy", c.smartOtp) { put("smartOtp", it) }
+        addM3SwitchRow(mediaCard, "Quick Clipboard Pocket", "Keep recent copied text accessible from the island", c.clipboardPocket) { put("clipboardPocket", it) }
+        addM3SwitchRow(mediaCard, "Screen Recording & Cast Pill", "Show live timer during screen capture or casting", c.screenRecCast) { put("screenRecCast", it) }
+        addM3SwitchRow(mediaCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
 
         addSubLabel(mediaCard, "VIP Contact Names (Comma Separated)")
         val vipInput = makeGlassEditText("e.g. Mom, Alex, Boss", c.vipRulesRaw)
@@ -525,7 +673,9 @@ class MainActivity : Activity() {
         })
     }
 
-    // TAB 4: SYSTEM (Permissions Checklist & JSON Config Backup)
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 4: SYSTEM
+    // ═══════════════════════════════════════════════════════════════════════
     private fun renderSystemTab(c: Prefs.Cfg) {
         val permCard = addSectionCard("Required Permissions", "Grant these so Android never blocks or kills the island")
 
@@ -581,7 +731,7 @@ class MainActivity : Activity() {
                 }
                 ed.apply()
                 syncOverlay()
-                updatePreviewPill()
+                updateSimulatorIsland(animate = true)
                 renderActiveTab()
                 toast("Restored config from clipboard!")
             } catch (_: Throwable) {
@@ -593,6 +743,9 @@ class MainActivity : Activity() {
         backupCard.addView(row)
     }
 
+    // ═══════════════════════════════════════════════════════════════════════
+    // CUSTOM MATERIAL 3 LIQUID-GLASS WIDGET BUILDERS
+    // ═══════════════════════════════════════════════════════════════════════
     private fun runTestTrigger(code: String) {
         val svc = SettleIslandService.instance
         if (svc == null) {
@@ -631,18 +784,38 @@ class MainActivity : Activity() {
         } catch (_: Throwable) {}
     }
 
-    private fun makeGlassCard(
-        fillColor: Int = Color.parseColor("#121621"),
-        strokeColor: Int = Color.argb(38, 255, 255, 255),
-        radiusDp: Int = 22
+    private fun attachSpringPress(v: View) {
+        v.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    view.animate().scaleX(0.95f).scaleY(0.95f).setDuration(95L)
+                        .setInterpolator(DecelerateInterpolator()).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(210L)
+                        .setInterpolator(OvershootInterpolator(1.8f)).start()
+                }
+            }
+            false
+        }
+    }
+
+    private fun makeLiquidGlassCard(
+        topFill: Int = Color.parseColor("#161C2B"),
+        botFill: Int = Color.parseColor("#0E121C"),
+        topStroke: Int = Color.argb(62, 255, 255, 255),
+        botStroke: Int = Color.argb(18, 255, 255, 255),
+        radiusDp: Int = 24
     ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(16))
-            background = GradientDrawable().apply {
+            setPadding(dp(16), dp(15), dp(16), dp(16))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(topFill, botFill)
+            ).apply {
                 cornerRadius = dp(radiusDp).toFloat()
-                setColor(fillColor)
-                setStroke(dp(1), strokeColor)
+                setStroke(dp(1), topStroke)
             }
             val lp = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -652,7 +825,7 @@ class MainActivity : Activity() {
     }
 
     private fun addSectionCard(title: String, subtitle: String): LinearLayout {
-        val card = makeGlassCard()
+        val card = makeLiquidGlassCard()
         card.addView(TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
@@ -661,7 +834,7 @@ class MainActivity : Activity() {
         })
         card.addView(TextView(this).apply {
             text = subtitle
-            setTextColor(Color.argb(155, 255, 255, 255))
+            setTextColor(Color.argb(150, 255, 255, 255))
             textSize = 11.5f
             setPadding(0, dp(2), 0, dp(10))
         })
@@ -700,24 +873,26 @@ class MainActivity : Activity() {
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setTextColor(if (active) Color.parseColor("#081018") else Color.WHITE)
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setTextColor(if (active) Color.parseColor("#06101C") else Color.WHITE)
+                setPadding(dp(10), dp(11), dp(10), dp(11))
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(if (active) Color.parseColor("#7DD3FC") else Color.argb(30, 255, 255, 255))
-                    setStroke(dp(1), if (active) Color.parseColor("#BAE6FD") else Color.argb(42, 255, 255, 255))
+                    cornerRadius = dp(15).toFloat()
+                    setColor(if (active) Color.parseColor("#7DD3FC") else Color.argb(26, 255, 255, 255))
+                    setStroke(dp(1), if (active) Color.parseColor("#BAE6FD") else Color.argb(45, 255, 255, 255))
                 }
                 val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     setMargins(dp(3), 0, dp(3), 0)
                 }
                 layoutParams = lp
+                attachSpringPress(this)
                 setOnClickListener { onSelect(value) }
             }
             row?.addView(chip)
         }
     }
 
-    private fun addSlider(
+    // Custom Material 3 Capsule Slider (No Stock SeekBar)
+    private fun addCapsuleSlider(
         parent: LinearLayout,
         label: String,
         current: Int,
@@ -726,51 +901,109 @@ class MainActivity : Activity() {
         unit: String,
         onChanged: (Int) -> Unit
     ) {
-        val lbl = TextView(this).apply {
-            text = "$label: $current$unit"
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(6))
+        }
+        val titleTv = TextView(this).apply {
+            text = label
             setTextColor(Color.argb(230, 255, 255, 255))
             textSize = 12.5f
-            setPadding(0, dp(8), 0, dp(4))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val sb = SeekBar(this).apply {
-            max = maxVal - minVal
-            progress = (current - minVal).coerceIn(0, maxVal - minVal)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = minVal + p
-                    lbl.text = "$label: $v$unit"
-                    if (fromUser) onChanged(v)
+        val valBadge = TextView(this).apply {
+            text = "$current$unit"
+            setTextColor(Color.parseColor("#7DD3FC"))
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(9), dp(3), dp(9), dp(3))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(99).toFloat()
+                setColor(Color.argb(34, 125, 211, 252))
+            }
+        }
+        header.addView(titleTv)
+        header.addView(valBadge)
+        parent.addView(header)
+
+        var curVal = current.coerceIn(minVal, maxVal)
+        val trackHeight = dp(24)
+        val trackFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, trackHeight)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(99).toFloat()
+                setColor(Color.argb(28, 255, 255, 255))
+                setStroke(dp(1), Color.argb(42, 255, 255, 255))
+            }
+        }
+
+        val fillView = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#818CF8"))
+            ).apply {
+                cornerRadius = dp(99).toFloat()
+            }
+        }
+        trackFrame.addView(fillView, FrameLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.MATCH_PARENT))
+
+        fun syncFill(widthPx: Int) {
+            if (widthPx <= 0) return
+            val frac = ((curVal - minVal).toFloat() / (maxVal - minVal).coerceAtLeast(1)).coerceIn(0f, 1f)
+            val fillW = (dp(20) + (widthPx - dp(20)) * frac).toInt()
+            fillView.layoutParams = FrameLayout.LayoutParams(fillW, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+
+        trackFrame.post { syncFill(trackFrame.width) }
+        trackFrame.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    val frac = (ev.x / v.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val next = minVal + Math.round(frac * (maxVal - minVal))
+                    if (next != curVal) {
+                        curVal = next
+                        valBadge.text = "$curVal$unit"
+                        syncFill(v.width)
+                        onChanged(curVal)
+                    }
+                    true
                 }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    true
+                }
+                else -> false
+            }
         }
-        parent.addView(lbl)
-        parent.addView(sb)
+        parent.addView(trackFrame)
     }
 
-    private fun addToggleRow(
+    // Custom Spring-Animated Material 3 Pill Switch (No Stock Switch)
+    private fun addM3SwitchRow(
         parent: LinearLayout,
         title: String,
         subtitle: String,
         checked: Boolean,
         onToggle: (Boolean) -> Unit
     ) {
+        var isOn = checked
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(7), 0, dp(7))
+            setPadding(0, dp(8), 0, dp(8))
         }
         val textCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(10)
+                marginEnd = dp(12)
             }
         }
         textCol.addView(TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
         })
         textCol.addView(TextView(this).apply {
@@ -778,12 +1011,47 @@ class MainActivity : Activity() {
             setTextColor(Color.argb(145, 255, 255, 255))
             textSize = 11f
         })
-        val sw = Switch(this).apply {
-            isChecked = checked
-            setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+
+        val pillW = dp(50)
+        val pillH = dp(28)
+        val thumbSize = dp(20)
+        val pad = dp(4)
+
+        val switchFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(pillW, pillH)
         }
+        val thumb = View(this)
+        switchFrame.addView(thumb, FrameLayout.LayoutParams(thumbSize, thumbSize, Gravity.CENTER_VERTICAL))
+
+        fun applyVisual(animate: Boolean) {
+            switchFrame.background = GradientDrawable().apply {
+                cornerRadius = dp(99).toFloat()
+                setColor(if (isOn) Color.parseColor("#7DD3FC") else Color.argb(34, 255, 255, 255))
+                setStroke(dp(1), if (isOn) Color.parseColor("#BAE6FD") else Color.argb(55, 255, 255, 255))
+            }
+            thumb.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (isOn) Color.parseColor("#06101C") else Color.argb(210, 255, 255, 255))
+            }
+            val targetX = if (isOn) (pillW - thumbSize - pad).toFloat() else pad.toFloat()
+            if (animate) {
+                thumb.animate().translationX(targetX).setDuration(190L)
+                    .setInterpolator(OvershootInterpolator(1.4f)).start()
+            } else {
+                thumb.translationX = targetX
+            }
+        }
+        applyVisual(animate = false)
+
+        row.setOnClickListener {
+            isOn = !isOn
+            row.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            applyVisual(animate = true)
+            onToggle(isOn)
+        }
+
         row.addView(textCol)
-        row.addView(sw)
+        row.addView(switchFrame)
         parent.addView(row)
     }
 
@@ -791,7 +1059,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
+            setPadding(0, dp(7), 0, dp(7))
         }
         val infoCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -800,7 +1068,7 @@ class MainActivity : Activity() {
         infoCol.addView(TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
         })
         infoCol.addView(TextView(this).apply {
@@ -825,9 +1093,9 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.argb(115, 255, 255, 255))
             textSize = 12.5f
-            setPadding(dp(14), dp(11), dp(14), dp(11))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(15).toFloat()
                 setColor(Color.argb(28, 255, 255, 255))
                 setStroke(dp(1), Color.argb(45, 255, 255, 255))
             }
@@ -841,11 +1109,12 @@ class MainActivity : Activity() {
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(14), dp(11), dp(14), dp(11))
             background = GradientDrawable().apply {
                 cornerRadius = dp(99).toFloat()
                 setColor(bgCol)
             }
+            attachSpringPress(this)
             setOnClickListener { onClick() }
         }
     }

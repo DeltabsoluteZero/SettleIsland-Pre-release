@@ -739,6 +739,17 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
+    
+    fun seekToFraction(frac: Float) {
+        try {
+            val msm = getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+            val ctrls = msm?.getActiveSessions(android.content.ComponentName(this, NotificationListenerService::class.java))
+            val ctrl = ctrls?.firstOrNull() ?: return
+            val dur = ctrl.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            if (dur > 0L) ctrl.transportControls.seekTo((dur * frac.coerceIn(0f, 1f)).toLong())
+        } catch (_: Throwable) {}
+    }
+
     fun refresh() {
         val v = island ?: return
         val rv = rootView ?: return
