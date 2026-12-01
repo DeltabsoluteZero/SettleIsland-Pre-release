@@ -1253,15 +1253,30 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private var scrubbingTrack = false
+    private var collapseCooldownUntil = 0L
+    private var ignoreGestureUntilUp = false
     private var scrubFrac = -1f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        // Dedicated music track scrubbing & tap-to-close handling
+        // 1. If we just collapsed on this finger press, swallow remaining events until finger lifts
+        if (ignoreGestureUntilUp) {
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                ignoreGestureUntilUp = false
+            }
+            return true
+        }
+
+        // 2. Prevent accidental re-expand right after collapsing
+        if (!expanded && android.os.SystemClock.uptimeMillis() < collapseCooldownUntil) {
+            if (e.actionMasked == MotionEvent.ACTION_UP) return true
+        }
+
+        // 3. Dedicated music track scrubbing hitbox (locks gesture from DOWN to UP)
         if (expanded && (playing || demo)) {
             val barL = dp(18f)
             val barR = width - dp(18f)
-            val barTop = height * 0.52f
-            val barBot = height * 0.76f
+            val barTop = height * 0.44f
+            val barBot = height * 0.78f
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (e.y in barTop..barBot && e.x in barL..barR && barR > barL) {
@@ -1270,6 +1285,39 @@ class IslandView(ctx: Context) : View(ctx) {
                         invalidate()
                         return true
                     }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (scrubbingTrack && barR > barL) {
+                        scrubFrac = ((e.x - barL) / (barR - barL)).coerceIn(0f, 1f)
+                        invalidate()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (scrubbingTrack) {
+                        val finalFrac = scrubFrac
+                        scrubbingTrack = false
+                        scrubFrac = -1f
+                        if (finalFrac >= 0f) {
+                            SettleIslandService.instance?.seekToFraction(finalFrac)
+                        }
+                        invalidate()
+                        return true
+                    }
+                }
+            }
+        }
+
+        // 4. Tapping the upper header/title area of an expanded island collapses it cleanly without re-opening
+        if (expanded && !scrubbingTrack && e.actionMasked == MotionEvent.ACTION_UP && e.y < dp(54f)) {
+            expanded = false
+            quickDockOpen = false
+            collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L
+            ignoreGestureUntilUp = false
+            requestLayout()
+            invalidate()
+            return true
+        }
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (scrubbingTrack && barR > barL) {
@@ -2076,8 +2124,10 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.shader = null
             }
             else -> {
-                p.color = Color.BLACK
+                if (cfg.bg != "glass" && cfg.bg != "frosted") {
+            p.color = Color.BLACK
                 c.drawPath(clip, p)
+        }
             }
         }
 
