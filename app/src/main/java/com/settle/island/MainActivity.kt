@@ -131,17 +131,31 @@ class MainActivity : AppCompatActivity() {
         powerButton = MaterialButton(this).apply {
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    toast("Grant 'Display over other apps' first")
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     return@setOnClickListener
                 }
-                val running = SettleIslandService.instance != null
+                val svc = SettleIslandService.instance
+                val running = SettleIslandService.isOverlayActive
                 val intent = Intent(this@MainActivity, SettleIslandService::class.java)
                 if (running) {
+                    svc?.disableOverlay()
                     stopService(intent)
+                    toast("SettleIsland stopped")
                 } else {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+                    if (svc != null) {
+                        svc.enableOverlay()
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startForegroundService(intent)
+                    } else {
+                        startService(intent)
+                    }
+                    toast("SettleIsland started")
                 }
-                root.postDelayed({ refreshHeaderState() }, 260L)
+                refreshHeaderState()
+                root.postDelayed({ refreshHeaderState() }, 200L)
+                root.postDelayed({ refreshHeaderState() }, 600L)
             }
         }
         topBar.addView(titleCol)
@@ -244,7 +258,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshHeaderState() {
-        val running = SettleIslandService.instance != null
+        val running = SettleIslandService.isOverlayActive
         statusSubtitle.text = if (running) "Overlay active • Material 3" else "Overlay stopped • Tap Start to enable"
         powerButton.text = if (running) "Stop" else "Start"
     }

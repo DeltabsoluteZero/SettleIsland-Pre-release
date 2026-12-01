@@ -57,6 +57,7 @@ import java.util.Locale
 
 class SettleIslandService : NotificationListenerService() {
     companion object {
+        @Volatile var isOverlayActive: Boolean = false
         @Volatile var instance: SettleIslandService? = null
     }
 
@@ -208,6 +209,7 @@ class SettleIslandService : NotificationListenerService() {
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
+        isOverlayActive = false
         instance = null
         cleanup()
     }
@@ -537,9 +539,12 @@ class SettleIslandService : NotificationListenerService() {
             setPadding(dpI(6f), dpI(6f), dpI(6f), dpI(6f))
             setOnClickListener { closeInlineReply(dismissNotif = false) }
         }
-        bar.addView(edit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(edit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            isOverlayActive = true)
         bar.addView(sendBtn)
+            isOverlayActive = true
         bar.addView(closeBtn)
+            isOverlayActive = true
         replyInput = edit
         return bar
     }
@@ -651,10 +656,12 @@ class SettleIslandService : NotificationListenerService() {
             visibility = View.GONE
         }
         val bar = buildReplyBar(density)
-        container.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        container.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            isOverlayActive = true)
         container.addView(
             bar,
-            FrameLayout.LayoutParams((324 * density).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            FrameLayout.LayoutParams((324 * density)
+            isOverlayActive = true.toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                 bottomMargin = (16 * density).toInt()
             }
         )
@@ -669,6 +676,7 @@ class SettleIslandService : NotificationListenerService() {
         }
         place()
         wm.addView(container, lp)
+            isOverlayActive = true
         rootView = container
         island = v
         replyBar = bar
@@ -748,6 +756,30 @@ class SettleIslandService : NotificationListenerService() {
             val ctrl = ctrls?.firstOrNull() ?: return
             val dur = ctrl.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
             if (dur > 0L) ctrl.transportControls.seekTo((dur * frac.coerceIn(0f, 1f)).toLong())
+        } catch (_: Throwable) {}
+    }
+
+    fun enableOverlay() {
+        try {
+            instance = this
+            if (island == null) {
+                refresh()
+            }
+            isOverlayActive = (island != null)
+            refresh()
+        } catch (_: Throwable) {}
+    }
+
+    fun disableOverlay() {
+        try {
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager
+            island?.let { v ->
+                try { wm?.removeViewImmediate(v) } catch (_: Throwable) {
+                    try { wm?.removeView(v) } catch (_: Throwable) {}
+                }
+            }
+            island = null
+            isOverlayActive = false
         } catch (_: Throwable) {}
     }
 
@@ -942,7 +974,8 @@ class SettleIslandService : NotificationListenerService() {
             try { cm?.unregisterTorchCallback(torchCb) } catch (_: Exception) {}
             try { cm?.unregisterAvailabilityCallback(camAvailCb) } catch (_: Exception) {}
             try { unregisterReceiver(sysReceiver) } catch (_: Exception) {}
-            try { wm.removeView(rootView) } catch (_: Exception) {}
+            try { wm.removeView(rootView)
+            isOverlayActive = false } catch (_: Exception) {}
             rootView = null
             island = null
             replyBar = null
