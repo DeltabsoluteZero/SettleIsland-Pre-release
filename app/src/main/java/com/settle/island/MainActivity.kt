@@ -455,6 +455,7 @@ class MainActivity : ComponentActivity() {
         val (accent, setAccent) = str("accent", "art")
         val (bg, setBg) = str("bg", "transparent")
         val (glow, setGlow) = flt("glow", 100f)
+        val (movingGradient, setMovingGradient) = bool("movingGradient", true)
         val (spinArt, setSpinArt) = bool("spinArt", false)
         val (showVizCompact, setShowVizCompact) = bool("showVizCompact", true)
         Section("Look & Transparency") {
@@ -498,6 +499,7 @@ class MainActivity : ComponentActivity() {
             SliderRow("Visualizer sensitivity", vizGain, 50f..200f, "%", setVizGain)
             Text("Accent color", style = MaterialTheme.typography.labelLarge)
             AccentChips(accent, setAccent)
+            SwitchRow("Moving gradient color", "Smoothly shifts dual-tone gradient colors across the island", movingGradient, setMovingGradient)
             SliderRow("Border glow intensity", glow, 0f..150f, "%", setGlow)
             SwitchRow("Spinning vinyl art", "Rotates album cover like a disc while playing", spinArt, setSpinArt)
             SwitchRow("Compact visualizer", "Show mini equalizer when island is collapsed", showVizCompact, setShowVizCompact)

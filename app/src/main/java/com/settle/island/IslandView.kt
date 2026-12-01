@@ -27,7 +27,7 @@ private class SpringInterp(private val zeta: Float = .72f, private val w0: Float
 
 /**
  * The island. Handles Media playback, Multi-Player switching, Double-Tap +/-10s seek,
- * Volume drag, Dual-Tone ambient glow, Jelly touch physics, Download progress rings,
+ * Volume drag, Dual-Tone moving gradient glow, Jelly touch physics, Download progress rings,
  * Live Timers, System Hardware alerts, and Incoming Notification banners with Quick-Reply.
  */
 class IslandView(ctx: Context) : View(ctx) {
@@ -883,7 +883,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun applyTextShadow(enable: Boolean) {
-        if (enable && cfg.bg == "transparent") {
+        if (enable && (cfg.bg == "transparent" || cfg.movingGradient)) {
             p.setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(200, 0, 0, 0))
         } else {
             p.clearShadowLayer()
@@ -1057,19 +1057,55 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
+        // Toggleable moving gradient color wash across the island body
+        if (cfg.movingGradient) {
+            val phase = t * 0.72f
+            val dx = cos(phase) * (w * 0.65f)
+            val dy = sin(phase * 0.85f) * (h * 0.65f)
+            val cx = w / 2f
+            val cy = h / 2f
+            val bodyAlpha = when (cfg.bg) {
+                "black" -> 96
+                "transparent" -> 82
+                "glass" -> 88
+                "neon" -> 115
+                else -> 105
+            }
+            val hsv3 = FloatArray(3)
+            Color.colorToHSV(acc, hsv3)
+            hsv3[0] = (hsv3[0] + 28f * sin(phase * 0.65f) + 360f) % 360f
+            hsv3[1] = max(hsv3[1], 0.55f)
+            hsv3[2] = max(hsv3[2], 0.85f)
+            val accMid = Color.HSVToColor(hsv3)
+
+            val g1 = Color.argb(bodyAlpha, Color.red(acc), Color.green(acc), Color.blue(acc))
+            val g2 = Color.argb((bodyAlpha * 0.85f).toInt(), Color.red(accMid), Color.green(accMid), Color.blue(accMid))
+            val g3 = Color.argb(bodyAlpha, Color.red(acc2), Color.green(acc2), Color.blue(acc2))
+            p.shader = LinearGradient(
+                cx - dx, cy - dy, cx + dx, cy + dy,
+                intArrayOf(g1, g2, g3),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.MIRROR
+            )
+            c.drawPath(clip, p)
+            p.shader = null
+        }
+
         // dual-tone ambient border glow ring
-        val glowBoost = if (cfg.bg == "neon") 1.45f else 1f
+        val glowBoost = if (cfg.bg == "neon" || cfg.movingGradient) 1.45f else 1f
         val glowAlpha = ((48 + bass * 207) * cfg.glow * glowBoost).toInt().coerceIn(0, 255)
         if (glowAlpha > 2) {
             body(edge, dp(.85f), dp(.85f), w - dp(.85f), h - dp(.85f), rad)
             p.style = Paint.Style.STROKE
-            p.strokeWidth = dp(if (cfg.bg == "neon") 2.1f else 1.5f)
+            p.strokeWidth = dp(if (cfg.bg == "neon" || cfg.movingGradient) 2.0f else 1.5f)
             val c1 = Color.argb(glowAlpha, Color.red(acc), Color.green(acc), Color.blue(acc))
             val c2 = Color.argb(glowAlpha, Color.red(acc2), Color.green(acc2), Color.blue(acc2))
-            if (cfg.bg == "neon" || cfg.bg == "glass") {
+            if (cfg.movingGradient || cfg.bg == "neon" || cfg.bg == "glass") {
                 val sg = SweepGradient(w / 2f, h / 2f, intArrayOf(c1, c2, c1), null)
-                gradMatrix.setRotate((t * 48f) % 360f, w / 2f, h / 2f)
-                sg.setLocalMatrix(gradMatrix)
+                if (cfg.movingGradient) {
+                    gradMatrix.setRotate((t * 68f) % 360f, w / 2f, h / 2f)
+                    sg.setLocalMatrix(gradMatrix)
+                }
                 p.shader = sg
                 c.drawPath(edge, p)
                 p.shader = null
@@ -1087,8 +1123,8 @@ class IslandView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
         c.save(); c.clipPath(clip)
 
-        // Subtle dual-tone ambient art bloom when expanded in glass/neon mode
-        if (kc > 0.25f && (cfg.bg == "glass" || cfg.bg == "neon")) {
+        // Subtle dual-tone ambient art bloom when expanded in glass/neon/moving-gradient mode
+        if (kc > 0.25f && (cfg.movingGradient || cfg.bg == "glass" || cfg.bg == "neon")) {
             val bloomA = ((kc - 0.25f) * 34f).toInt().coerceIn(0, 34)
             p.shader = LinearGradient(
                 0f, 0f, w, h * 0.7f,
@@ -1134,6 +1170,7 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawText(fitText(sysSub, maxW), tx, cy + dp(15f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
+            if (cfg.movingGradient) postInvalidateOnAnimation()
             return
         }
 
@@ -1204,6 +1241,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
             applyTextShadow(false)
             c.restore(); c.restore()
+            if (cfg.movingGradient) postInvalidateOnAnimation()
             return
         }
 
@@ -1250,6 +1288,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             applyTextShadow(false)
             c.restore(); c.restore()
+            if (cfg.movingGradient) postInvalidateOnAnimation()
             return
         }
 
@@ -1319,6 +1358,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             applyTextShadow(false)
             c.restore(); c.restore()
+            if (cfg.movingGradient) postInvalidateOnAnimation()
             return
         }
 
@@ -1545,6 +1585,6 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
         c.restore(); c.restore()
-        if (playing || hasActiveTimer || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
+        if (cfg.movingGradient || playing || hasActiveTimer || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     }
 }
