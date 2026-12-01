@@ -1133,10 +1133,10 @@ class IslandView(ctx: Context) : View(ctx) {
 
     // ---- animation ---------------------------------------------------------------------------
     private fun setExpanded(e: Boolean) {
+        var big = expanded
         if (expanded == e) return
         expanded = e; anim?.cancel()
         updateFpsLoop()
-        val big = expanded
         if (e) {
             big = true
             requestLayout()
@@ -1210,6 +1210,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(w: Int, h: Int) {
+        var big = expanded
         if (big || particles.isNotEmpty()) {
             setMeasuredDimension((wE() + dp(32f)).roundToInt(), (hE() + dp(40f)).roundToInt())
         } else {
