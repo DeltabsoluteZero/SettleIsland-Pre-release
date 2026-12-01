@@ -47,6 +47,8 @@ class IslandView(ctx: Context) : View(ctx) {
     var onToggleTorchOff: () -> Unit = {}
     var onCopyOtp: (String) -> Unit = {}
     var onCopyClipPocket: () -> Unit = {}
+    var onLaunchDockSlot: (Int) -> Unit = {}
+    var onAdjustVolume: (Int) -> Unit = {}
     var onDragPosition: (Float, Float) -> Unit = { _, _ -> }
     var onPinchScale: (Float) -> Unit = {}
 
@@ -154,6 +156,23 @@ class IslandView(ctx: Context) : View(ctx) {
     var micInUse = false; private set
     var camInUse = false; private set
     var torchActive = false; private set
+
+    // Charge-Up -> Detonation Pixelated Boom state + Quick App Dock + Volume HUD + Pomodoro
+    var boomChargePhase = 0f // > 0f while charging up before detonation
+    var boomChargeColor = Color.WHITE
+    private var pendingBoomBlast = false
+    private var pendingBoomC1 = Color.WHITE
+    private var pendingBoomC2 = Color.CYAN
+    private var pendingBoomVip = false
+
+    var quickDockOpen = false; private set
+    private val clearQuickDock = Runnable { quickDockOpen = false; invalidate() }
+    var lastTapUpMs = 0L
+    private var tapCountHelper = 0
+    var volumeHudLevel = -1; private set
+    private val clearVolumeHud = Runnable { volumeHudLevel = -1; invalidate() }
+
+    var pomodoroEndMs = 0L; private set
 
     // Screen Recording & Cast Live Activity
     var screenRecActive = false; private set
@@ -481,6 +500,33 @@ class IslandView(ctx: Context) : View(ctx) {
 
     // ---- Particle Burst Engine --------------------------------------------------------------
     fun spawnNotifParticles(c1: Int, c2: Int, vipBoost: Boolean = false) {
+        if (cfg.notifParticles == "pixel_boom") {
+            boomChargePhase = 1.0f
+            boomChargeColor = c1
+            pendingBoomBlast = true
+            pendingBoomC1 = c1
+            pendingBoomC2 = c2
+            pendingBoomVip = vipBoost
+            // Spawn inward-converging charge pixels around the island perimeter
+            val wNow = max(width.toFloat(), dp(140f))
+            val hNow = max(height.toFloat(), dp(36f))
+            val cx = wNow / 2f
+            val cy = hNow / 2f
+            val count = if (vipBoost) 22 else 14
+            for (i in 0 until count) {
+                val ang = (i.toFloat() / count) * (Math.PI.toFloat() * 2f) + (Math.random().toFloat() * 0.35f)
+                val dist = max(wNow * 0.62f, dp(72f)) + Math.random().toFloat() * dp(28f)
+                val px = cx + cos(ang) * dist
+                val py = cy + sin(ang) * (dist * 0.55f)
+                val vx = (cx - px) * 3.4f
+                val vy = (cy - py) * 3.4f
+                val hue = ((i * 360f / count) + (System.nanoTime() % 360L)) % 360f
+                val col = Color.HSVToColor(floatArrayOf(hue, 0.92f, 1.0f))
+                particles.add(NotifParticle(px, py, vx, vy, dp(3.5f), col, 0.28f, 0.28f, 3))
+            }
+            postInvalidateOnAnimation()
+            return
+        }
         val mode = cfg.notifParticles
         if (mode == "off") return
         val cx = max(wE(), dp(260f)) / 2f
@@ -686,6 +732,47 @@ class IslandView(ctx: Context) : View(ctx) {
             requestLayout()
             invalidate()
         }
+    }
+
+    private fun detonatePixelBoom() {
+        val wNow = max(width.toFloat(), dp(140f))
+        val hNow = max(height.toFloat(), dp(36f))
+        val cx = wNow / 2f
+        val cy = hNow / 2f
+        boomFlash = 1.0f
+        springJelly(0.085f, -0.055f)
+        val count = if (pendingBoomVip) 38 else 26
+        val baseHue = (System.nanoTime() / 1_000_000L % 360L).toFloat()
+        for (i in 0 until count) {
+            val ang = (i.toFloat() / count) * (Math.PI.toFloat() * 2f) + (Math.random().toFloat() * 0.25f)
+            val spd = dp(65f) + Math.random().toFloat() * dp(135f)
+            val vx = cos(ang) * spd
+            val vy = sin(ang) * spd * 0.85f - dp(18f)
+            val hue = (baseHue + i * (360f / count)) % 360f
+            val col = Color.HSVToColor(floatArrayOf(hue, 0.95f, 1.0f))
+            val sz = dp(3.8f + (i % 3) * 1.4f)
+            val life = 0.55f + (i % 4) * 0.08f
+            particles.add(NotifParticle(cx, cy, vx, vy, sz, col, life, life, 3))
+        }
+    }
+
+    fun startPomodoro(minutes: Int = 25) {
+        pomodoroEndMs = System.currentTimeMillis() + minutes * 60_000L
+        requestLayout()
+        invalidate()
+    }
+
+    fun stopPomodoro() {
+        pomodoroEndMs = 0L
+        requestLayout()
+        invalidate()
+    }
+
+    fun showVolumeHud(pct: Int) {
+        volumeHudLevel = pct.coerceIn(0, 100)
+        removeCallbacks(clearVolumeHud)
+        postDelayed(clearVolumeHud, 1800L)
+        invalidate()
     }
 
     fun setScreenRecording(active: Boolean, startWallMs: Long = System.currentTimeMillis()) {
@@ -1240,6 +1327,18 @@ class IslandView(ctx: Context) : View(ctx) {
                     removeCallbacks(clearOtp)
                     otpCode = ""; otpApp = ""
                     onCopyOtp(codeToCopy)
+                    invalidate()
+                    return true
+                }
+
+                if (quickDockOpen && !moved) {
+                    val slotW = max(1f, (width - dp(24f)) / 4f)
+                    val slotIdx = ((ev.x - dp(12f)) / slotW).toInt().coerceIn(0, 3)
+                    springJelly()
+                    buzz()
+                    removeCallbacks(clearQuickDock)
+                    quickDockOpen = false
+                    onLaunchDockSlot(slotIdx)
                     invalidate()
                     return true
                 }
@@ -1994,6 +2093,84 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawText(fitText(clipPocketPreview, max(0f, w - dp(28f) - cw)), dp(14f) + cw, h / 2f + dp(4f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
+            return
+        }
+
+        // Charge-Up Rainbow Core (compressing energy ring & flash box before Pixelated Boom)
+        if (boomChargePhase > 0.001f) {
+            val progress = 1f - boomChargePhase // 0 -> 1 as charge completes
+            val inset = dp(10f) * (1f - progress)
+            val chargeHue = ((t * 540f) % 360f)
+            val chargeCol = Color.HSVToColor(floatArrayOf(chargeHue, 0.95f, 1f))
+            body(edge, inset, inset * 0.5f, w - inset, h - inset * 0.5f, max(dp(4f), rad * (1f - progress * 0.45f)))
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(2f + progress * 3.5f)
+            p.color = Color.argb((120 + progress * 135).toInt(), Color.red(chargeCol), Color.green(chargeCol), Color.blue(chargeCol))
+            c.drawPath(edge, p)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb((progress * 90f).toInt(), 255, 255, 255)
+            c.drawPath(edge, p)
+        }
+
+        // Quick App Dock (4 one-tap app slots on double-tap)
+        if (quickDockOpen && cfg.quickDockEnabled) {
+            applyTextShadow(true)
+            val labels = listOf("CAM", "MUSIC", "WEB", "GEAR")
+            val slotW = (w - dp(24f)) / 4f
+            for (idx in 0 until 4) {
+                val sx = dp(12f) + idx * slotW
+                val pillL = sx + dp(3f)
+                val pillR = sx + slotW - dp(3f)
+                val pillT = (h - dp(22f)) / 2f
+                p.style = Paint.Style.FILL
+                p.color = Color.argb(46, 255, 255, 255)
+                c.drawRoundRect(pillL, pillT, pillR, pillT + dp(22f), dp(11f), dp(11f), p)
+                p.typeface = boldTypeface; p.textSize = dp(10f); p.color = if (idx == 0) acc else Color.WHITE
+                p.textAlign = Paint.Align.CENTER
+                c.drawText(labels[idx], (pillL + pillR) / 2f, h / 2f + dp(3.6f), p)
+            }
+            p.textAlign = Paint.Align.LEFT
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            return
+        }
+
+        // Swipe Volume HUD Pill
+        if (volumeHudLevel >= 0) {
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = acc
+            c.drawText("VOL", dp(14f), h / 2f + dp(3.8f), p)
+            val barL = dp(44f)
+            val barR = w - dp(44f)
+            val barY = h / 2f
+            p.style = Paint.Style.STROKE; p.strokeWidth = dp(4f); p.strokeCap = Paint.Cap.ROUND
+            p.color = Color.argb(65, 255, 255, 255)
+            c.drawLine(barL, barY, barR, barY, p)
+            p.color = acc
+            c.drawLine(barL, barY, barL + (barR - barL) * (volumeHudLevel / 100f), barY, p)
+            p.style = Paint.Style.FILL
+            p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = Color.WHITE
+            p.textAlign = Paint.Align.RIGHT
+            c.drawText("$volumeHudLevel%", w - dp(12f), h / 2f + dp(3.8f), p)
+            p.textAlign = Paint.Align.LEFT
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            return
+        }
+
+        // Pomodoro Focus Countdown Pill
+        if (pomodoroEndMs > System.currentTimeMillis() && !playing && !demo && !notifActive && !callActive && kc < 0.35f) {
+            val rem = max(0L, pomodoroEndMs - System.currentTimeMillis())
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = acc
+            c.drawText("FOCUS", dp(14f), h / 2f + dp(3.8f), p)
+            p.typeface = boldTypeface; p.textSize = dp(12f); p.color = Color.WHITE
+            p.textAlign = Paint.Align.RIGHT
+            c.drawText(fmt(rem), w - dp(14f), h / 2f + dp(4f), p)
+            p.textAlign = Paint.Align.LEFT
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            postInvalidateOnAnimation()
             return
         }
 

@@ -91,7 +91,9 @@ object Prefs {
         val screenRecCast: Boolean = true,
         val vipRulesRaw: String = "",
         val readAllApps: Boolean = true,
-        val watchedAppsRaw: String = "amd, scene, devcheck, cpu, monitor, download"
+        val watchedAppsRaw: String = "amd, scene, devcheck, cpu, monitor, download",
+        val quickDockEnabled: Boolean = true,
+        val swipeVolume: Boolean = true
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -194,7 +196,9 @@ object Prefs {
             screenRecCast = s.getBoolean("screenRecCast", true),
             vipRulesRaw = s.getString("vipRulesRaw", "") ?: "",
             readAllApps = s.getBoolean("readAllApps", true),
-            watchedAppsRaw = s.getString("watchedAppsRaw", "amd, scene, devcheck, cpu, monitor, download") ?: ""
+            watchedAppsRaw = s.getString("watchedAppsRaw", "amd, scene, devcheck, cpu, monitor, download") ?: "",
+            quickDockEnabled = s.getBoolean("quickDockEnabled", true),
+            swipeVolume = s.getBoolean("swipeVolume", true)
         )
     }
 
@@ -303,5 +307,36 @@ object Prefs {
             .putBoolean("preview", keepPreview)
             .putString("installed_sha", keepSha)
             .apply()
+    }
+
+    fun exportBackupJson(c: android.content.Context): String {
+        val all = sp(c).all
+        val obj = org.json.JSONObject()
+        for ((k, v) in all) {
+            if (v != null) obj.put(k, v)
+        }
+        return obj.toString(2)
+    }
+
+    fun importBackupJson(c: android.content.Context, raw: String): Boolean {
+        return try {
+            val obj = org.json.JSONObject(raw)
+            val e = sp(c).edit()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                when (val v = obj.get(k)) {
+                    is Boolean -> e.putBoolean(k, v)
+                    is Int -> e.putInt(k, v)
+                    is Long -> e.putLong(k, v)
+                    is Double -> e.putFloat(k, v.toFloat())
+                    is String -> e.putString(k, v)
+                }
+            }
+            e.apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 }

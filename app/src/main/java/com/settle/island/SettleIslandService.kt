@@ -938,6 +938,16 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
+    fun testPixelBoom() {
+        h.post {
+            island?.spawnNotifParticles(android.graphics.Color.CYAN, android.graphics.Color.MAGENTA, vipBoost = true)
+        }
+    }
+
+    fun startPomodoro(mins: Int = 25) {
+        h.post { island?.startPomodoro(mins) }
+    }
+
     fun showOtp(app: String, code: String) {
         h.post { island?.showOtpCode(app, code) }
     }
