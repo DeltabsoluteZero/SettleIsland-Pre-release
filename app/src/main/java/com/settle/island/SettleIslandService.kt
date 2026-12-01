@@ -203,6 +203,14 @@ class SettleIslandService : NotificationListenerService() {
 
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
+    fun showOtp(app: String, code: String) {
+        handler.post { view?.showOtpCode(app, code) }
+    }
+
+    fun updateLiveActivity(t: String, sub: String, badge: String) {
+        handler.post { view?.setLiveActivity(t, sub, badge) }
+    }
+
     override fun onDestroy() { cleanup(); super.onDestroy() }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
