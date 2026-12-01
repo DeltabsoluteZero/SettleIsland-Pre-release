@@ -260,7 +260,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var boldTypeface: Typeface = Typeface.DEFAULT_BOLD
 
     // Animation, jelly morph, double-tap ripple & touch state
-    private var k = 0f; private var expanded = false; private var big = false
+    private var k = 0f; private var expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L; private var big = false
     private var press = 0f; private var pop = 1f; private var scrub = -1f
     private var jellyX = 0f; private var jellyY = 0f
     private var rippleSide = 0; private var rippleAlpha = 0f
@@ -1254,29 +1254,15 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private var scrubbingTrack = false
     private var collapseCooldownUntil = 0L
-    private var ignoreGestureUntilUp = false
     private var scrubFrac = -1f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        // 1. If we just collapsed on this finger press, swallow remaining events until finger lifts
-        if (ignoreGestureUntilUp) {
-            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
-                ignoreGestureUntilUp = false
-            }
-            return true
-        }
-
-        // 2. Prevent accidental re-expand right after collapsing
-        if (!expanded && android.os.SystemClock.uptimeMillis() < collapseCooldownUntil) {
-            if (e.actionMasked == MotionEvent.ACTION_UP) return true
-        }
-
-        // 3. Dedicated music track scrubbing hitbox (locks gesture from DOWN to UP)
+        // Dedicated music track scrubbing & tap-to-close handling
         if (expanded && (playing || demo)) {
             val barL = dp(18f)
             val barR = width - dp(18f)
-            val barTop = height * 0.44f
-            val barBot = height * 0.78f
+            val barTop = height * 0.52f
+            val barBot = height * 0.76f
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (e.y in barTop..barBot && e.x in barL..barR && barR > barL) {
@@ -1307,42 +1293,9 @@ class IslandView(ctx: Context) : View(ctx) {
                 }
             }
         }
-
-        // 4. Tapping the upper header/title area of an expanded island collapses it cleanly without re-opening
-        if (expanded && !scrubbingTrack && e.actionMasked == MotionEvent.ACTION_UP && e.y < dp(54f)) {
-            expanded = false
-            quickDockOpen = false
-            collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L
-            ignoreGestureUntilUp = false
-            requestLayout()
-            invalidate()
-            return true
-        }
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (scrubbingTrack && barR > barL) {
-                        scrubFrac = ((e.x - barL) / (barR - barL)).coerceIn(0f, 1f)
-                        invalidate()
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (scrubbingTrack) {
-                        val finalFrac = scrubFrac
-                        scrubbingTrack = false
-                        scrubFrac = -1f
-                        if (finalFrac >= 0f) {
-                            SettleIslandService.instance?.seekToFraction(finalFrac)
-                        }
-                        invalidate()
-                        return true
-                    }
-                }
-            }
-        }
         // Tapping top header zone inside expanded island cleanly collapses it
         if (expanded && e.actionMasked == MotionEvent.ACTION_UP && !scrubbingTrack && e.y < dp(46f)) {
-            expanded = false; quickDockOpen = false
+            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L; quickDockOpen = false
             requestLayout()
             invalidate()
             return true
@@ -1986,17 +1939,17 @@ class IslandView(ctx: Context) : View(ctx) {
         c.drawPath(edge, p)
         p.shader = null
 
-        // 2. Subtle center legibility diffusion so white song text stays readable on bright wallpapers
+        // 2. Subtle center legibility diffusion so white track text stays readable
         p.shader = android.graphics.RadialGradient(
             w * 0.5f, h * 0.52f, max(w * 0.55f, dp(36f)),
-            intArrayOf(Color.argb(46, 8, 12, 22), Color.TRANSPARENT),
+            intArrayOf(Color.argb(44, 8, 12, 22), Color.TRANSPARENT),
             floatArrayOf(0f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawPath(edge, p)
         p.shader = null
 
-        // 3. Thick curved 3D glass bevel wall around the capsule ends (matches iOS 26 Liquid Glass)
+        // 3. Thick curved 3D glass bevel wall around the capsule ends
         p.style = Paint.Style.STROKE
         p.strokeWidth = dp(6.0f)
         p.maskFilter = android.graphics.BlurMaskFilter(dp(2.2f), android.graphics.BlurMaskFilter.Blur.NORMAL)
@@ -2130,10 +2083,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.shader = null
             }
             else -> {
-                if (cfg.bg != "glass" && cfg.bg != "frosted") {
-            p.color = Color.BLACK
+                p.color = if (cfg.bg == "glass" || cfg.bg == "frosted") Color.TRANSPARENT else Color.BLACK
                 c.drawPath(clip, p)
-        }
             }
         }
 
@@ -2471,50 +2422,48 @@ class IslandView(ctx: Context) : View(ctx) {
             c.save()
             edge.reset(); edge.addCircle(ax + s / 2f, ay + s / 2f, s / 2f, Path.Direction.CW); c.clipPath(edge)
         if (cfg.bg == "glass" || cfg.bg == "frosted") drawLiquidGlassLayer(c, w, h, rad, acc)
-        if (cfg.bg != "glass" && cfg.bg != "frosted") {
-                artLayer(c, callIcon, ax, ay, s, acc, 255)
-                c.restore()
+            artLayer(c, callIcon, ax, ay, s, acc, 255)
+            c.restore()
 
-                val tx = ax + s + dp(10f)
-                val maxW = max(0f, w - tx - dp(16f))
-                applyTextShadow(true)
-                val elapsedSec = max(0L, (System.currentTimeMillis() - callStartWallMs) / 1000L)
-                val timerTag = if (callStartWallMs > 0L) fmt(elapsedSec * 1000L) else "CALL"
-                p.typeface = boldTypeface; p.textSize = dp(11f); p.color = acc
-                p.textAlign = Paint.Align.RIGHT
-                c.drawText(timerTag, w - dp(16f), ay + dp(16f), p)
-                val tagW = p.measureText(timerTag) + dp(8f)
-                p.textAlign = Paint.Align.LEFT
+            val tx = ax + s + dp(10f)
+            val maxW = max(0f, w - tx - dp(16f))
+            applyTextShadow(true)
+            val elapsedSec = max(0L, (System.currentTimeMillis() - callStartWallMs) / 1000L)
+            val timerTag = if (callStartWallMs > 0L) fmt(elapsedSec * 1000L) else "CALL"
+            p.typeface = boldTypeface; p.textSize = dp(11f); p.color = acc
+            p.textAlign = Paint.Align.RIGHT
+            c.drawText(timerTag, w - dp(16f), ay + dp(16f), p)
+            val tagW = p.measureText(timerTag) + dp(8f)
+            p.textAlign = Paint.Align.LEFT
 
-                p.typeface = boldTypeface; p.textSize = dp(14.5f); p.color = Color.WHITE
-                c.drawText(fitText(callName, max(0f, maxW - tagW)), tx, ay + dp(20f), p)
+            p.typeface = boldTypeface; p.textSize = dp(14.5f); p.color = Color.WHITE
+            c.drawText(fitText(callName, max(0f, maxW - tagW)), tx, ay + dp(20f), p)
 
-                if (kc > 0.35f) {
-                    p.typeface = baseTypeface; p.textSize = dp(12.5f); p.color = Color.argb(215, 255, 255, 255)
-                    c.drawText(fitText(callSub.ifEmpty { "Voice Call" }, maxW), tx, ay + dp(38f), p)
-                }
+            if (kc > 0.35f) {
+                p.typeface = baseTypeface; p.textSize = dp(12.5f); p.color = Color.argb(215, 255, 255, 255)
+                c.drawText(fitText(callSub.ifEmpty { "Voice Call" }, maxW), tx, ay + dp(38f), p)
+            }
 
-                if (notifActions.isNotEmpty() && kc > 0.45f) {
-                    val actAlpha = (((kc - 0.45f) / 0.55f) * 255).toInt().coerceIn(0, 255)
-                    val btnTop = o + dp(90f)
-                    val btnH = dp(30f)
-                    val padX = dp(14f)
-                    val gapX = dp(8f)
-                    val count = notifActions.size
-                    val btnW = (w - padX * 2 - gapX * (count - 1)) / count
-                    p.typeface = boldTypeface; p.textSize = dp(11.5f); p.textAlign = Paint.Align.CENTER
-                    for (i in 0 until count) {
-                        val bl = padX + i * (btnW + gapX)
-                        val labelLower = notifActions[i].lowercase()
-                        p.color = when {
-                            labelLower.contains("decline") || labelLower.contains("hang") || labelLower.contains("end") ->
-                                Color.argb((actAlpha * 0.45f).toInt(), 255, 75, 95)
-                            labelLower.contains("answer") || labelLower.contains("accept") ->
-                                Color.argb((actAlpha * 0.45f).toInt(), 61, 220, 151)
-                            else -> Color.argb((actAlpha * 0.18f).toInt(), 255, 255, 255)
-                        }
-                        c.drawRoundRect(bl, btnTop, bl + btnW, btnTop + btnH, dp(15f)
-        }, dp(15f), p)
+            if (notifActions.isNotEmpty() && kc > 0.45f) {
+                val actAlpha = (((kc - 0.45f) / 0.55f) * 255).toInt().coerceIn(0, 255)
+                val btnTop = o + dp(90f)
+                val btnH = dp(30f)
+                val padX = dp(14f)
+                val gapX = dp(8f)
+                val count = notifActions.size
+                val btnW = (w - padX * 2 - gapX * (count - 1)) / count
+                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.textAlign = Paint.Align.CENTER
+                for (i in 0 until count) {
+                    val bl = padX + i * (btnW + gapX)
+                    val labelLower = notifActions[i].lowercase()
+                    p.color = when {
+                        labelLower.contains("decline") || labelLower.contains("hang") || labelLower.contains("end") ->
+                            Color.argb((actAlpha * 0.45f).toInt(), 255, 75, 95)
+                        labelLower.contains("answer") || labelLower.contains("accept") ->
+                            Color.argb((actAlpha * 0.45f).toInt(), 61, 220, 151)
+                        else -> Color.argb((actAlpha * 0.18f).toInt(), 255, 255, 255)
+                    }
+                    c.drawRoundRect(bl, btnTop, bl + btnW, btnTop + btnH, dp(15f), dp(15f), p)
                     p.color = Color.argb(actAlpha, 255, 255, 255)
                     c.drawText(fitText(notifActions[i], btnW - dp(12f)), bl + btnW / 2f, btnTop + dp(19f), p)
                 }
