@@ -231,6 +231,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        SettleIslandService.instance?.clearLive()
         if (sbn == null) return
         if (sbn.key == activeTimerKey) {
             activeTimerKey = null
@@ -932,6 +933,10 @@ class SettleIslandService : NotificationListenerService() {
 
     fun showOtp(app: String, code: String) {
         h.post { island?.showOtpCode(app, code) }
+    }
+
+    fun clearLive() {
+        h.post { island?.clearLiveActivity() }
     }
 
     fun updateLiveActivity(t: String, sub: String, badge: String) {

@@ -89,7 +89,9 @@ object Prefs {
         val lockDimMode: Boolean = true,
         val clipboardPocket: Boolean = true,
         val screenRecCast: Boolean = true,
-        val vipRulesRaw: String = ""
+        val vipRulesRaw: String = "",
+        val readAllApps: Boolean = true,
+        val watchedAppsRaw: String = "amd, scene, devcheck, cpu, monitor, download"
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -190,7 +192,9 @@ object Prefs {
             lockDimMode = s.getBoolean("lockDimMode", true),
             clipboardPocket = s.getBoolean("clipboardPocket", true),
             screenRecCast = s.getBoolean("screenRecCast", true),
-            vipRulesRaw = s.getString("vipRulesRaw", "") ?: ""
+            vipRulesRaw = s.getString("vipRulesRaw", "") ?: "",
+            readAllApps = s.getBoolean("readAllApps", true),
+            watchedAppsRaw = s.getString("watchedAppsRaw", "amd, scene, devcheck, cpu, monitor, download") ?: ""
         )
     }
 
