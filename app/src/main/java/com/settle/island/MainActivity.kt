@@ -1274,6 +1274,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun put(key: String, value: Any) {
+        if (key.contains("blur", ignoreCase = true)) {
+            val bVal = (value as? Number)?.toInt() ?: value?.toString()?.toIntOrNull() ?: 20
+            getSharedPreferences("island", Context.MODE_PRIVATE).edit()
+                .putInt("blur", bVal)
+                .putInt("glassBlur", bVal)
+                .putInt("glassBlurRadius", bVal)
+                .putInt("blurRadius", bVal)
+                .apply()
+            SettleIslandService.instance?.refresh()
+        }
         when (k) {
             "shape", "islandShape", "pillShape", "style" -> {
                 val sVal = v?.toString() ?: "pill"
