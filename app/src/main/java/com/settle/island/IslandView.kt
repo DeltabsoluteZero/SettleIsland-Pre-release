@@ -3343,6 +3343,85 @@ class IslandView(ctx: Context) : View(ctx) {
         val clipPath = buildIslandShapePath(width.toFloat(), height.toFloat())
         c.save()
         c.clipPath(clipPath)
+
+        // Liquid Glass translucent refraction, blur diffusion & specular edge pass
+        if (isLiquidGlassActive()) {
+            val pillW = width.toFloat()
+            val pillH = height.toFloat()
+            val sp = context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE)
+            val opacityPct = sp.getInt("glassOpacity", cfg.glassOpacity).coerceIn(8, 95)
+            val blurDp = when {
+                sp.contains("glassBlurRadius") -> sp.getInt("glassBlurRadius", cfg.glassBlurRadius)
+                sp.contains("blurRadius") -> sp.getInt("blurRadius", cfg.glassBlurRadius)
+                sp.contains("glassBlur") -> sp.getInt("glassBlur", cfg.glassBlurRadius)
+                sp.contains("blur") -> sp.getInt("blur", cfg.glassBlurRadius)
+                else -> cfg.glassBlurRadius
+            }.coerceIn(0, 60)
+            val blurFactor = (blurDp / 40f).coerceIn(0f, 1.25f)
+            val accCol = resolveAccentColor()
+            val shapePath = buildIslandShapePath(pillW, pillH)
+
+            val topFrostAlpha = ((opacityPct * 0.85f) + (blurFactor * 78f)).toInt().coerceIn(18, 210)
+            val midTintAlpha = ((opacityPct * 1.35f) + (blurFactor * 55f)).toInt().coerceIn(22, 225)
+            val botFrostAlpha = ((opacityPct * 1.15f) + (blurFactor * 68f)).toInt().coerceIn(24, 220)
+
+            val glassShader = android.graphics.LinearGradient(
+                0f, 0f, 0f, pillH,
+                intArrayOf(
+                    android.graphics.Color.argb(topFrostAlpha, 235, 244, 255),
+                    android.graphics.Color.argb(
+                        midTintAlpha,
+                        (14 + blurFactor * 26).toInt().coerceAtMost(90),
+                        (20 + blurFactor * 30).toInt().coerceAtMost(95),
+                        (32 + blurFactor * 38).toInt().coerceAtMost(115)
+                    ),
+                    android.graphics.Color.argb(
+                        botFrostAlpha,
+                        (android.graphics.Color.red(accCol) / 5 + blurFactor * 22).toInt().coerceAtMost(110),
+                        (android.graphics.Color.green(accCol) / 5 + blurFactor * 24).toInt().coerceAtMost(115),
+                        (android.graphics.Color.blue(accCol) / 4 + blurFactor * 30).toInt().coerceAtMost(130)
+                    )
+                ),
+                floatArrayOf(0f, 0.48f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            val savedMode = p.xfermode
+            p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC)
+            p.style = Paint.Style.FILL
+            p.shader = glassShader
+            c.drawPath(shapePath, p)
+            p.shader = null
+            p.xfermode = savedMode
+
+            if (blurDp > 0) {
+                val oldMask = p.maskFilter
+                p.maskFilter = android.graphics.BlurMaskFilter(
+                    dp((blurDp * 0.45f).coerceIn(2f, 22f)),
+                    android.graphics.BlurMaskFilter.Blur.NORMAL
+                )
+                p.color = android.graphics.Color.argb((blurFactor * 64f).toInt().coerceIn(10, 95), 255, 255, 255)
+                c.drawPath(shapePath, p)
+                p.maskFilter = oldMask
+            }
+
+            val rimShader = android.graphics.LinearGradient(
+                0f, 0f, pillW, pillH,
+                intArrayOf(
+                    android.graphics.Color.argb(185, 255, 255, 255),
+                    android.graphics.Color.argb(110, android.graphics.Color.red(accCol), android.graphics.Color.green(accCol), android.graphics.Color.blue(accCol)),
+                    android.graphics.Color.argb(145, 255, 255, 255)
+                ),
+                null,
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(1.1f + blurFactor * 0.65f)
+            p.shader = rimShader
+            c.drawPath(shapePath, p)
+            p.shader = null
+            p.style = Paint.Style.FILL
+        }
+
         // 1. Expanded 3D Dual-Orb Stage when visualizer is set to 3D Orbs
         if (expanded && playing && cfg.viz.equals("orbs", ignoreCase = true)) {
             draw3dOrbsVisualizer(c, width * 0.5f, height * 0.43f, width * 0.48f, dp(32f), resolveAccentColor())
