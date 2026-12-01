@@ -17,9 +17,9 @@ import android.view.Gravity
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.WindowCompat
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -31,7 +31,11 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import org.json.JSONArray
+import org.json.JSONObject
 import rikka.shizuku.Shizuku
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -39,6 +43,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var contentContainer: LinearLayout
     private lateinit var statusSubtitle: TextView
     private lateinit var powerButton: MaterialButton
+
+    private var latestReleaseTag: String = ""
+    private var latestReleaseNotes: String = ""
+    private var latestApkUrl: String = ""
+    private var updateStatusMsg: String = "Tap Check for Updates to scan GitHub Releases"
 
     private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuGrantHelper.REQ_CODE_SHIZUKU) {
@@ -49,21 +58,20 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     toast("Shizuku permission denied")
                 }
-                if (activeTab == 3) renderActiveTab()
+                if (activeTab == 4) renderActiveTab()
             }
         }
     }
 
     private val shizukuBinderListener = Shizuku.OnBinderReceivedListener {
         runOnUiThread {
-            if (activeTab == 3) renderActiveTab()
+            if (activeTab == 4) renderActiveTab()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         DynamicColors.applyToActivityIfAvailable(this)
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, true)
 
         try {
             Shizuku.addRequestPermissionResultListener(shizukuPermListener)
@@ -75,11 +83,28 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(resolveAttrColor(com.google.android.material.R.attr.colorSurface))
         }
 
-        // ── 1. STANDARD MATERIAL 3 TOP HEADER CARD ─────────────────────────
+        // Apply system bar insets so top header & bottom tabs never clip on Android 15/16
+        root.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            } else {
+                @Suppress("DEPRECATION")
+                v.setPadding(
+                    insets.systemWindowInsetLeft,
+                    insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight,
+                    insets.systemWindowInsetBottom
+                )
+            }
+            insets
+        }
+
+        // ── 1. MATERIAL 3 HEADER BAR ───────────────────────────────────────
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(12))
+            setPadding(dp(20), dp(14), dp(20), dp(10))
         }
 
         val titleCol = LinearLayout(this).apply {
@@ -118,14 +143,12 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(powerButton)
         root.addView(topBar)
 
-        // Compact M3 Quick Trigger Strip
+        // Quick Test Sandbox Strip
         val testScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setPadding(dp(16), 0, dp(16), dp(8))
         }
-        val testChips = ChipGroup(this).apply {
-            isSingleLine = true
-        }
+        val testChips = ChipGroup(this).apply { isSingleLine = true }
         val triggers = listOf(
             "Test Boom" to "boom",
             "Test OTP" to "otp",
@@ -144,7 +167,7 @@ class MainActivity : AppCompatActivity() {
         testScroll.addView(testChips)
         root.addView(testScroll)
 
-        // ── 2. SCROLLABLE MATERIAL 3 CONTENT AREA ──────────────────────────
+        // ── 2. SCROLLABLE TAB CONTENT ──────────────────────────────────────
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -158,13 +181,14 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(contentContainer)
         root.addView(scroll)
 
-        // ── 3. STANDARD MATERIAL 3 BOTTOM NAVIGATION BAR ───────────────────
+        // ── 3. MATERIAL 3 BOTTOM NAVIGATION (5 TABS INCLUDING UPDATES) ─────
         val bottomNav = BottomNavigationView(this).apply {
             labelVisibilityMode = BottomNavigationView.LABEL_VISIBILITY_LABELED
             menu.add(Menu.NONE, 0, 0, "Studio").setIcon(android.R.drawable.ic_menu_edit)
             menu.add(Menu.NONE, 1, 1, "Effects").setIcon(android.R.drawable.ic_menu_compass)
             menu.add(Menu.NONE, 2, 2, "Smart Hub").setIcon(android.R.drawable.ic_menu_manage)
-            menu.add(Menu.NONE, 3, 3, "System").setIcon(android.R.drawable.ic_menu_preferences)
+            menu.add(Menu.NONE, 3, 3, "Updates").setIcon(android.R.drawable.stat_sys_download_done)
+            menu.add(Menu.NONE, 4, 4, "System").setIcon(android.R.drawable.ic_menu_preferences)
             setOnItemSelectedListener { item ->
                 activeTab = item.itemId
                 renderActiveTab()
@@ -176,6 +200,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         refreshHeaderState()
         renderActiveTab()
+        if (Prefs.read(this).autoScanUpdates) checkGitHubUpdates(silent = true)
     }
 
     override fun onResume() {
@@ -204,12 +229,13 @@ class MainActivity : AppCompatActivity() {
             0 -> renderStudioTab(c)
             1 -> renderEffectsTab(c)
             2 -> renderSmartHubTab(c)
-            3 -> renderSystemTab(c)
+            3 -> renderUpdatesTab(c)
+            4 -> renderSystemTab(c)
         }
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // TAB 1: STUDIO (Presets, Liquid Glass, Accent, Geometry)
+    // TAB 0: STUDIO (Presets, Surface, Liquid Glass, Shape & Geometry)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderStudioTab(c: Prefs.Cfg) {
         val presetCard = addM3Card("Theme Presets", "Apply curated Material 3 & Liquid Glass profiles")
@@ -257,7 +283,7 @@ class MainActivity : AppCompatActivity() {
             toast("Applied preset")
         }
 
-        val glassCard = addM3Card("Surface & Liquid Glass", "Background style, Android 12+ blur radius & accent color")
+        val glassCard = addM3Card("Surface & Liquid Glass", "Background style, behind-window blur, shape & accent")
         addM3ChipGroup(
             glassCard,
             listOf("Liquid Glass" to "glass", "OLED Black" to "black", "Album Cover" to "art"),
@@ -265,6 +291,16 @@ class MainActivity : AppCompatActivity() {
         ) { bg ->
             put("bg", bg)
             if (bg == "glass" && c.glassBlurRadius == 0) put("glassBlurRadius", 36)
+            renderActiveTab()
+        }
+
+        addSectionHeader(glassCard, "Island Shape")
+        addM3ChipGroup(
+            glassCard,
+            listOf("Pill" to "PILL", "Split" to "SPLIT", "Notch" to "NOTCH"),
+            c.shape.name
+        ) { sh ->
+            put("shape", sh)
             renderActiveTab()
         }
 
@@ -282,6 +318,16 @@ class MainActivity : AppCompatActivity() {
             c.accent.lowercase()
         ) { acc ->
             put("accent", acc)
+            renderActiveTab()
+        }
+
+        addSectionHeader(glassCard, "Font Style")
+        addM3ChipGroup(
+            glassCard,
+            listOf("Sans" to "sans", "Mono" to "mono", "Serif" to "serif", "Rounded" to "rounded"),
+            c.font.lowercase()
+        ) { fnt ->
+            put("font", fnt)
             renderActiveTab()
         }
 
@@ -307,7 +353,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // TAB 2: EFFECTS
+    // TAB 1: EFFECTS (Particles, Visualizer, Shaders & Motion)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderEffectsTab(c: Prefs.Cfg) {
         val partCard = addM3Card("Notification Particles", "Burst animations when notifications arrive")
@@ -340,14 +386,26 @@ class MainActivity : AppCompatActivity() {
             renderActiveTab()
         }
 
-        val motionCard = addM3Card("Shaders & Music Motion", "Border beams, gradients & audio waveform")
-        addM3Switch(motionCard, "Squiggly Waveform Seekbar", "Interactive audio wave progress bar in player", c.waveProgress) { put("waveProgress", it) }
-        addM3Switch(motionCard, "Specular Border Beam", "Traveling light highlight along the island rim", c.borderBeam) { put("borderBeam", it) }
-        addM3Switch(motionCard, "RGB Moving Gradient", "Continuous rainbow color cycle across background", c.movingGradient) { put("movingGradient", it) }
+        val vizCard = addM3Card("Audio Visualizer & Shaders", "Waveform style, sensitivity, border beams & gradients")
+        addM3ChipGroup(
+            vizCard,
+            listOf("Bars" to "bars", "Wave" to "wave", "Dots" to "dots", "None" to "none"),
+            c.viz.lowercase()
+        ) { vz ->
+            put("viz", vz)
+            renderActiveTab()
+        }
+        addM3Slider(vizCard, "Visualizer Gain", (c.vizGain * 100f).toInt(), 50, 250, "%") { v ->
+            put("vizGain", v / 100f)
+        }
+        addM3Switch(vizCard, "Compact Visualizer", "Show mini equalizer inside compact pill", c.showVizCompact) { put("showVizCompact", it) }
+        addM3Switch(vizCard, "Squiggly Waveform Seekbar", "Interactive audio wave progress bar in player", c.waveProgress) { put("waveProgress", it) }
+        addM3Switch(vizCard, "Specular Border Beam", "Traveling light highlight along the island rim", c.borderBeam) { put("borderBeam", it) }
+        addM3Switch(vizCard, "RGB Moving Gradient", "Continuous rainbow color cycle across background", c.movingGradient) { put("movingGradient", it) }
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // TAB 3: SMART HUB
+    // TAB 2: SMART HUB (Quick Dock, Live App Reader, System Pills & VIPs)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderSmartHubTab(c: Prefs.Cfg) {
         val dockCard = addM3Card("Swappable Quick App Dock", "Tap any slot button to assign any app from your phone")
@@ -388,7 +446,7 @@ class MainActivity : AppCompatActivity() {
         }
         dockCard.addView(dockRow)
 
-        val readerCard = addM3Card("Universal Live App Reader", "Show live telemetry, FPS overlays & progress bars from any app")
+        val readerCard = addM3Card("Universal Live App Reader", "Surface live telemetry, FPS overlays & progress bars from any app")
         addM3Switch(readerCard, "Read All Active & Progress Apps", "Auto-display ongoing notifications & download progress", c.readAllApps) { put("readAllApps", it) }
 
         val watchedInput = addM3TextField(readerCard, "Priority app keywords (e.g. amd, scene, devcheck)", c.watchedAppsRaw)
@@ -422,15 +480,24 @@ class MainActivity : AppCompatActivity() {
         btnRow.addView(saveBtn)
         readerCard.addView(btnRow)
 
-        val mediaCard = addM3Card("Media, Telemetry & Smart Tools", "Album art, network speed/FPS badge & smart utilities")
+        val mediaCard = addM3Card("Media, System Pills & Smart Tools", "Album art, telemetry badges, hardware pills & smart utilities")
         addM3Switch(mediaCard, "Show Album Art", "Display album cover thumbnail and background art", c.showAlbumArt) { put("showAlbumArt", it) }
         addM3Switch(mediaCard, "Spinning Album Disc", "Rotate album cover slowly while music plays", c.spinArt) { put("spinArt", it) }
         addM3Switch(mediaCard, "Show Network Speed (KB/s)", "Show live data throughput badge when idle", c.showNetSpeed) { put("showNetSpeed", it) }
         addM3Switch(mediaCard, "Show FPS Pill", "Show real-time refresh rate / FPS readout", c.showFpsPill) { put("showFpsPill", it) }
+        addM3Switch(mediaCard, "Battery & Charging Pill", "Animate charging status & battery percentage", c.showBattery) { put("showBattery", it) }
+        addM3Switch(mediaCard, "Privacy Mic / Camera Dots", "Show indicator dots when mic or camera is active", c.privacyDots) { put("privacyDots", it) }
+        addM3Switch(mediaCard, "Flashlight Pill", "Show active torch toggle on island", c.flashlightPill) { put("flashlightPill", it) }
+        addM3Switch(mediaCard, "Built-In Timer & Chronometer", "Show countdowns & stopwatch pills", c.builtInTimer) {
+            put("builtInTimer", it)
+            put("chronometerPill", it)
+        }
+        addM3Switch(mediaCard, "Navigation & Call Pills", "Compact turn-by-turn & active call badges", c.navAndCallPills) { put("navAndCallPills", it) }
+        addM3Switch(mediaCard, "Live Deliveries & Orders", "Track rider ETA and order progress bars", c.liveDeliveries) { put("liveDeliveries", it) }
         addM3Switch(mediaCard, "Smart OTP Code Copier", "Detect 4–8 digit verification codes for 1-tap copy", c.smartOtp) { put("smartOtp", it) }
         addM3Switch(mediaCard, "Quick Clipboard Pocket", "Keep recent copied text accessible from the island", c.clipboardPocket) { put("clipboardPocket", it) }
         addM3Switch(mediaCard, "Screen Recording & Cast Pill", "Show live timer during screen capture or casting", c.screenRecCast) { put("screenRecCast", it) }
-        addM3Switch(mediaCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
+        addM3Switch(mediaCard, "Swipe Volume Gesture", "Swipe horizontally on island to adjust media volume", c.swipeVolume) { put("swipeVolume", it) }
 
         val vipInput = addM3TextField(mediaCard, "VIP Contacts (comma separated)", c.vipRulesRaw)
         val saveVipBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
@@ -447,7 +514,121 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // TAB 4: SYSTEM (Shizuku Auto-Grant, Permissions & JSON Backup)
+    // TAB 3: UPDATES (GitHub OTA Release Scanner & Changelog)
+    // ═══════════════════════════════════════════════════════════════════════
+    private fun renderUpdatesTab(c: Prefs.Cfg) {
+        val installedVer = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        } catch (_: Throwable) { "1.0" }
+
+        val updCard = addM3Card(
+            "SettleIsland Updates",
+            "Installed version: $installedVer • Repo: DeltabsoluteZero/SettleIsland-Pre-release"
+        )
+
+        addM3Switch(updCard, "Auto-Check Updates on Launch", "Scan GitHub Releases automatically when opening app", c.autoScanUpdates) {
+            put("autoScanUpdates", it)
+        }
+
+        updCard.addView(TextView(this).apply {
+            text = if (latestReleaseTag.isNotEmpty()) "Latest Build: $latestReleaseTag" else updateStatusMsg
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+            setTextColor(resolveAttrColor(com.google.android.material.R.attr.colorPrimary))
+            setPadding(0, dp(8), 0, dp(4))
+        })
+
+        if (latestReleaseNotes.isNotEmpty()) {
+            updCard.addView(TextView(this).apply {
+                text = latestReleaseNotes
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                setTextColor(resolveAttrColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+                setPadding(0, dp(4), 0, dp(10))
+            })
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val scanBtn = MaterialButton(this).apply {
+            text = "Check for Updates"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                toast("Checking GitHub Releases...")
+                checkGitHubUpdates(silent = false)
+            }
+        }
+        val openRepoBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = if (latestApkUrl.isNotEmpty()) "Download APK" else "Open Releases"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                val target = latestApkUrl.ifEmpty { "https://github.com/DeltabsoluteZero/SettleIsland-Pre-release/releases" }
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+            }
+        }
+        btnRow.addView(scanBtn)
+        btnRow.addView(openRepoBtn)
+        updCard.addView(btnRow)
+    }
+
+    private fun checkGitHubUpdates(silent: Boolean) {
+        Thread {
+            try {
+                val conn = (URL("https://api.github.com/repos/DeltabsoluteZero/SettleIsland-Pre-release/releases").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "SettleIsland-Android")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                val code = conn.responseCode
+                val body = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText().orEmpty()
+                if (code in 200..299 && body.trim().startsWith("[")) {
+                    val arr = JSONArray(body)
+                    if (arr.length() > 0) {
+                        val rel = arr.getJSONObject(0)
+                        val tag = rel.optString("tag_name", rel.optString("name", "Latest"))
+                        val notes = rel.optString("body", "").take(450)
+                        var apk = rel.optString("html_url", "")
+                        val assets = rel.optJSONArray("assets")
+                        if (assets != null) {
+                            for (i in 0 until assets.length()) {
+                                val a = assets.getJSONObject(i)
+                                val url = a.optString("browser_download_url", "")
+                                if (url.endsWith(".apk", ignoreCase = true)) {
+                                    apk = url
+                                    break
+                                }
+                            }
+                        }
+                        latestReleaseTag = tag
+                        latestReleaseNotes = notes
+                        latestApkUrl = apk
+                        updateStatusMsg = "Latest Build: $tag"
+                        runOnUiThread {
+                            if (activeTab == 3) renderActiveTab()
+                            if (!silent) toast("Found release: $tag")
+                        }
+                        return@Thread
+                    }
+                }
+                updateStatusMsg = "No public GitHub releases found yet (HTTP $code)"
+                runOnUiThread {
+                    if (activeTab == 3) renderActiveTab()
+                    if (!silent) toast(updateStatusMsg)
+                }
+            } catch (t: Throwable) {
+                updateStatusMsg = "Update check failed: ${t.message ?: "Network error"}"
+                runOnUiThread {
+                    if (activeTab == 3) renderActiveTab()
+                    if (!silent) toast(updateStatusMsg)
+                }
+            }
+        }.start()
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 4: SYSTEM (Shizuku Auto-Grant, Permissions, Behavior & Backup)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderSystemTab(c: Prefs.Cfg) {
         val shizukuCard = addM3Card("Shizuku & Root Auto-Grant", "Grant Overlay, Notification Access & Battery whitelist in 1 tap")
@@ -522,6 +703,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val behaviorCard = addM3Card("Behavior & Display Rules", "Notification popups, auto-collapse, haptics & OLED protection")
+        addM3Switch(behaviorCard, "Notification Popups", "Expand island briefly when new alerts arrive", c.notifEnabled) { put("notifEnabled", it) }
+        addM3Slider(behaviorCard, "Popup Duration", c.notifDuration, 2, 15, "s") { put("notifDuration", it) }
+        addM3Switch(behaviorCard, "Tap Outside to Collapse", "Close expanded island when tapping outside", c.outsideCollapse) { put("outsideCollapse", it) }
+        addM3Switch(behaviorCard, "Haptic Feedback", "Vibrate subtly on island taps and actions", c.haptics) { put("haptics", it) }
+        addM3Switch(behaviorCard, "Show Paused Media", "Keep compact music pill visible when paused", c.showPaused) { put("showPaused", it) }
+        addM3Switch(behaviorCard, "Hide in Fullscreen Landscape", "Auto-hide island while watching videos or gaming", c.hideLandscape) { put("hideLandscape", it) }
+        addM3Switch(behaviorCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
+        addM3Switch(behaviorCard, "OLED Burn-In Pixel Shift", "Subtly shift idle pill position to protect screen", c.burnInShift) { put("burnInShift", it) }
+        addM3Switch(behaviorCard, "Auto-Dim at Night", "Lower island brightness late at night", c.autoDimNight) { put("autoDimNight", it) }
+
         val backupCard = addM3Card("Config Backup & Restore", "Export or import all settings via JSON clipboard")
         val bRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val exportBtn = MaterialButton(this).apply {
@@ -529,7 +721,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
             setOnClickListener {
                 val all = getSharedPreferences("island", Context.MODE_PRIVATE).all
-                val obj = org.json.JSONObject()
+                val obj = JSONObject()
                 for ((k, v) in all) if (v != null) obj.put(k, v)
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Config", obj.toString(2)))
@@ -543,7 +735,7 @@ class MainActivity : AppCompatActivity() {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
                 try {
-                    val obj = org.json.JSONObject(raw)
+                    val obj = JSONObject(raw)
                     val ed = getSharedPreferences("island", Context.MODE_PRIVATE).edit()
                     val keys = obj.keys()
                     while (keys.hasNext()) {
@@ -657,14 +849,12 @@ class MainActivity : AppCompatActivity() {
         selectedValue: String,
         onSelect: (String) -> Unit
     ) {
-        val group = ChipGroup(this).apply {
-            isSingleSelection = true
-        }
+        val group = ChipGroup(this).apply { isSingleSelection = true }
         for ((label, value) in items) {
             val chip = Chip(this).apply {
                 text = label
                 isCheckable = true
-                isChecked = (value == selectedValue)
+                isChecked = (value.equals(selectedValue, ignoreCase = true))
                 setOnClickListener { onSelect(value) }
             }
             group.addView(chip)
