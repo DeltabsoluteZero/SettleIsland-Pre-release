@@ -664,7 +664,9 @@ class MainActivity : ComponentActivity() {
             )
             Text("Notification particle burst", style = MaterialTheme.typography.labelLarge)
             Chips(
-                listOf("sparks" to "Sparks", "stars" to "Stars", "confetti" to "Confetti", "off" to "Off"),
+                listOf("sparks" to "Sparks", "stars" to "Stars", "confetti" to "Confetti", "off" to "Off",
+        "pixel_boom" to "Pixelated Boom"
+    ),
                 notifParticles, setNotifParticles
             )
             Text("Visualizer", style = MaterialTheme.typography.labelLarge)
