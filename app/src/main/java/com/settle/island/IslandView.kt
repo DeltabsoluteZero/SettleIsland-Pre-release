@@ -500,7 +500,12 @@ class IslandView(ctx: Context) : View(ctx) {
 
     // ---- Particle Burst Engine --------------------------------------------------------------
     fun spawnNotifParticles(c1: Int, c2: Int, vipBoost: Boolean = false) {
+        if (cfg.notifParticles != "pixel_boom") {
+            boomChargePhase = 0f
+            pendingBoomBlast = false
+        }
         if (cfg.notifParticles == "pixel_boom") {
+            particles.clear()
             boomChargePhase = 1.0f
             boomChargeColor = c1
             pendingBoomBlast = true
@@ -2155,7 +2160,7 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
         // Charge-Up Rainbow Core (compressing energy ring & flash box before Pixelated Boom)
-        if (boomChargePhase > 0.001f) {
+        if (cfg.notifParticles == "pixel_boom" && boomChargePhase > 0.001f) {
             val progress = 1f - boomChargePhase // 0 -> 1 as charge completes
             val inset = dp(10f) * (1f - progress)
             val chargeHue = ((t * 540f) % 360f)
