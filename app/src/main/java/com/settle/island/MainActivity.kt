@@ -307,7 +307,7 @@ class MainActivity : AppCompatActivity() {
                 if (c.bg == "glass" || c.bg == "frosted")
                     resolveAttrColor(com.google.android.material.R.attr.colorSecondaryContainer)
                 else
-                    resolveAttrColor(com.google.android.material.R.attr.colorInverseSurface)
+                    resolveAttrColor(com.google.android.material.R.attr.colorSurfaceVariant)
             )
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -325,7 +325,7 @@ class MainActivity : AppCompatActivity() {
                 if (c.bg == "glass" || c.bg == "frosted")
                     resolveAttrColor(com.google.android.material.R.attr.colorOnSecondaryContainer)
                 else
-                    resolveAttrColor(com.google.android.material.R.attr.colorInverseOnSurface)
+                    resolveAttrColor(com.google.android.material.R.attr.colorOnSurface)
             )
             typeface = when (c.font.lowercase()) {
                 "mono" -> android.graphics.Typeface.MONOSPACE
@@ -340,7 +340,7 @@ class MainActivity : AppCompatActivity() {
                 if (c.bg == "glass" || c.bg == "frosted")
                     resolveAttrColor(com.google.android.material.R.attr.colorOnSecondaryContainer)
                 else
-                    resolveAttrColor(com.google.android.material.R.attr.colorInverseOnSurface)
+                    resolveAttrColor(com.google.android.material.R.attr.colorOnSurface)
             )
             visibility = View.GONE
             setPadding(0, dp(4), 0, 0)
