@@ -1333,7 +1333,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
         // Tapping top header zone inside expanded island cleanly collapses it
         if (expanded && e.actionMasked == MotionEvent.ACTION_UP && !scrubbingTrack && e.y < dp(46f)) {
-            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 850L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 120L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+            invalidate(); return true
             requestLayout()
             invalidate()
             return true
@@ -3333,6 +3334,12 @@ class IslandView(ctx: Context) : View(ctx) {
         c.restore() // end burn-in translate
         if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     
+        val clipPath = android.graphics.Path().apply {
+            val r = minOf(width, height) * 0.5f
+            addRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r, r, android.graphics.Path.Direction.CW)
+        }
+        c.save()
+        c.clipPath(clipPath)
         // 1. Expanded 3D Dual-Orb Stage when visualizer is set to 3D Orbs
         if (expanded && playing && cfg.viz.equals("orbs", ignoreCase = true)) {
             draw3dOrbsVisualizer(c, width * 0.5f, height * 0.43f, width * 0.48f, dp(32f), resolveAccentColor())
@@ -3385,6 +3392,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawCircle(midX + (idx - 0.5f) * dp(7f), dotY, dp(1.7f), p)
             }
         }
+
+        c.restore()
 
         // Unified 120Hz animation loop & post-settle WindowManager resize (prevents mid-morph clipping)
         val isMorphing = (kotlin.math.abs(pageSlideOffset) > 0.4f)
