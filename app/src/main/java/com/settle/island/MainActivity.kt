@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -18,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var tick by mutableStateOf(0)
     private var resetTick by mutableStateOf(0)
     private var preview by mutableStateOf(false)
+    private var showAppFilterDialog by mutableStateOf(false)
 
     // Update scanner state
     private var scanningUpdate by mutableStateOf(false)
@@ -218,7 +222,94 @@ class MainActivity : ComponentActivity() {
                     Spacer(Modifier.height(24.dp))
                 }
             }
+            if (showAppFilterDialog) {
+                AppFilterDialog(onDismiss = { showAppFilterDialog = false })
+            }
         }
+    }
+
+    @Composable private fun AppFilterDialog(onDismiss: () -> Unit) {
+        var query by remember { mutableStateOf("") }
+        var installed by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+        var blocked by remember(resetTick) {
+            mutableStateOf((sp.getStringSet("blockedApps", emptySet()) ?: emptySet()).toSet())
+        }
+
+        LaunchedEffect(Unit) {
+            Thread {
+                val pm = packageManager
+                val list = pm.getInstalledApplications(0)
+                    .filter { it.packageName != packageName && ((it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 || pm.getLaunchIntentForPackage(it.packageName) != null) }
+                    .map { pm.getApplicationLabel(it).toString() to it.packageName }
+                    .sortedBy { it.first.lowercase() }
+                runOnUiThread { installed = list }
+            }.start()
+        }
+
+        val filtered = remember(installed, query) {
+            val all = installed ?: emptyList()
+            val q = query.trim().lowercase()
+            if (q.isEmpty()) all else all.filter { it.first.lowercase().contains(q) || it.second.lowercase().contains(q) }
+        }
+
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Muted Apps (${blocked.size})") },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        placeholder = { Text("Search apps...") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (installed == null) {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else {
+                        LazyColumn(Modifier.weight(1f, fill = false)) {
+                            items(filtered, key = { it.second }) { (label, pkg) ->
+                                val isMuted = blocked.contains(pkg)
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val next = if (isMuted) blocked - pkg else blocked + pkg
+                                            blocked = next
+                                            sp.edit().putStringSet("blockedApps", next).apply()
+                                            resetTick++
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Checkbox(checked = isMuted, onCheckedChange = null)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text("Done") }
+            },
+            dismissButton = {
+                if (blocked.isNotEmpty()) {
+                    TextButton(onClick = {
+                        blocked = emptySet()
+                        sp.edit().putStringSet("blockedApps", emptySet()).apply()
+                        resetTick++
+                    }) {
+                        Text("Unmute all")
+                    }
+                }
+            }
+        )
     }
 
     @Composable private fun HeroCard() {
@@ -226,6 +317,7 @@ class MainActivity : ComponentActivity() {
         val t = tick
         val route = remember(t) { DeviceTelemetry.currentRoute(this) }
         val bat = remember(t) { DeviceTelemetry.batteryInfo(this) }
+        val codecTag = if (route.kind == "bt" && route.codec.isNotEmpty()) " [${route.codec}]" else ""
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -240,12 +332,15 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            "Output: ${route.name} (${route.volumePct}%) • Battery ${bat.first}%",
+                            "Output: ${route.name}$codecTag (${route.volumePct}%) • Battery ${bat.first}%",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
                     }
-                    Switch(checked = enabled, onCheckedChange = setEnabled)
+                    Switch(checked = enabled, onCheckedChange = {
+                        setEnabled(it)
+                        SettleTileService.requestSync(this@MainActivity)
+                    })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(
@@ -344,7 +439,7 @@ class MainActivity : ComponentActivity() {
             StatusRow("Microphone beat sync (real-time FFT)", au, "Allow") {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             }
-            StatusRow("Bluetooth device names (optional)", bt, "Allow") {
+            StatusRow("Bluetooth device & codec info (optional)", bt, "Allow") {
                 if (Build.VERSION.SDK_INT >= 31) {
                     requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
                 }
@@ -464,15 +559,30 @@ class MainActivity : ComponentActivity() {
         val (chronometerPill, setChronometerPill) = bool("chronometerPill", true)
         val (notifEnabled, setNotifEnabled) = bool("notifEnabled", true)
         val (notifDuration, setNotifDuration) = flt("notifDuration", 4f)
+        val mutedCount = remember(resetTick) { (sp.getStringSet("blockedApps", emptySet()) ?: emptySet()).size }
+
         Section("Device Info, FPS & Notifications") {
-            SwitchRow("Listening device badge", "Show Bluetooth/Headphones/Speaker & volume in island", showDeviceBadge, setShowDeviceBadge)
+            SwitchRow("Listening device & codec badge", "Show Bluetooth/Headphones/Speaker, codec & volume", showDeviceBadge, setShowDeviceBadge)
             SwitchRow("Live FPS tracker", "Show real-time screen FPS in island (even when idle)", showFpsPill, setShowFpsPill)
             SwitchRow("Battery percentage", "Display battery % next to audio output", showBattery, setShowBattery)
             SwitchRow("Charging & ringer alerts", "Pop open a pill on charger plug-in or silent/vibrate switch", systemPills, setSystemPills)
-            SwitchRow("Live timer pill", "Show active Clock countdown timers inside the pill", chronometerPill, setChronometerPill)
-            SwitchRow("Incoming notifications", "Pop open a banner with quick actions when messages arrive", notifEnabled, setNotifEnabled)
+            SwitchRow("Live timer & download ring", "Show active Clock timers and circular download progress", chronometerPill, setChronometerPill)
+            SwitchRow("Incoming notifications", "Pop open a banner with quick actions & inline reply", notifEnabled, setNotifEnabled)
             if (notifEnabled) {
                 SliderRow("Notification duration", notifDuration, 2f..10f, "s", setNotifDuration)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Per-app notification filter")
+                        Text(
+                            if (mutedCount == 0) "All apps allowed" else "$mutedCount app(s) muted",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(onClick = { showAppFilterDialog = true }) {
+                        Text("Manage apps", maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
     }
@@ -509,6 +619,7 @@ class MainActivity : ComponentActivity() {
         val (haptics, setHaptics) = bool("haptics", true)
         val (paused, setPaused) = bool("paused", true)
         val (hideLandscape, setHideLandscape) = bool("hideLandscape", true)
+        val (hideLockscreen, setHideLockscreen) = bool("hideLockscreen", false)
         val (outsideCollapse, setOutsideCollapse) = bool("outsideCollapse", true)
         val (remainingTime, setRemainingTime) = bool("remainingTime", false)
         val (collapse, setCollapse) = flt("collapse", 4f)
@@ -517,6 +628,7 @@ class MainActivity : ComponentActivity() {
             SwitchRow("Peek on song change", "Expands briefly whenever a new track starts", peek, setPeek)
             SwitchRow("Haptic feedback", "Crisp vibration on taps, swipes, and scrubbing", haptics, setHaptics)
             SwitchRow("Hide in landscape", "Auto-hide during fullscreen videos or games", hideLandscape, setHideLandscape)
+            SwitchRow("Hide on lockscreen", "Automatically hide the island while locked", hideLockscreen, setHideLockscreen)
             SwitchRow("Tap outside to collapse", "Close expanded player when tapping elsewhere", outsideCollapse, setOutsideCollapse)
             SwitchRow("Show remaining time", "Display countdown (-2:14) instead of total length", remainingTime, setRemainingTime)
             SwitchRow("Stay while paused", "Keep the pill visible when playback is paused", paused, setPaused)
@@ -529,11 +641,13 @@ class MainActivity : ComponentActivity() {
         Section("Gestures & Shortcuts") {
             Text(
                 "• Tap pill: expand or collapse\n" +
+                "• Drag progress bar: scrub to any part of the song\n" +
+                "• Double-tap left / right in card: seek -10s / +10s\n" +
+                "• Drag vertically on right edge: adjust media volume\n" +
+                "• Tap top-right app icon badge: switch active media player\n" +
                 "• Swipe left / right: next or previous track\n" +
-                "• Swipe down / up: expand or collapse (or dismiss notification)\n" +
-                "• Tap notification banner or action chip: open app or run action\n" +
-                "• Tap album art or long-press: open music app\n" +
-                "• Tap right timestamp: toggle remaining / total time",
+                "• Tap Reply chip on message: inline quick-reply without leaving app\n" +
+                "• Quick Settings tile: toggle SettleIsland from status bar",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium
             )

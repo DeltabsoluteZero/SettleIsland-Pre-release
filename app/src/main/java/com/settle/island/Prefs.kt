@@ -27,6 +27,7 @@ object Prefs {
         val notifEnabled: Boolean, val notifDuration: Int, val blockedApps: Set<String>,
         val peek: Boolean, val collapse: Int, val haptics: Boolean,
         val showPaused: Boolean, val hideAfter: Int, val hideLandscape: Boolean,
+        val hideLockscreen: Boolean,
         val outsideCollapse: Boolean, val remainingTime: Boolean,
         val autoScanUpdates: Boolean,
         val enabled: Boolean, val preview: Boolean
@@ -65,6 +66,7 @@ object Prefs {
             showPaused = s.getBoolean("paused", true),
             hideAfter = s.getFloat("hideAfter", 0f).toInt(),
             hideLandscape = s.getBoolean("hideLandscape", true),
+            hideLockscreen = s.getBoolean("hideLockscreen", false),
             outsideCollapse = s.getBoolean("outsideCollapse", true),
             remainingTime = s.getBoolean("remainingTime", false),
             autoScanUpdates = s.getBoolean("autoScanUpdates", true),

@@ -1,8 +1,10 @@
 package com.settle.island
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -16,6 +18,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -27,19 +30,34 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.text.InputType
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as LP
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 
 class SettleIslandService : NotificationListenerService() {
+    private data class NotifActionItem(
+        val title: String,
+        val intent: PendingIntent,
+        val remoteInput: RemoteInput?
+    )
+
     private val h = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
     private lateinit var msm: MediaSessionManager
@@ -47,15 +65,21 @@ class SettleIslandService : NotificationListenerService() {
     private lateinit var cn: ComponentName
     private lateinit var lp: LP
     private lateinit var cfg: Prefs.Cfg
+    private var rootView: FrameLayout? = null
     private var island: IslandView? = null
+    private var replyBar: LinearLayout? = null
+    private var replyInput: EditText? = null
+    private var pendingReplyItem: NotifActionItem? = null
+
     private var ctl: MediaController? = null
     private var viz: Visualizer? = null
     private var vizSessionId = -1
     private var lastVizAttemptMs = 0L
     private var pausedHide = false
     private var lastNotifIntent: PendingIntent? = null
-    private var lastNotifActions: List<PendingIntent> = emptyList()
+    private var lastNotifActions: List<NotifActionItem> = emptyList()
     private var activeTimerKey: String? = null
+    private var activeProgressKey: String? = null
     private var lastRingerMode = -1
 
     private val cb = object : MediaController.Callback() {
@@ -92,7 +116,14 @@ class SettleIslandService : NotificationListenerService() {
     private val sysReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             pushTelemetry()
-            if (!::cfg.isInitialized || !cfg.enabled || !cfg.systemPills) return
+            if (!::cfg.isInitialized) return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT -> {
+                    refresh()
+                    return
+                }
+            }
+            if (!cfg.enabled || !cfg.systemPills) return
             when (intent?.action) {
                 Intent.ACTION_POWER_CONNECTED -> {
                     val (pct, _) = DeviceTelemetry.batteryInfo(this@SettleIslandService)
@@ -140,10 +171,18 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (sbn != null && sbn.key == activeTimerKey) {
+        if (sbn == null) return
+        if (sbn.key == activeTimerKey) {
             activeTimerKey = null
             h.post {
                 island?.clearExternalTimer()
+                refresh()
+            }
+        }
+        if (sbn.key == activeProgressKey) {
+            activeProgressKey = null
+            h.post {
+                island?.clearDownloadProgress()
                 refresh()
             }
         }
@@ -178,6 +217,33 @@ class SettleIslandService : NotificationListenerService() {
             return
         }
 
+        // Live Download Progress Ring support
+        val progMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        val progIndet = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        if (progMax > 0 && !progIndet) {
+            val progCur = extras.getInt(Notification.EXTRA_PROGRESS, 0)
+            val pct = ((progCur * 100f) / progMax).toInt().coerceIn(0, 100)
+            val appIcon = try {
+                drawableToBitmap(packageManager.getApplicationIcon(sbn.packageName))
+            } catch (_: Exception) {
+                null
+            }
+            if (pct >= 100) {
+                activeProgressKey = null
+                h.post {
+                    island?.clearDownloadProgress()
+                    refresh()
+                }
+            } else {
+                activeProgressKey = sbn.key
+                h.post {
+                    island?.setDownloadProgress(appName, title.ifEmpty { appName }, pct, appIcon)
+                    refresh()
+                }
+            }
+            return
+        }
+
         if (!cfg.notifEnabled) return
         if (cfg.blockedApps.contains(sbn.packageName)) return
         if ((n.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
@@ -194,13 +260,27 @@ class SettleIslandService : NotificationListenerService() {
             null
         }
 
-        val validActions = n.actions?.filter { !it.title.isNullOrBlank() && it.actionIntent != null }?.take(3) ?: emptyList()
-        val actionTitles = validActions.map { it.title.toString() }
-        lastNotifActions = validActions.map { it.actionIntent }
+        val validActions = n.actions
+            ?.filter { !it.title.isNullOrBlank() && it.actionIntent != null }
+            ?.take(3)
+            ?.map { act ->
+                val ri = act.remoteInputs?.firstOrNull()
+                NotifActionItem(act.title.toString(), act.actionIntent, ri)
+            } ?: emptyList()
+
+        lastNotifActions = validActions
         lastNotifIntent = n.contentIntent
 
         h.post {
-            island?.showNotification(appName, title, text, appIcon, actionTitles)
+            closeInlineReply(dismissNotif = false)
+            island?.showNotification(
+                appName,
+                title,
+                text,
+                appIcon,
+                validActions.map { it.title },
+                validActions.map { it.remoteInput != null }
+            )
             refresh()
         }
     }
@@ -231,6 +311,115 @@ class SettleIslandService : NotificationListenerService() {
         } catch (_: Exception) {}
     }
 
+    private fun openInlineReply(item: NotifActionItem) {
+        val rv = rootView ?: return
+        val bar = replyBar ?: return
+        val input = replyInput ?: return
+        pendingReplyItem = item
+        input.setText("")
+        input.hint = "Reply..."
+        bar.visibility = View.VISIBLE
+        island?.setReplyInputOpen(true)
+
+        lp.flags = lp.flags and LP.FLAG_NOT_FOCUSABLE.inv()
+        lp.softInputMode = LP.SOFT_INPUT_STATE_VISIBLE
+        try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
+
+        h.postDelayed({
+            input.requestFocus()
+            val imm = getSystemService(InputMethodManager::class.java)
+            imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }, 60L)
+    }
+
+    private fun submitInlineReply() {
+        val item = pendingReplyItem
+        val msg = replyInput?.text?.toString()?.trim().orEmpty()
+        if (item != null && item.remoteInput != null && msg.isNotEmpty()) {
+            try {
+                val results = Bundle().apply {
+                    putCharSequence(item.remoteInput.resultKey, msg)
+                }
+                val fill = Intent().also {
+                    RemoteInput.addResultsToIntent(arrayOf(item.remoteInput), it, results)
+                }
+                item.intent.send(this, 0, fill)
+            } catch (_: Exception) {}
+        }
+        closeInlineReply(dismissNotif = true)
+    }
+
+    private fun closeInlineReply(dismissNotif: Boolean) {
+        val rv = rootView ?: return
+        val bar = replyBar ?: return
+        val input = replyInput
+        pendingReplyItem = null
+        if (input != null) {
+            try {
+                val imm = getSystemService(InputMethodManager::class.java)
+                imm?.hideSoftInputFromWindow(input.windowToken, 0)
+            } catch (_: Exception) {}
+        }
+        bar.visibility = View.GONE
+        lp.flags = lp.flags or LP.FLAG_NOT_FOCUSABLE
+        try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
+        if (dismissNotif) {
+            island?.dismissNotification()
+        } else {
+            island?.setReplyInputOpen(false)
+        }
+        refresh()
+    }
+
+    private fun buildReplyBar(density: Float): LinearLayout {
+        fun dpI(v: Float) = (v * density).toInt()
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpI(12f), dpI(4f), dpI(8f), dpI(4f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(235, 28, 30, 38))
+                cornerRadius = 18f * density
+                setStroke(dpI(1f), Color.argb(65, 255, 255, 255))
+            }
+            visibility = View.GONE
+        }
+        val edit = EditText(this).apply {
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(150, 255, 255, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = null
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEND) {
+                    submitInlineReply()
+                    true
+                } else false
+            }
+        }
+        val sendBtn = TextView(this).apply {
+            text = "Send"
+            setTextColor(Color.rgb(124, 92, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(dpI(10f), dpI(6f), dpI(8f), dpI(6f))
+            setOnClickListener { submitInlineReply() }
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.argb(190, 255, 255, 255))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dpI(6f), dpI(6f), dpI(6f), dpI(6f))
+            setOnClickListener { closeInlineReply(dismissNotif = false) }
+        }
+        bar.addView(edit, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(sendBtn)
+        bar.addView(closeBtn)
+        replyInput = edit
+        return bar
+    }
+
     private fun start() {
         if (island != null || !Settings.canDrawOverlays(this)) return
         wm = getSystemService(WindowManager::class.java)
@@ -239,8 +428,9 @@ class SettleIslandService : NotificationListenerService() {
         cn = ComponentName(this, SettleIslandService::class.java)
         cfg = Prefs.read(this)
         lastRingerMode = am.ringerMode
+        val density = resources.displayMetrics.density
+
         val v = IslandView(this).apply {
-            visibility = View.GONE
             onNotifTap = {
                 try {
                     lastNotifIntent?.send()
@@ -249,9 +439,25 @@ class SettleIslandService : NotificationListenerService() {
             }
             onNotifAction = { idx ->
                 try {
-                    lastNotifActions.getOrNull(idx)?.send()
+                    lastNotifActions.getOrNull(idx)?.intent?.send()
                 } catch (_: Exception) {}
                 refresh()
+            }
+            onNotifReply = { idx ->
+                val item = lastNotifActions.getOrNull(idx)
+                if (item != null && item.remoteInput != null) {
+                    openInlineReply(item)
+                }
+            }
+            onSwitchPlayer = {
+                cycleSession()
+            }
+            onSetVolume = { pct ->
+                try {
+                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val targetIdx = ((pct / 100f) * max).toInt().coerceIn(0, max)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetIdx, 0)
+                } catch (_: Exception) {}
             }
             onAction = { a ->
                 if (ctl == null) pick()
@@ -293,10 +499,24 @@ class SettleIslandService : NotificationListenerService() {
                     }
                 }
             }
-            onSeek = { pos -> if (ctl == null) pick();
+            onSeek = { pos ->
+                if (ctl == null) pick()
                 try { ctl?.transportControls?.seekTo(pos) } catch (_: Exception) {}
             }
         }
+
+        val container = FrameLayout(this).apply {
+            visibility = View.GONE
+        }
+        val bar = buildReplyBar(density)
+        container.addView(v, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        container.addView(
+            bar,
+            FrameLayout.LayoutParams((324 * density).toInt(), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = (16 * density).toInt()
+            }
+        )
+
         lp = LP(
             LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_APPLICATION_OVERLAY,
             LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCH_MODAL or LP.FLAG_WATCH_OUTSIDE_TOUCH or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS,
@@ -306,9 +526,12 @@ class SettleIslandService : NotificationListenerService() {
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         place()
-        wm.addView(v, lp)
+        wm.addView(container, lp)
+        rootView = container
         island = v
+        replyBar = bar
         v.cfg = cfg
+
         Prefs.sp(this).registerOnSharedPreferenceChangeListener(spl)
         msm.addOnActiveSessionsChangedListener(sessionsCb, cn)
         am.registerAudioDeviceCallback(audioCb, h)
@@ -319,6 +542,8 @@ class SettleIslandService : NotificationListenerService() {
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
                 addAction(Intent.ACTION_BATTERY_LOW)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
                 addAction("android.media.VOLUME_CHANGED_ACTION")
             })
@@ -339,16 +564,28 @@ class SettleIslandService : NotificationListenerService() {
         val d = resources.displayMetrics.density
         lp.x = (cfg.x * d).toInt()
         lp.y = if (cfg.shape.attached) 0 else (cfg.y * d).toInt()
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                if (cfg.bg == "glass") {
+                    lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
+                    lp.blurBehindRadius = (22 * d).toInt()
+                } else {
+                    lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
+                    lp.blurBehindRadius = 0
+                }
+            } catch (_: Throwable) {}
+        }
     }
 
     private fun applyCfg() {
         val v = island ?: return
+        val rv = rootView ?: return
         val old = cfg
         cfg = Prefs.read(this)
         v.cfg = cfg
         place()
         refresh()
-        try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
+        try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
         if (cfg.preview != old.preview) {
             if (cfg.preview) v.setDemo(true) else { v.setDemo(false); meta(ctl?.metadata); state(ctl?.playbackState) }
         }
@@ -356,33 +593,69 @@ class SettleIslandService : NotificationListenerService() {
 
     private fun refresh() {
         val v = island ?: return
+        val rv = rootView ?: return
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val km = getSystemService(KeyguardManager::class.java)
+        val lockedHidden = cfg.hideLockscreen && (km?.isKeyguardLocked == true)
         val playing = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
             ctl?.playbackState?.state == PlaybackState.STATE_BUFFERING
         val allowedOrientation = !cfg.hideLandscape || !isLandscape || cfg.preview
         val hasMedia = ctl != null && !pausedHide && (playing || cfg.showPaused)
-        val show = cfg.enabled && allowedOrientation && (cfg.preview || v.notifActive || v.sysAlertActive || v.hasActiveTimer || cfg.showFpsPill || hasMedia)
-        v.visibility = if (show) View.VISIBLE else View.GONE
+        val show = cfg.enabled && allowedOrientation && !lockedHidden &&
+            (cfg.preview || v.notifActive || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || cfg.showFpsPill || hasMedia)
+        rv.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun validSessions(l: List<MediaController>? = null): List<MediaController> {
+        val s = l ?: msm.getActiveSessions(cn)
+        return s.filter {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                it.playbackState?.state == PlaybackState.STATE_BUFFERING ||
+                !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty()
+        }.ifEmpty { s }
+    }
+
+    private fun cycleSession() {
+        if (island == null) return
+        val list = validSessions()
+        if (list.size <= 1) return
+        val curIdx = list.indexOfFirst { it.sessionToken == ctl?.sessionToken }
+        val next = list[(curIdx + 1) % list.size]
+        bindController(next, list.size)
     }
 
     private fun pick(l: List<MediaController>? = null) {
         if (island == null) return
-        val s = l ?: msm.getActiveSessions(cn)
+        val s = validSessions(l)
         val n = s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_BUFFERING }
             ?: s.firstOrNull { it.sessionToken == ctl?.sessionToken && !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty() }
             ?: s.firstOrNull { !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty() }
             ?: s.firstOrNull()
-        if (n?.sessionToken == ctl?.sessionToken) return
+        if (n?.sessionToken == ctl?.sessionToken) {
+            if (n != null) updatePlayerBadge(n, s.size)
+            return
+        }
+        bindController(n, s.size)
+    }
+
+    private fun bindController(n: MediaController?, totalCount: Int) {
         ctl?.unregisterCallback(cb)
         ctl = n
         pausedHide = false
         if (n == null) {
-            island?.setPlayerMeta("", null)
+            island?.setPlayerMeta("", null, 1)
             releaseViz()
             refresh()
             return
         }
+        updatePlayerBadge(n, totalCount)
+        n.registerCallback(cb)
+        meta(n.metadata); state(n.playbackState)
+        refresh()
+    }
+
+    private fun updatePlayerBadge(n: MediaController, totalCount: Int) {
         val pName = try {
             val ai = packageManager.getApplicationInfo(n.packageName, 0)
             packageManager.getApplicationLabel(ai).toString()
@@ -394,10 +667,7 @@ class SettleIslandService : NotificationListenerService() {
         } catch (_: Exception) {
             null
         }
-        island?.setPlayerMeta(pName, pIcon)
-        n.registerCallback(cb)
-        meta(n.metadata); state(n.playbackState)
-        refresh()
+        island?.setPlayerMeta(pName, pIcon, totalCount)
     }
 
     private fun meta(m: MediaMetadata?) {
@@ -499,14 +769,17 @@ class SettleIslandService : NotificationListenerService() {
         h.removeCallbacks(loop); h.removeCallbacks(hideRun)
         releaseViz()
         ctl?.unregisterCallback(cb); ctl = null
-        if (island != null) {
+        if (rootView != null) {
             try { Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(spl) } catch (_: Exception) {}
             try { msm.removeOnActiveSessionsChangedListener(sessionsCb) } catch (_: Exception) {}
             try { am.unregisterAudioDeviceCallback(audioCb) } catch (_: Exception) {}
             try { am.unregisterAudioPlaybackCallback(playbackCb) } catch (_: Exception) {}
             try { unregisterReceiver(sysReceiver) } catch (_: Exception) {}
-            try { wm.removeView(island) } catch (_: Exception) {}
+            try { wm.removeView(rootView) } catch (_: Exception) {}
+            rootView = null
             island = null
+            replyBar = null
+            replyInput = null
         }
     }
 }
