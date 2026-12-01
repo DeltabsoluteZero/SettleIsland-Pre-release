@@ -1,5 +1,6 @@
 package com.settle.island
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -34,10 +35,15 @@ import com.google.android.material.textfield.TextInputLayout
 import org.json.JSONArray
 import org.json.JSONObject
 import rikka.shizuku.Shizuku
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val REQ_PICK_FONT = 4102
+    }
 
     private var activeTab = 0
     private lateinit var contentContainer: LinearLayout
@@ -83,7 +89,6 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(resolveAttrColor(com.google.android.material.R.attr.colorSurface))
         }
 
-        // Apply system bar insets so top header & bottom tabs never clip on Android 15/16
         root.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
@@ -181,7 +186,7 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(contentContainer)
         root.addView(scroll)
 
-        // ── 3. MATERIAL 3 BOTTOM NAVIGATION (5 TABS INCLUDING UPDATES) ─────
+        // ── 3. MATERIAL 3 BOTTOM NAVIGATION (5 TABS) ───────────────────────
         val bottomNav = BottomNavigationView(this).apply {
             labelVisibilityMode = BottomNavigationView.LABEL_VISIBILITY_LABELED
             menu.add(Menu.NONE, 0, 0, "Studio").setIcon(android.R.drawable.ic_menu_edit)
@@ -216,6 +221,28 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_FONT && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val outFile = File(filesDir, "custom_font.ttf")
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    outFile.outputStream().use { out -> inp.copyTo(out) }
+                }
+                val name = uri.lastPathSegment?.substringAfterLast('/') ?: "Custom Font"
+                put("font", "custom")
+                put("customFontName", name)
+                put("customFontRev", System.currentTimeMillis())
+                renderActiveTab()
+                toast("Loaded font: $name")
+            } catch (t: Throwable) {
+                toast("Font import failed: ${t.message}")
+            }
+        }
+    }
+
     private fun refreshHeaderState() {
         val running = SettleIslandService.instance != null
         statusSubtitle.text = if (running) "Overlay active • Material 3" else "Overlay stopped • Tap Start to enable"
@@ -235,10 +262,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // TAB 0: STUDIO (Presets, Surface, Liquid Glass, Shape & Geometry)
+    // TAB 0: STUDIO (Presets, Surface, Album Sync Color, Fonts & Geometry)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderStudioTab(c: Prefs.Cfg) {
-        val presetCard = addM3Card("Theme Presets", "Apply curated Material 3 & Liquid Glass profiles")
+        val presetCard = addM3Card("Theme Presets", "Apply curated Material 3, Album Sync & Liquid Glass profiles")
         addM3ChipGroup(
             presetCard,
             listOf(
@@ -266,6 +293,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 "ambient" -> {
                     put("bg", "art")
+                    put("accent", "art")
                     put("showAlbumArt", true)
                     put("waveProgress", true)
                     put("movingGradient", false)
@@ -283,14 +311,39 @@ class MainActivity : AppCompatActivity() {
             toast("Applied preset")
         }
 
-        val glassCard = addM3Card("Surface & Liquid Glass", "Background style, behind-window blur, shape & accent")
+        val glassCard = addM3Card("Surface, Album Sync & Liquid Glass", "Background style, Album Sync accent color, blur & typography")
         addM3ChipGroup(
             glassCard,
-            listOf("Liquid Glass" to "glass", "OLED Black" to "black", "Album Cover" to "art"),
+            listOf(
+                "Liquid Glass" to "glass",
+                "Album Cover" to "art",
+                "OLED Black" to "black",
+                "Gradient" to "gradient"
+            ),
             c.bg
         ) { bg ->
             put("bg", bg)
-            if (bg == "glass" && c.glassBlurRadius == 0) put("glassBlurRadius", 36)
+            if (bg == "glass" && c.glassBlurRadius == 0) put("glassBlurRadius", 50)
+            renderActiveTab()
+        }
+
+        addSectionHeader(glassCard, "Accent & Album Sync Color")
+        addM3ChipGroup(
+            glassCard,
+            listOf(
+                "Album Sync" to "art",
+                "Dynamic" to "dynamic",
+                "Sky" to "sky",
+                "Violet" to "violet",
+                "Emerald" to "emerald",
+                "Rose" to "rose",
+                "Amber" to "amber",
+                "White" to "white"
+            ),
+            c.accent.lowercase()
+        ) { acc ->
+            put("accent", acc)
+            if (acc == "art") put("showAlbumArt", true)
             renderActiveTab()
         }
 
@@ -304,38 +357,43 @@ class MainActivity : AppCompatActivity() {
             renderActiveTab()
         }
 
-        addSectionHeader(glassCard, "Accent Color")
-        addM3ChipGroup(
-            glassCard,
-            listOf(
-                "Sky" to "sky",
-                "Violet" to "violet",
-                "Emerald" to "emerald",
-                "Rose" to "rose",
-                "Amber" to "amber",
-                "White" to "white"
-            ),
-            c.accent.lowercase()
-        ) { acc ->
-            put("accent", acc)
-            renderActiveTab()
-        }
-
         addSectionHeader(glassCard, "Font Style")
-        addM3ChipGroup(
-            glassCard,
-            listOf("Sans" to "sans", "Mono" to "mono", "Serif" to "serif", "Rounded" to "rounded"),
-            c.font.lowercase()
-        ) { fnt ->
+        val fontChipItems = mutableListOf(
+            "Sans" to "sans",
+            "Mono" to "mono",
+            "Serif" to "serif",
+            "Rounded" to "rounded"
+        )
+        if (c.customFontName.isNotBlank()) {
+            fontChipItems.add("Custom (${c.customFontName.take(10)})" to "custom")
+        }
+        addM3ChipGroup(glassCard, fontChipItems, c.font.lowercase()) { fnt ->
             put("font", fnt)
             renderActiveTab()
         }
+
+        val importFontBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = if (c.customFontName.isNotBlank()) "Change Custom Font (${c.customFontName})" else "Import Custom Font (.ttf / .otf)"
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(4)
+            }
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(pick, REQ_PICK_FONT)
+            }
+        }
+        glassCard.addView(importFontBtn)
 
         addM3Slider(glassCard, "Behind-Window Blur", c.glassBlurRadius, 0, 64, "dp") { v ->
             put("glassBlurRadius", v)
             if (v > 0) put("bg", "glass")
         }
-        addM3Slider(glassCard, "Glass Tint Opacity", c.glassOpacity, 10, 95, "%") { v ->
+        addM3Slider(glassCard, "Glass Tint Opacity", c.glassOpacity, 5, 95, "%") { v ->
             put("glassOpacity", v)
             put("bg", "glass")
         }
@@ -369,7 +427,15 @@ class MainActivity : AppCompatActivity() {
         addSectionHeader(partCard, "Particle Color")
         addM3ChipGroup(
             partCard,
-            listOf("Accent" to "accent", "Gold" to "gold", "Cyan" to "cyan", "Rose" to "rose", "Emerald" to "emerald", "Rainbow" to "rainbow"),
+            listOf(
+                "Accent" to "accent",
+                "Album Sync" to "art",
+                "Gold" to "gold",
+                "Cyan" to "cyan",
+                "Rose" to "rose",
+                "Emerald" to "emerald",
+                "Rainbow" to "rainbow"
+            ),
             c.sparkColor
         ) { col ->
             put("sparkColor", col)
@@ -405,7 +471,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // TAB 2: SMART HUB (Quick Dock, Live App Reader, System Pills & VIPs)
+    // TAB 2: SMART HUB (Quick Dock, Live App Reader, System Pills, VIP & Blocklist)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderSmartHubTab(c: Prefs.Cfg) {
         val dockCard = addM3Card("Swappable Quick App Dock", "Tap any slot button to assign any app from your phone")
@@ -480,9 +546,13 @@ class MainActivity : AppCompatActivity() {
         btnRow.addView(saveBtn)
         readerCard.addView(btnRow)
 
-        val mediaCard = addM3Card("Media, System Pills & Smart Tools", "Album art, telemetry badges, hardware pills & smart utilities")
+        val mediaCard = addM3Card("Media, Hardware Pills & Smart Tools", "Album art, audio device badge, system pills & smart utilities")
         addM3Switch(mediaCard, "Show Album Art", "Display album cover thumbnail and background art", c.showAlbumArt) { put("showAlbumArt", it) }
         addM3Switch(mediaCard, "Spinning Album Disc", "Rotate album cover slowly while music plays", c.spinArt) { put("spinArt", it) }
+        addM3Switch(mediaCard, "Show Remaining Track Time", "Display countdown (-1:24) instead of total track length", c.remainingTime) { put("remainingTime", it) }
+        addM3Switch(mediaCard, "Audio Output / Device Badge", "Show Bluetooth earbuds or speaker icon on player", c.showDeviceBadge) { put("showDeviceBadge", it) }
+        addM3Switch(mediaCard, "System Hardware Pills", "Show volume, ringer/silent, DND & connectivity pills", c.systemPills) { put("systemPills", it) }
+        addM3Switch(mediaCard, "Per-App Profiles", "Adapt island behavior per active foreground app", c.perAppProfiles) { put("perAppProfiles", it) }
         addM3Switch(mediaCard, "Show Network Speed (KB/s)", "Show live data throughput badge when idle", c.showNetSpeed) { put("showNetSpeed", it) }
         addM3Switch(mediaCard, "Show FPS Pill", "Show real-time refresh rate / FPS readout", c.showFpsPill) { put("showFpsPill", it) }
         addM3Switch(mediaCard, "Battery & Charging Pill", "Animate charging status & battery percentage", c.showBattery) { put("showBattery", it) }
@@ -499,18 +569,30 @@ class MainActivity : AppCompatActivity() {
         addM3Switch(mediaCard, "Screen Recording & Cast Pill", "Show live timer during screen capture or casting", c.screenRecCast) { put("screenRecCast", it) }
         addM3Switch(mediaCard, "Swipe Volume Gesture", "Swipe horizontally on island to adjust media volume", c.swipeVolume) { put("swipeVolume", it) }
 
-        val vipInput = addM3TextField(mediaCard, "VIP Contacts (comma separated)", c.vipRulesRaw)
-        val saveVipBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = "Save VIP Contacts"
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            }
+        val filterCard = addM3Card("VIP Contacts & Blocked Apps", "Boost priority senders or mute noisy apps from the island")
+        val vipInput = addM3TextField(filterCard, "VIP Contacts (comma separated)", c.vipRulesRaw)
+        val filterRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val saveVipBtn = MaterialButton(this).apply {
+            text = "Save VIPs"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
             setOnClickListener {
                 put("vipRulesRaw", vipInput.text?.toString()?.trim().orEmpty())
                 toast("Saved VIP list")
             }
         }
-        mediaCard.addView(saveVipBtn)
+        val blockAppsBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Blocked Apps (${c.blockedApps.size})"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                showBlockedAppsDialog()
+            }
+        }
+        filterRow.addView(saveVipBtn)
+        filterRow.addView(blockAppsBtn)
+        filterCard.addView(filterRow)
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -703,13 +785,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val behaviorCard = addM3Card("Behavior & Display Rules", "Notification popups, auto-collapse, haptics & OLED protection")
+        val behaviorCard = addM3Card("Behavior, Peek & Auto-Hide", "Notification popups, collapse timers, lockscreen & OLED protection")
         addM3Switch(behaviorCard, "Notification Popups", "Expand island briefly when new alerts arrive", c.notifEnabled) { put("notifEnabled", it) }
+        addM3Switch(behaviorCard, "Compact Peek Mode", "Show compact preview ticker instead of full banner", c.peek) { put("peek", it) }
         addM3Slider(behaviorCard, "Popup Duration", c.notifDuration, 2, 15, "s") { put("notifDuration", it) }
+        addM3Slider(behaviorCard, "Auto-Collapse Expanded Delay", c.collapse, 0, 30, "s") { put("collapse", it) }
+        addM3Slider(behaviorCard, "Auto-Hide Idle Pill After", c.hideAfter, 0, 60, "s") { put("hideAfter", it) }
         addM3Switch(behaviorCard, "Tap Outside to Collapse", "Close expanded island when tapping outside", c.outsideCollapse) { put("outsideCollapse", it) }
         addM3Switch(behaviorCard, "Haptic Feedback", "Vibrate subtly on island taps and actions", c.haptics) { put("haptics", it) }
         addM3Switch(behaviorCard, "Show Paused Media", "Keep compact music pill visible when paused", c.showPaused) { put("showPaused", it) }
         addM3Switch(behaviorCard, "Hide in Fullscreen Landscape", "Auto-hide island while watching videos or gaming", c.hideLandscape) { put("hideLandscape", it) }
+        addM3Switch(behaviorCard, "Hide on Lockscreen", "Hide floating island completely when device is locked", c.hideLockscreen) { put("hideLockscreen", it) }
         addM3Switch(behaviorCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
         addM3Switch(behaviorCard, "OLED Burn-In Pixel Shift", "Subtly shift idle pill position to protect screen", c.burnInShift) { put("burnInShift", it) }
         addM3Switch(behaviorCard, "Auto-Dim at Night", "Lower island brightness late at night", c.autoDimNight) { put("autoDimNight", it) }
@@ -722,7 +808,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val all = getSharedPreferences("island", Context.MODE_PRIVATE).all
                 val obj = JSONObject()
-                for ((k, v) in all) if (v != null) obj.put(k, v)
+                for ((k, v) in all) if (v != null && v !is Set<*>) obj.put(k, v)
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Config", obj.toString(2)))
                 toast("Copied JSON backup to clipboard")
@@ -763,7 +849,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // NATIVE MATERIAL 3 COMPONENT BUILDERS
+    // NATIVE MATERIAL 3 COMPONENT BUILDERS & DIALOGS
     // ═══════════════════════════════════════════════════════════════════════
     private fun runTestTrigger(code: String) {
         val svc = SettleIslandService.instance
@@ -801,6 +887,38 @@ class MainActivity : AppCompatActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
             }
         } catch (_: Throwable) {}
+    }
+
+    private fun showBlockedAppsDialog() {
+        val pm = packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+            .map { ri -> ri.activityInfo.packageName to ri.loadLabel(pm).toString() }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+
+        val sp = getSharedPreferences("island", Context.MODE_PRIVATE)
+        val blocked = sp.getStringSet("blockedApps", emptySet()).orEmpty().toMutableSet()
+
+        val labels = apps.map { "${it.second} (${it.first})" }.toTypedArray()
+        val checked = BooleanArray(apps.size) { i -> apps[i].first in blocked }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Blocked Apps")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val pkg = apps[which].first
+                if (isChecked) blocked.add(pkg) else blocked.remove(pkg)
+            }
+            .setPositiveButton("Save") { _, _ ->
+                sp.edit().putStringSet("blockedApps", blocked).apply()
+                syncOverlay()
+                renderActiveTab()
+                toast("Updated blocked apps (${blocked.size})")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun addM3Card(title: String, subtitle: String): LinearLayout {
