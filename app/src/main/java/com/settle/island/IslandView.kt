@@ -1281,10 +1281,50 @@ class IslandView(ctx: Context) : View(ctx) {
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
 
+    private fun launchQuickDockSlot(slotIdx: Int) {
+        val pkgs = cfg.dockPackagesRaw.split("|")
+        val targetPkg = pkgs.getOrNull(slotIdx)?.trim().orEmpty()
+        if (targetPkg.isNotEmpty()) {
+            try {
+                val launch = context.packageManager.getLaunchIntentForPackage(targetPkg)?.apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (launch != null) {
+                    context.startActivity(launch)
+                    return
+                }
+            } catch (_: Throwable) {}
+        }
+        // Fallback default intents for built-in labels (CAM / MUSIC / WEB / GEAR) or open MainActivity to assign '+'
+        val labels = cfg.dockLabelsRaw.split("|")
+        val lbl = labels.getOrNull(slotIdx)?.trim()?.uppercase().orEmpty()
+        val fallbackIntent = when (lbl) {
+            "CAM", "CAMERA" -> android.content.Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+            "WEB", "BROWSER" -> android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com"))
+            "GEAR", "SETTINGS" -> android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+            else -> android.content.Intent(context, MainActivity::class.java).putExtra("open_dock_slot", slotIdx)
+        }.apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(fallbackIntent)
+        } catch (_: Throwable) {
+            try {
+                context.startActivity(
+                    android.content.Intent(context, MainActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Throwable) {}
+        }
+    }
+
+
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         val now = SystemClock.uptimeMillis()
-        val w = width.toFloat()
-        val h = height.toFloat()
+        val bw = bodyW()
+        val bh = bodyH()
+        val bLeft = bodyLeft()
+        val bRight = bLeft + bw + splitExtraW()
 
         fun resetTouchState() {
             scrubbingTrack = false
@@ -1300,6 +1340,15 @@ class IslandView(ctx: Context) : View(ctx) {
             return false
         }
 
+        // 0. Exact Pill Hitbox Gate: ignore invisible particle/measure padding outside the drawn island
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && !scrubbingTrack) {
+            val tol = dp(4f)
+            if (ev.x < bLeft - tol || ev.x > bRight + tol || ev.y < -tol || ev.y > bh + tol) {
+                return false
+            }
+        }
+
+        // 1. Drag-to-position mode when enabled in Studio
         if (cfg.dragMode) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1327,6 +1376,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
+        // 2. Active seekbar scrubbing (locked until finger lifts)
         if (scrubbingTrack) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
@@ -1346,6 +1396,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
+        // 3. COMPACT PILL: Tap expands, Swipe Left/Right switches cards, Swipe Up dismisses card
         if (!expanded) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1363,10 +1414,10 @@ class IslandView(ctx: Context) : View(ctx) {
                         }
                         if (isSwipingCarousel) {
                             if (abs(dx) >= abs(dy)) {
-                                carouselDragX = (dx * 0.78f).coerceIn(-w * 0.65f, w * 0.65f)
+                                carouselDragX = (dx * 0.78f).coerceIn(-bw * 0.65f, bw * 0.65f)
                                 dismissDragY = 0f
                             } else if (dy < 0f) {
-                                dismissDragY = (dy * 0.85f).coerceIn(-h * 1.1f, 0f)
+                                dismissDragY = (dy * 0.85f).coerceIn(-bh * 1.1f, 0f)
                                 carouselDragX = 0f
                             }
                             invalidate()
@@ -1381,7 +1432,8 @@ class IslandView(ctx: Context) : View(ctx) {
                     val dy = if (startY >= 0f) ev.y - startY else 0f
                     resetTouchState()
 
-                    if (dy < -dp(24f) && abs(dy) > abs(dx) * 1.25f) {
+                    // A. Swipe up dismisses active notification / clock / alert card
+                    if (dy < -dp(22f) && abs(dy) > abs(dx) * 1.2f) {
                         val cards = LiveActivityHub.getSwipeableCards()
                         if (cards.isNotEmpty()) {
                             val idx = if (playing) (activePillPage - 1).coerceAtLeast(0) else activePillPage
@@ -1394,16 +1446,17 @@ class IslandView(ctx: Context) : View(ctx) {
                         }
                     }
 
+                    // B. Swipe left/right cycles Music <-> Notifications <-> Clock <-> Nav
                     val totalSlots = (if (playing) LiveActivityHub.activeSessions.size.coerceAtLeast(1) else 0) +
                         LiveActivityHub.getSwipeableCards().size
-                    if (abs(dx) > dp(26f) && abs(dx) > abs(dy) * 1.25f && totalSlots > 1) {
+                    if (abs(dx) > dp(24f) && abs(dx) > abs(dy) * 1.2f && totalSlots > 1) {
                         val dir = if (dx < 0f) 1 else -1
                         if (playing && LiveActivityHub.activeSessions.size > 1 && activePillPage == 0) {
                             SettleIslandService.instance?.switchMediaSession(dir)
                         } else {
                             activePillPage = (activePillPage + dir + totalSlots) % totalSlots
                         }
-                        carouselAnimX = if (dx < 0f) w * 0.42f else -w * 0.42f
+                        carouselAnimX = if (dx < 0f) bw * 0.42f else -bw * 0.42f
                         carouselDragX = 0f
                         dismissDragY = 0f
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1411,6 +1464,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         return true
                     }
 
+                    // C. Tap anywhere on compact pill expands cleanly
                     carouselAnimX = carouselDragX
                     carouselDragX = 0f
                     dismissDragY = 0f
@@ -1428,15 +1482,17 @@ class IslandView(ctx: Context) : View(ctx) {
             return true
         }
 
+        // 4. EXPANDED ISLAND: Local coordinates relative to drawn pill (localX in 0..bw, ev.y in 0..bh)
         val o = off()
-        val seekTop = o + dp(68f)
+        val localX = ev.x - bLeft
+        val seekTop = o + dp(76f)
         val ctrlTop = o + dp(128f)
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 swipeDownX = ev.x
                 swipeDownY = ev.y
-                if ((playing || demo) && ev.y in seekTop..ctrlTop) {
+                if ((playing || demo) && ev.y in seekTop..ctrlTop && localX in dp(16f)..(bw - dp(16f))) {
                     scrubbingTrack = true
                     scrubFrac = fracAt(ev.x)
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -1453,7 +1509,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 val isTap = abs(dx) < dp(14f) && abs(dy) < dp(14f)
 
-                if (dy < -dp(26f) && startY < seekTop) {
+                // Swipe up on top header collapses cleanly
+                if (dy < -dp(24f) && startY < seekTop) {
                     expanded = false
                     collapseCooldownUntil = now + 140L
                     if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
@@ -1468,13 +1525,30 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
+                // Zone 1: Top Header (y < seekTop)
                 if (ev.y < seekTop) {
-                    if ((playing || demo) && ev.x >= bodyLeft() + bodyW() - dp(88f) && ev.y <= o + dp(44f)) {
+                    // A. Album Art tap -> toggles Quick Dock ('+' app launcher row)
+                    if (cfg.showAlbumArt && cfg.quickDockEnabled && localX in dp(10f)..dp(84f) && ev.y in (o + dp(10f))..(o + dp(78f))) {
+                        quickDockOpen = !quickDockOpen
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        invalidate()
+                        return true
+                    }
+                    // B. Top-right Player / Output Switcher chip
+                    if ((playing || demo) && localX >= bw - dp(54f) && ev.y <= o + dp(46f)) {
                         SettleIslandService.instance?.cycleAudioOutput()
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                         invalidate()
                         return true
                     }
+                    // C. Lyrics toggle chip next to player badge
+                    if ((playing || demo) && localX in (bw - dp(92f))..(bw - dp(54f)) && ev.y <= o + dp(46f)) {
+                        lyricsDrawerOpen = !lyricsDrawerOpen
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        invalidate()
+                        return true
+                    }
+                    // D. Tapping anywhere else on header collapses cleanly
                     expanded = false
                     collapseCooldownUntil = now + 140L
                     if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
@@ -1485,9 +1559,21 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
+                // Zone 2: Middle Seekbar Strip (seekTop..ctrlTop)
                 if (ev.y < ctrlTop && (playing || demo)) {
-                    SettleIslandService.instance?.seekToFraction(fracAt(ev.x))
-                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    if (localX in dp(16f)..(bw - dp(16f))) {
+                        SettleIslandService.instance?.seekToFraction(fracAt(ev.x))
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    invalidate()
+                    return true
+                }
+
+                // Zone 3: Bottom Row (y >= ctrlTop) -> Quick Dock '+' slots OR Prev | Play/Pause | Next
+                if (quickDockOpen) {
+                    val slotIdx = ((localX / bw.coerceAtLeast(1f)) * 4f).toInt().coerceIn(0, 3)
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    launchQuickDockSlot(slotIdx)
                     invalidate()
                     return true
                 }
@@ -1497,20 +1583,26 @@ class IslandView(ctx: Context) : View(ctx) {
                     invalidate()
                     return true
                 }
+
                 if (playing || demo) {
-                    val localX = ev.x - bodyLeft()
                     when {
-                        localX < bodyW() * 0.36f -> SettleIslandService.instance?.mediaPrev()
-                        localX <= bodyW() * 0.64f -> SettleIslandService.instance?.mediaPlayPause()
+                        localX < bw * 0.36f -> SettleIslandService.instance?.mediaPrev()
+                        localX <= bw * 0.64f -> SettleIslandService.instance?.mediaPlayPause()
                         else -> SettleIslandService.instance?.mediaNext()
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                 } else {
-                    expanded = false
-                    collapseCooldownUntil = now + 140L
-                    requestLayout()
-                    postInvalidateOnAnimation()
-                    SettleIslandService.instance?.refresh()
+                    // When nothing is playing, tapping bottom area either launches Quick Dock slot or collapses
+                    if (cfg.quickDockEnabled && ev.y >= bh - dp(44f)) {
+                        val slotIdx = ((localX / bw.coerceAtLeast(1f)) * 4f).toInt().coerceIn(0, 3)
+                        launchQuickDockSlot(slotIdx)
+                    } else {
+                        expanded = false
+                        collapseCooldownUntil = now + 140L
+                        requestLayout()
+                        postInvalidateOnAnimation()
+                        SettleIslandService.instance?.refresh()
+                    }
                 }
                 invalidate()
                 return true
