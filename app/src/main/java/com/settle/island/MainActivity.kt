@@ -1,9 +1,9 @@
 package com.settle.island
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -20,7 +20,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
-class MainActivity : android.app.Activity() {
+
+class MainActivity : Activity() {
 
     private var activeTab = 0
     private lateinit var tabContent: LinearLayout
@@ -41,7 +42,7 @@ class MainActivity : android.app.Activity() {
             setPadding(dp(16), dp(14), dp(16), dp(12))
         }
 
-        // ── 1. TOP HEADER BAR ──────────────────────────────────────────────
+        // 1. Top Header Bar
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -81,7 +82,7 @@ class MainActivity : android.app.Activity() {
                 if (running) {
                     stopService(intent)
                 } else {
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) (this@MainActivity).startForegroundService(intent) else (this@MainActivity).startService(intent)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
                 }
                 root.postDelayed({ refreshHeaderState() }, 260L)
             }
@@ -90,11 +91,11 @@ class MainActivity : android.app.Activity() {
         headerRow.addView(toggleServiceBtn)
         root.addView(headerRow)
 
-        // ── 2. PINNED LIQUID GLASS LIVE PREVIEW & QUICK TEST STAGE ─────────
+        // 2. Pinned Liquid Glass Live Preview & Quick Test Stage
         val heroCard = makeGlassCard(
             fillColor = Color.argb(34, 130, 175, 255),
             strokeColor = Color.argb(75, 255, 255, 255),
-            radiusDp = 24f
+            radiusDp = 24
         ).apply {
             setPadding(dp(14), dp(14), dp(14), dp(12))
         }
@@ -125,7 +126,7 @@ class MainActivity : android.app.Activity() {
             setPadding(dp(22), dp(10), dp(22), dp(10))
         }
         previewSub = TextView(this).apply {
-            text = "Tap a quick test trigger below to preview live on your island"
+            text = "Tap a quick test chip below to trigger live on your island"
             setTextColor(Color.argb(170, 255, 255, 255))
             textSize = 11f
             gravity = Gravity.CENTER
@@ -137,7 +138,6 @@ class MainActivity : android.app.Activity() {
         previewStage.addView(previewSub)
         heroCard.addView(previewStage)
 
-        // Quick Test Trigger Strip inside Hero Stage
         val testStrip = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, 0)
@@ -173,7 +173,7 @@ class MainActivity : android.app.Activity() {
         heroCard.addView(testStrip)
         root.addView(heroCard)
 
-        // ── 3. MATERIAL 3 PILL CATEGORY TAB BAR ────────────────────────────
+        // 3. Category Tab Bar
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -209,7 +209,7 @@ class MainActivity : android.app.Activity() {
         }
         root.addView(tabBar)
 
-        // ── 4. SCROLLABLE ACTIVE WORKSPACE ─────────────────────────────────
+        // 4. Scrollable Workspace
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
@@ -250,16 +250,13 @@ class MainActivity : android.app.Activity() {
 
     private fun updatePreviewPill() {
         val c = Prefs.read(this)
-        val bgStyle = c.bg
-        val blur = c.glassBlurRadius
-        val opacity = c.glassOpacity
-        val fillAlpha = ((opacity.coerceIn(10, 95) / 100f) * 220f).toInt()
-        val fillCol = when (bgStyle) {
+        val fillAlpha = ((c.glassOpacity.coerceIn(10, 95) / 100f) * 220f).toInt()
+        val fillCol = when (c.bg) {
             "glass", "frosted" -> Color.argb(fillAlpha, 22, 28, 40)
             "art" -> Color.argb(210, 42, 30, 56)
             else -> Color.parseColor("#0B0D12")
         }
-        val strokeCol = if (bgStyle == "glass" || bgStyle == "frosted")
+        val strokeCol = if (c.bg == "glass" || c.bg == "frosted")
             Color.argb(150, 210, 232, 255) else Color.argb(65, 255, 255, 255)
 
         previewPill.background = GradientDrawable().apply {
@@ -267,7 +264,7 @@ class MainActivity : android.app.Activity() {
             setColor(fillCol)
             setStroke(dp(1), strokeCol)
         }
-        previewPill.text = "SETTLE ISLAND  •  ${bgStyle.uppercase()} (${blur}dp)"
+        previewPill.text = "SETTLE ISLAND  •  ${c.bg.uppercase()} (${c.glassBlurRadius}dp)"
     }
 
     private fun updateTabStyles() {
@@ -292,19 +289,19 @@ class MainActivity : android.app.Activity() {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
     // TAB 1: STUDIO (Presets, Liquid Glass Optics, Geometry)
-    // ═══════════════════════════════════════════════════════════════════════
     private fun renderStudioTab(c: Prefs.Cfg) {
-        // 1. One-Tap Theme Presets
         val presetCard = addSectionCard("One-Tap Theme Presets", "Instant studio looks with matched glass, blur & motion")
-        val presets = listOf(
-            "Minimal OLED" to "oled",
-            "Liquid Frosted" to "frosted",
-            "Album Ambient" to "ambient",
-            "Pixel RGB" to "rgb"
-        )
-        addChipGrid(presetCard, presets, "") { mode ->
+        addChipGrid(
+            presetCard,
+            listOf(
+                "Minimal OLED" to "oled",
+                "Liquid Frosted" to "frosted",
+                "Album Ambient" to "ambient",
+                "Pixel RGB" to "rgb"
+            ),
+            ""
+        ) { mode ->
             when (mode) {
                 "oled" -> {
                     put("bg", "black")
@@ -322,6 +319,7 @@ class MainActivity : android.app.Activity() {
                 }
                 "ambient" -> {
                     put("bg", "art")
+                    put("showAlbumArt", true)
                     put("waveProgress", true)
                     put("movingGradient", false)
                     put("borderBeam", false)
@@ -339,8 +337,7 @@ class MainActivity : android.app.Activity() {
             toast("Applied preset")
         }
 
-        // 2. Liquid Glass & Blur Optics
-        val glassCard = addSectionCard("Liquid Glass & Blur Optics", "Real Android 12+ behind-window blur & specular glass depth")
+        val glassCard = addSectionCard("Liquid Glass & Blur Optics", "Behind-window blur radius, translucency & ambient glow")
         addChipGrid(
             glassCard,
             listOf("Liquid Glass" to "glass", "OLED Black" to "black", "Album Cover" to "art"),
@@ -362,19 +359,24 @@ class MainActivity : android.app.Activity() {
             put("bg", "glass")
             updatePreviewPill()
         }
+        addSlider(glassCard, "Outer Rim Glow", (c.glow * 100f).toInt(), 0, 100, "%") { v ->
+            put("glow", v / 100f)
+        }
 
-        // 3. Island Position & Dimensions
-        val geomCard = addSectionCard("Island Position & Dimensions", "Align with your camera cutout and tune pill proportions")
-        if ("xOff" in cfg_fields) addSlider(geomCard, "Horizontal Offset (X)", 0, -220, 220, "px") { put("xOff", it) }
-        if ("yOff" in cfg_fields) addSlider(geomCard, "Vertical Offset (Y)", 12, 0, 180, "px") { put("yOff", it) }
-        if ("w" in cfg_fields) addSlider(geomCard, "Compact Width", 148, 100, 260, "dp") { put("w", it) }
-        if ("h" in cfg_fields) addSlider(geomCard, "Compact Height", 36, 26, 64, "dp") { put("h", it) }
-        if ("rad" in cfg_fields) addSlider(geomCard, "Corner Radius", 24, 8, 40, "dp") { put("rad", it) }
+        val geomCard = addSectionCard("Island Position & Scale", "Align with your camera cutout and adjust pill size")
+        addToggleRow(geomCard, "Drag-to-Position Mode", "Drag the island directly on screen to move it", c.dragMode) {
+            put("dragMode", it)
+        }
+        addToggleRow(geomCard, "Force Expanded Preview", "Keep island expanded while tuning layout", c.preview) {
+            put("preview", it)
+        }
+        addSlider(geomCard, "Horizontal Position (X)", c.x.toInt(), -220, 220, "px") { put("x", it.toFloat()) }
+        addSlider(geomCard, "Vertical Position (Y)", c.y.toInt(), 0, 180, "px") { put("y", it.toFloat()) }
+        addSlider(geomCard, "Island Scale", (c.scale * 100f).toInt(), 70, 150, "%") { put("scale", it / 100f) }
+        addSlider(geomCard, "Split Gap", c.gap.toInt(), 0, 48, "dp") { put("gap", it.toFloat()) }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
-    // TAB 2: EFFECTS (Pixelated Boom, Spark Colors, Waveforms & Shaders)
-    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 2: EFFECTS (Particles, Spark Colors, Waveforms & Shaders)
     private fun renderEffectsTab(c: Prefs.Cfg) {
         val partCard = addSectionCard("Notification Particles", "Choose burst physics when alerts arrive")
         addChipGrid(
@@ -386,58 +388,43 @@ class MainActivity : android.app.Activity() {
             renderActiveTab()
         }
 
-        if ("sparkColor" in cfg_fields) {
-            addSubLabel(partCard, "Spark & Glow Color")
-            addChipGrid(
-                partCard,
-                listOf("Accent" to "accent", "Gold" to "gold", "Cyan" to "cyan", "Rose" to "rose", "Emerald" to "emerald", "Rainbow" to "rainbow"),
-                c.sparkColor
-            ) { col ->
-                put("sparkColor", col)
-                renderActiveTab()
-            }
+        addSubLabel(partCard, "Spark & Glow Color")
+        addChipGrid(
+            partCard,
+            listOf("Accent" to "accent", "Gold" to "gold", "Cyan" to "cyan", "Rose" to "rose", "Emerald" to "emerald", "Rainbow" to "rainbow"),
+            c.sparkColor
+        ) { col ->
+            put("sparkColor", col)
+            renderActiveTab()
         }
 
-        if ("particleTriggers" in cfg_fields) {
-            addSubLabel(partCard, "Trigger Conditions")
-            addChipGrid(
-                partCard,
-                listOf("All Alerts" to "all", "VIP Only" to "vip", "Music Only" to "music"),
-                c.particleTriggers
-            ) { trig ->
-                put("particleTriggers", trig)
-                renderActiveTab()
-            }
+        addSubLabel(partCard, "Trigger Conditions")
+        addChipGrid(
+            partCard,
+            listOf("All Alerts" to "all", "VIP Only" to "vip", "Music Only" to "music"),
+            c.particleTriggers
+        ) { trig ->
+            put("particleTriggers", trig)
+            renderActiveTab()
         }
 
-        val motionCard = addSectionCard("Shaders & Music Motion", "Toggle ambient border beams, gradients & audio waveform")
-        if ("waveProgress" in cfg_fields) {
-            addToggleRow(motionCard, "Squiggly Waveform Seekbar", "Animated audio wave progress bar in expanded player", c.waveProgress) {
-                put("waveProgress", it)
-            }
+        val motionCard = addSectionCard("Shaders & Music Motion", "Toggle border beams, RGB gradients & audio waveform")
+        addToggleRow(motionCard, "Squiggly Waveform Seekbar", "Animated audio wave progress bar in expanded player", c.waveProgress) {
+            put("waveProgress", it)
         }
-        if ("borderBeam" in cfg_fields) {
-            addToggleRow(motionCard, "Specular Border Beam", "Traveling light highlight along the island rim", c.borderBeam) {
-                put("borderBeam", it)
-            }
+        addToggleRow(motionCard, "Specular Border Beam", "Traveling light highlight along the island rim", c.borderBeam) {
+            put("borderBeam", it)
         }
-        if ("movingGradient" in cfg_fields) {
-            addToggleRow(motionCard, "RGB Moving Gradient", "Continuous rainbow color cycle across background", c.movingGradient) {
-                put("movingGradient", it)
-            }
+        addToggleRow(motionCard, "RGB Moving Gradient", "Continuous rainbow color cycle across background", c.movingGradient) {
+            put("movingGradient", it)
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
-    // TAB 3: SMART HUB (Swappable Quick Dock, Live App Reader, OTP & VIP)
-    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 3: SMART HUB (Quick App Dock, Live App Reader, Telemetry & VIP)
     private fun renderSmartHubTab(c: Prefs.Cfg) {
-        // 1. Swappable 4-Slot Quick App Dock
         val dockCard = addSectionCard("Swappable Quick App Dock", "Tap any slot below to assign any app from your phone")
-        if ("quickDockEnabled" in cfg_fields) {
-            addToggleRow(dockCard, "Enable Quick App Dock", "Show 4-slot quick launcher row on island", c.quickDockEnabled) {
-                put("quickDockEnabled", it)
-            }
+        addToggleRow(dockCard, "Enable Quick App Dock", "Show 4-slot quick launcher row on island", c.quickDockEnabled) {
+            put("quickDockEnabled", it)
         }
 
         val dockRow = LinearLayout(this).apply {
@@ -483,12 +470,9 @@ class MainActivity : android.app.Activity() {
         }
         dockCard.addView(dockRow)
 
-        // 2. Universal Live App Reader (AMD, monitors, downloads, etc.)
         val readerCard = addSectionCard("Universal Live App Reader", "Surface live telemetry, FPS overlays & progress bars from any app")
-        if ("readAllApps" in cfg_fields) {
-            addToggleRow(readerCard, "Read All Active & Progress Apps", "Auto-display ongoing notifications & download progress", c.readAllApps) {
-                put("readAllApps", it)
-            }
+        addToggleRow(readerCard, "Read All Active & Progress Apps", "Auto-display ongoing notifications & download progress", c.readAllApps) {
+            put("readAllApps", it)
         }
 
         val watchedInput = makeGlassEditText(
@@ -519,30 +503,29 @@ class MainActivity : android.app.Activity() {
         btnRow.addView(saveWatchedBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
         readerCard.addView(btnRow)
 
-        // 3. Smart Automation & VIP Rules
-        val smartCard = addSectionCard("Smart Automation & VIP Contacts", "One-tap OTP copying, clipboard pocket, screen rec & VIP boosts")
-        if ("smartOtp" in cfg_fields) addToggleRow(smartCard, "Smart OTP Code Copier", "Detect 4–8 digit verification codes for 1-tap copy", c.smartOtp) { put("smartOtp", it) }
-        if ("clipboardPocket" in cfg_fields) addToggleRow(smartCard, "Quick Clipboard Pocket", "Keep recent copied text accessible from the island", c.clipboardPocket) { put("clipboardPocket", it) }
-        if ("screenRecCast" in cfg_fields) addToggleRow(smartCard, "Screen Recording & Cast Pill", "Show live timer during screen capture or casting", c.screenRecCast) { put("screenRecCast", it) }
-        if ("lockDimMode" in cfg_fields) addToggleRow(smartCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
+        val mediaCard = addSectionCard("Media, Telemetry & Smart Tools", "Control album art, network speed / FPS readout & smart utilities")
+        addToggleRow(mediaCard, "Show Album Art", "Display album cover thumbnail and background art", c.showAlbumArt) { put("showAlbumArt", it) }
+        addToggleRow(mediaCard, "Spinning Album Disc", "Rotate album cover slowly while music plays", c.spinArt) { put("spinArt", it) }
+        addToggleRow(mediaCard, "Show Network Speed (KB/s)", "Show live data throughput badge when idle", c.showNetSpeed) { put("showNetSpeed", it) }
+        addToggleRow(mediaCard, "Show FPS Pill", "Show real-time refresh rate / FPS readout", c.showFpsPill) { put("showFpsPill", it) }
+        addToggleRow(mediaCard, "Smart OTP Code Copier", "Detect 4–8 digit verification codes for 1-tap copy", c.smartOtp) { put("smartOtp", it) }
+        addToggleRow(mediaCard, "Quick Clipboard Pocket", "Keep recent copied text accessible from the island", c.clipboardPocket) { put("clipboardPocket", it) }
+        addToggleRow(mediaCard, "Screen Recording & Cast Pill", "Show live timer during screen capture or casting", c.screenRecCast) { put("screenRecCast", it) }
+        addToggleRow(mediaCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
 
-        if ("vipRulesRaw" in cfg_fields) {
-            addSubLabel(smartCard, "VIP Contact Names (Comma Separated)")
-            val vipInput = makeGlassEditText("e.g. Mom, Alex, Boss", c.vipRulesRaw)
-            smartCard.addView(vipInput)
-            val saveVip = makePillButton("Save VIP Contacts", Color.argb(55, 255, 255, 255), Color.WHITE) {
-                put("vipRulesRaw", vipInput.text.toString().trim())
-                toast("Saved VIP list")
-            }
-            smartCard.addView(saveVip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-            })
+        addSubLabel(mediaCard, "VIP Contact Names (Comma Separated)")
+        val vipInput = makeGlassEditText("e.g. Mom, Alex, Boss", c.vipRulesRaw)
+        mediaCard.addView(vipInput)
+        val saveVip = makePillButton("Save VIP Contacts", Color.argb(55, 255, 255, 255), Color.WHITE) {
+            put("vipRulesRaw", vipInput.text.toString().trim())
+            toast("Saved VIP list")
         }
+        mediaCard.addView(saveVip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
     // TAB 4: SYSTEM (Permissions Checklist & JSON Config Backup)
-    // ═══════════════════════════════════════════════════════════════════════
     private fun renderSystemTab(c: Prefs.Cfg) {
         val permCard = addSectionCard("Required Permissions", "Grant these so Android never blocks or kills the island")
 
@@ -557,8 +540,10 @@ class MainActivity : android.app.Activity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
 
-        val pm = getSystemService(PowerManager::class.java)
-        val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batteryUnrestricted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            pm?.isIgnoringBatteryOptimizations(packageName) == true
+        } else true
         addPermissionRow(permCard, "Unrestricted Background Battery", batteryUnrestricted) {
             try {
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
@@ -573,12 +558,12 @@ class MainActivity : android.app.Activity() {
             val all = getSharedPreferences("island", Context.MODE_PRIVATE).all
             val obj = org.json.JSONObject()
             for ((k, v) in all) if (v != null) obj.put(k, v)
-            val cm = getSystemService(ClipboardManager::class.java)
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Config", obj.toString(2)))
             toast("Copied JSON backup to clipboard")
         }
         val importBtn = makePillButton("Import Clipboard", Color.argb(55, 255, 255, 255), Color.WHITE) {
-            val cm = getSystemService(ClipboardManager::class.java)
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
             try {
                 val obj = org.json.JSONObject(raw)
@@ -608,9 +593,6 @@ class MainActivity : android.app.Activity() {
         backupCard.addView(row)
     }
 
-    // ═══════════════════════════════════════════════════════════════════════
-    // HELPERS & GLASS UI BUILDERS
-    // ═══════════════════════════════════════════════════════════════════════
     private fun runTestTrigger(code: String) {
         val svc = SettleIslandService.instance
         if (svc == null) {
@@ -641,9 +623,10 @@ class MainActivity : android.app.Activity() {
 
     private fun syncOverlay() {
         try {
+            SettleIslandService.instance?.refresh()
             val intent = Intent(this, SettleIslandService::class.java)
             if (SettleIslandService.instance != null) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) (this).startForegroundService(intent) else (this).startService(intent)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
             }
         } catch (_: Throwable) {}
     }
@@ -651,13 +634,13 @@ class MainActivity : android.app.Activity() {
     private fun makeGlassCard(
         fillColor: Int = Color.parseColor("#121621"),
         strokeColor: Int = Color.argb(38, 255, 255, 255),
-        radiusDp: Float = 22f
+        radiusDp: Int = 22
     ): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(16))
             background = GradientDrawable().apply {
-                cornerRadius = dp(radiusDp.toInt()).toFloat()
+                cornerRadius = dp(radiusDp).toFloat()
                 setColor(fillColor)
                 setStroke(dp(1), strokeColor)
             }
@@ -670,20 +653,18 @@ class MainActivity : android.app.Activity() {
 
     private fun addSectionCard(title: String, subtitle: String): LinearLayout {
         val card = makeGlassCard()
-        val tvTitle = TextView(this).apply {
+        card.addView(TextView(this).apply {
             text = title
             setTextColor(Color.WHITE)
             textSize = 15.5f
             typeface = Typeface.DEFAULT_BOLD
-        }
-        val tvSub = TextView(this).apply {
+        })
+        card.addView(TextView(this).apply {
             text = subtitle
             setTextColor(Color.argb(155, 255, 255, 255))
             textSize = 11.5f
             setPadding(0, dp(2), 0, dp(10))
-        }
-        card.addView(tvTitle)
-        card.addView(tvSub)
+        })
         tabContent.addView(card)
         return card
     }
