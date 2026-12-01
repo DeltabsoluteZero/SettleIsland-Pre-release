@@ -48,7 +48,6 @@ class IslandView(ctx: Context) : View(ctx) {
         const val Z_BAR = 1
         const val Z_CTRL = 2
         const val Z_ART = 3
-        const val Z_TIME = 4
 
         val DEMO_TRACKS = listOf(
             Triple("Preview Song — SettleIsland", "Interactive Demo", 215_000L),
@@ -472,10 +471,9 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off()
         val localX = x - bodyLeft()
         return when {
-            y >= o + dp(116f) -> Z_CTRL
-            y in (o + dp(104f))..(o + dp(116f)) && localX > bodyW() - dp(76f) && duration > 0 -> Z_TIME
-            y in (o + dp(74f))..(o + dp(116f)) && duration > 0 -> Z_BAR
-            y in (o + dp(12f))..(o + dp(82f)) && localX in dp(12f)..dp(84f) -> Z_ART
+            y >= o + dp(125f) -> Z_CTRL
+            y in (o + dp(76f))..(o + dp(125f)) && duration > 0 -> Z_BAR
+            y in (o + dp(12f))..(o + dp(80f)) && localX in dp(12f)..dp(84f) -> Z_ART
             else -> Z_BODY
         }
     }
@@ -547,21 +545,24 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
+                val o = off()
+                val localX = e.x - bodyLeft()
                 when {
-                    zone == Z_BAR && scrub >= 0f -> {
-                        val tgt = (scrub * duration).toLong(); val now = SystemClock.elapsedRealtime()
-                        onSeek(tgt); buzz()
-                        basePos = tgt; baseTime = now; seekLockUntil = now + 700L
-                        scrub = -1f; invalidate()
-                    }
-                    zone == Z_CTRL && !moved -> controlTap(e.x)
-                    zone == Z_ART && !moved -> { buzz(); onAction("open") }
-                    zone == Z_TIME && !moved -> {
+                    zone == Z_BAR && !moved && e.y >= o + dp(108f) && localX > bodyW() - dp(68f) -> {
                         buzz()
+                        scrub = -1f
                         val next = !cfg.remainingTime
                         Prefs.sp(context).edit().putBoolean("remainingTime", next).apply()
                         cfg = cfg.copy(remainingTime = next)
                     }
+                    zone == Z_BAR && scrub >= 0f -> {
+                        val tgt = (scrub * duration).toLong(); val now = SystemClock.elapsedRealtime()
+                        onSeek(tgt); buzz()
+                        basePos = tgt; baseTime = now; seekLockUntil = now + 1500L
+                        scrub = -1f; invalidate()
+                    }
+                    zone == Z_CTRL && !moved -> controlTap(e.x)
+                    zone == Z_ART && !moved -> { buzz(); onAction("open") }
                     !longFired -> released(e)
                 }
                 scheduleCollapse()
@@ -1104,18 +1105,33 @@ class IslandView(ctx: Context) : View(ctx) {
         val vizAlpha = if (cfg.showVizCompact) 255 else (ss(.15f, .65f, kc) * 255).toInt()
         drawViz(c, lerp(vxC, w - dp(16f) - vw / 2, kc), lerp(hc / 2, if (o > 0) o / 2 else dp(44f), kc), lerp(dp(18f), dp(26f), kc), t, acc, vizAlpha)
 
-        // ---- PROGRESS BAR + TIMESTAMPS ------------------------------------------------------
+        // ---- PROGRESS BAR + SCRUB TOOLTIP + TIMESTAMPS --------------------------------------
         val pg = ss(.35f, .8f, kc)
         if (pg > .01f) {
             val al = (pg * 255).toInt()
-            val bx0 = dp(20f); val bx1 = w - dp(20f); val py = o + dp(98f)
+            val bx0 = dp(20f); val bx1 = w - dp(20f); val py = o + dp(96f)
             val ps = if (scrub >= 0f) (scrub * duration).toLong() else pos()
             val frac = if (scrub >= 0f) scrub else if (duration > 0) ps.toFloat() / duration else 0f
             val kx = bx0 + (bx1 - bx0) * frac
-            p.style = Paint.Style.STROKE; p.strokeWidth = dp(if (scrub >= 0f) 6f else 4f); p.strokeCap = Paint.Cap.ROUND
+            p.style = Paint.Style.STROKE; p.strokeWidth = dp(if (scrub >= 0f) 8f else 4f); p.strokeCap = Paint.Cap.ROUND
             p.color = Color.argb(al / 4, 255, 255, 255); c.drawLine(bx0, py, bx1, py, p)
             p.color = Color.argb(al, Color.red(acc), Color.green(acc), Color.blue(acc)); c.drawLine(bx0, py, kx, py, p)
-            p.style = Paint.Style.FILL; p.color = Color.argb(al, 255, 255, 255); c.drawCircle(kx, py, dp(if (scrub >= 0f) 8f else 5f), p)
+            p.style = Paint.Style.FILL; p.color = Color.argb(al, 255, 255, 255); c.drawCircle(kx, py, dp(if (scrub >= 0f) 9f else 5f), p)
+
+            if (scrub >= 0f) {
+                val tip = fmt(ps)
+                p.typeface = boldTypeface; p.textSize = dp(11f)
+                val tw = p.measureText(tip) + dp(14f)
+                val th = dp(20f)
+                val txTip = (kx - tw / 2f).coerceIn(bx0, bx1 - tw)
+                val tyTip = py - dp(28f)
+                p.color = Color.argb(235, 20, 22, 30)
+                c.drawRoundRect(txTip, tyTip, txTip + tw, tyTip + th, dp(10f), dp(10f), p)
+                p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER
+                c.drawText(tip, txTip + tw / 2f, tyTip + dp(14f), p)
+                p.textAlign = Paint.Align.LEFT
+            }
+
             applyTextShadow(true)
             p.typeface = baseTypeface; p.textSize = dp(10.5f); p.color = Color.argb(al * 3 / 4, 255, 255, 255)
             c.drawText(fmt(ps), bx0, py + dp(18f), p)
@@ -1128,7 +1144,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val cg = ss(.5f, 1f, kc)
         if (cg > .01f) {
             val al = (cg * 255).toInt()
-            val cy = o + dp(148f) + (1f - cg) * dp(12f); val cx = w / 2; val q = dp(8f)
+            val cy = o + dp(150f) + (1f - cg) * dp(12f); val cx = w / 2; val q = dp(8f)
 
             p.style = Paint.Style.FILL
             p.color = Color.argb((al * 0.12f).toInt(), 255, 255, 255)
