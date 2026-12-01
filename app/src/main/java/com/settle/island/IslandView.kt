@@ -522,7 +522,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 val vy = (cy - py) * 3.4f
                 val hue = ((i * 360f / count) + (System.nanoTime() % 360L)) % 360f
                 val col = Color.HSVToColor(floatArrayOf(hue, 0.92f, 1.0f))
-                particles.add(NotifParticle(px, py, vx, vy, dp(3.5f), col, 0.28f, 0.28f, 3))
+                particles.add(Particle(px, py, vx, vy, dp(3.5f), col, 0.28f, 0.28f, 3))
             }
             postInvalidateOnAnimation()
             return
@@ -752,7 +752,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val col = Color.HSVToColor(floatArrayOf(hue, 0.95f, 1.0f))
             val sz = dp(3.8f + (i % 3) * 1.4f)
             val life = 0.55f + (i % 4) * 0.08f
-            particles.add(NotifParticle(cx, cy, vx, vy, sz, col, life, life, 3))
+            particles.add(Particle(cx, cy, vx, vy, sz, col, life, life, 3))
         }
     }
 
@@ -1333,7 +1333,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 if (quickDockOpen && !moved) {
                     val slotW = max(1f, (width - dp(24f)) / 4f)
-                    val slotIdx = ((ev.x - dp(12f)) / slotW).toInt().coerceIn(0, 3)
+                    val slotIdx = ((e.x - dp(12f)) / slotW).toInt().coerceIn(0, 3)
                     springJelly()
                     buzz()
                     removeCallbacks(clearQuickDock)
