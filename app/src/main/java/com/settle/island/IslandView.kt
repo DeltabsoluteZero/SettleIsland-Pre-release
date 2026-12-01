@@ -102,8 +102,8 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun wC(): Float {
-        val fpsExtra = if (cfg.showFpsPill && !hasGap()) 34f else 0f
-        val netExtra = if (cfg.showNetSpeed && !hasGap()) 44f else 0f
+        val fpsExtra = if ((cfg.showFpsPill && !playing) && !hasGap()) 34f else 0f
+        val netExtra = if ((cfg.showNetSpeed && !playing) && !hasGap()) 44f else 0f
         val base = if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw + fpsExtra + netExtra
         return min(dp(base), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
     }
@@ -341,7 +341,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun updateFpsLoop() {
-        val want = isAttachedToWindow && (cfg.showFpsPill || expanded)
+        val want = isAttachedToWindow && ((cfg.showFpsPill && !playing) || expanded)
         if (want && !fpsRunning) {
             fpsRunning = true
             fpsFrames = 0
@@ -727,7 +727,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
     fun setNetworkSpeed(label: String) {
         netSpeedLabel = label
-        if (cfg.showNetSpeed) invalidate()
+        if ((cfg.showNetSpeed && !playing)) invalidate()
     }
 
     fun setPrivacyIndicators(mic: Boolean, cam: Boolean) {
@@ -2635,14 +2635,14 @@ class IslandView(ctx: Context) : View(ctx) {
 
             p.typeface = baseTypeface; p.textSize = dp(11.5f)
             p.color = Color.argb(215, 255, 255, 255)
-            val rightKeep = if (cfg.showFpsPill) dp(48f) else dp(12f)
+            val rightKeep = if ((cfg.showFpsPill && !playing)) dp(48f) else dp(12f)
             val availLbl = max(0f, w - (contentStartX + tw0 + dp(10f)) - rightKeep)
             if (availLbl > dp(16f)) {
                 p.textAlign = Paint.Align.RIGHT
                 c.drawText(fitText(timerLabel, availLbl), w - rightKeep, h / 2f + dp(4.2f), p)
                 p.textAlign = Paint.Align.LEFT
             }
-            if (cfg.showFpsPill) {
+            if ((cfg.showFpsPill && !playing)) {
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
                 p.color = Color.rgb(80, 235, 160)
                 p.textAlign = Paint.Align.RIGHT
@@ -2656,18 +2656,18 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
         // ---- COMPACT TELEMETRY PILL (FPS / NET SPEED when idle) -----------------------------
-        val idleTelemetryMode = (cfg.showFpsPill || cfg.showNetSpeed) && !playing && !demo && title.isEmpty() && kc < 0.35f
+        val idleTelemetryMode = ((cfg.showFpsPill && !playing) || (cfg.showNetSpeed && !playing)) && !playing && !demo && title.isEmpty() && kc < 0.35f
         if (idleTelemetryMode) {
             applyTextShadow(true)
             var curX = contentStartX
-            if (cfg.showFpsPill) {
+            if ((cfg.showFpsPill && !playing)) {
                 p.typeface = boldTypeface; p.textSize = dp(12f)
                 p.color = if (currentFps >= 55) Color.rgb(80, 235, 160) else Color.rgb(255, 180, 70)
                 val fpsStr = "$currentFps FPS"
                 c.drawText(fpsStr, curX, h / 2f + dp(4.3f), p)
                 curX += p.measureText(fpsStr) + dp(10f)
             }
-            if (cfg.showNetSpeed) {
+            if ((cfg.showNetSpeed && !playing)) {
                 p.typeface = boldTypeface; p.textSize = dp(11.5f)
                 p.color = Color.rgb(77, 171, 247)
                 c.drawText("↓$netSpeedLabel", curX, h / 2f + dp(4.2f), p)
@@ -2694,8 +2694,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
         var compactTagW = 0f
         val compactTag = buildString {
-            if (cfg.showNetSpeed && kc < 0.35f) append("↓$netSpeedLabel ")
-            if (cfg.showFpsPill && kc < 0.35f) append("${currentFps}fps")
+            if ((cfg.showNetSpeed && !playing) && kc < 0.35f) append("↓$netSpeedLabel ")
+            if ((cfg.showFpsPill && !playing) && kc < 0.35f) append("${currentFps}fps")
         }.trim()
         if (compactTag.isNotEmpty() && kc < 0.35f) {
             p.typeface = boldTypeface; p.textSize = dp(10f)
@@ -2792,7 +2792,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val showArtist = if (hasActiveTimer) "${timerLabel}: ${timerDisplay()}" else artist.ifEmpty { "Ready" }
             c.drawText(fitText(showArtist, maxW), tx, ay + dp(40f), p)
 
-            if (cfg.showDeviceBadge || cfg.showFpsPill || cfg.showBattery || cfg.showNetSpeed) {
+            if (cfg.showDeviceBadge || (cfg.showFpsPill && !playing) || cfg.showBattery || (cfg.showNetSpeed && !playing)) {
                 val badgeY = ay + dp(58f)
                 val rightLimit = w - dp(16f)
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
@@ -2801,10 +2801,10 @@ class IslandView(ctx: Context) : View(ctx) {
                 val boltW = if (cfg.showBattery && charging) dp(8f) else 0f
                 val batW = if (batTxt.isNotEmpty()) boltW + p.measureText(batTxt) + dp(8f) else 0f
 
-                val fpsTxt = if (cfg.showFpsPill) "$currentFps FPS" else ""
+                val fpsTxt = if ((cfg.showFpsPill && !playing)) "$currentFps FPS" else ""
                 val fpsW = if (fpsTxt.isNotEmpty()) p.measureText(fpsTxt) + dp(8f) else 0f
 
-                val netTxt = if (cfg.showNetSpeed) "↓$netSpeedLabel" else ""
+                val netTxt = if ((cfg.showNetSpeed && !playing)) "↓$netSpeedLabel" else ""
                 val netW = if (netTxt.isNotEmpty()) p.measureText(netTxt) + dp(8f) else 0f
 
                 var bx = tx
@@ -2823,12 +2823,12 @@ class IslandView(ctx: Context) : View(ctx) {
                     c.drawText(devLabel, bx, badgeY, p)
                     bx += p.measureText(devLabel) + dp(8f)
                 }
-                if (cfg.showNetSpeed && bx + netW - dp(8f) <= rightLimit) {
+                if ((cfg.showNetSpeed && !playing) && bx + netW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 77, 171, 247)
                     c.drawText(netTxt, bx, badgeY, p)
                     bx += netW
                 }
-                if (cfg.showFpsPill && bx + fpsW - dp(8f) <= rightLimit) {
+                if ((cfg.showFpsPill && !playing) && bx + fpsW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 80, 235, 160)
                     c.drawText(fpsTxt, bx, badgeY, p)
                     bx += fpsW

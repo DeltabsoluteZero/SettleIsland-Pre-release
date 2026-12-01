@@ -739,7 +739,7 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
-    private fun refresh() {
+    fun refresh() {
         val v = island ?: return
         val rv = rootView ?: return
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
