@@ -182,16 +182,15 @@ object Prefs {
             enabled = s.getBoolean("enabled", true),
             preview = s.getBoolean("preview", false),
             dragMode = s.getBoolean("dragMode", false),
-            sparkColor = sp.getString("sparkColor", "accent") ?: "accent",
-            waveProgress = sp.getBoolean("waveProgress", true),
-            particleTriggers = sp.getString("particleTriggers", "all") ?: "all",
-            smartOtp = sp.getBoolean("smartOtp", true),
-            liveDeliveries = sp.getBoolean("liveDeliveries", true),
-            hideLandscape = sp.getBoolean("hideLandscape", true),
-            lockDimMode = sp.getBoolean("lockDimMode", true),
-            clipboardPocket = sp.getBoolean("clipboardPocket", true),
-            screenRecCast = sp.getBoolean("screenRecCast", true),
-            vipRulesRaw = sp.getString("vipRulesRaw", "") ?: ""
+            sparkColor = s.getString("sparkColor", "accent") ?: "accent",
+            waveProgress = s.getBoolean("waveProgress", true),
+            particleTriggers = s.getString("particleTriggers", "all") ?: "all",
+            smartOtp = s.getBoolean("smartOtp", true),
+            liveDeliveries = s.getBoolean("liveDeliveries", true),
+            lockDimMode = s.getBoolean("lockDimMode", true),
+            clipboardPocket = s.getBoolean("clipboardPocket", true),
+            screenRecCast = s.getBoolean("screenRecCast", true),
+            vipRulesRaw = s.getString("vipRulesRaw", "") ?: ""
         )
     }
 
