@@ -20,9 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
-import androidx.core.content.ContextCompat
-
-class MainActivity : ComponentActivity() {
+class MainActivity : android.app.Activity() {
 
     private var activeTab = 0
     private lateinit var tabContent: LinearLayout
@@ -83,7 +81,7 @@ class MainActivity : ComponentActivity() {
                 if (running) {
                     stopService(intent)
                 } else {
-                    ContextCompat.startForegroundService(this@MainActivity, intent)
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) (this@MainActivity).startForegroundService(intent) else (this@MainActivity).startService(intent)
                 }
                 root.postDelayed({ refreshHeaderState() }, 260L)
             }
@@ -645,7 +643,7 @@ class MainActivity : ComponentActivity() {
         try {
             val intent = Intent(this, SettleIslandService::class.java)
             if (SettleIslandService.instance != null) {
-                ContextCompat.startForegroundService(this, intent)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) (this).startForegroundService(intent) else (this).startService(intent)
             }
         } catch (_: Throwable) {}
     }
