@@ -1,1001 +1,947 @@
 package com.settle.island
 
-import android.Manifest
-import android.app.Activity
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
+import android.os.PowerManager
 import android.provider.Settings
-import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import java.io.File
-import java.io.FileOutputStream
-import kotlin.math.roundToInt
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 
-class MainActivity : ComponentActivity() {
-    private lateinit var sp: SharedPreferences
-    private var tick by mutableStateOf(0)
-    private var resetTick by mutableStateOf(0)
-    private var preview by mutableStateOf(false)
-    private var dragMode by mutableStateOf(false)
-    private var showAppFilterDialog by mutableStateOf(false)
-    private var showContactRulesDialog by mutableStateOf(false)
-    private var showImportBackupDialog by mutableStateOf(false)
+class MainActivity : AppCompatActivity() {
 
-    // Update scanner state
-    private var scanningUpdate by mutableStateOf(false)
-    private var downloadingUpdate by mutableStateOf(false)
-    private var downloadPct by mutableStateOf(0)
-    private var updateResult by mutableStateOf<UpdateChecker.UpdateResult?>(null)
-    private var updateError by mutableStateOf<String?>(null)
+    private var activeTab = 0
+    private lateinit var tabContent: LinearLayout
+    private lateinit var previewPill: TextView
+    private lateinit var previewSub: TextView
+    private lateinit var statusBadge: TextView
+    private lateinit var toggleServiceBtn: Button
+    private val tabButtons = mutableListOf<TextView>()
 
-    private val spSyncListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "x" || key == "y" || key == "size") {
-            resetTick++
-        }
-    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.parseColor("#080A0F")
+        window.navigationBarColor = Color.parseColor("#080A0F")
 
-    private companion object {
-        const val REQ_FONT_FILE = 401
-    }
-
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        enableEdgeToEdge()
-        sp = Prefs.sp(this)
-        sp.edit().putBoolean("preview", false).putBoolean("dragMode", false).apply()
-        if (sp.getBoolean("autoScanUpdates", true)) {
-            scanUpdates(silent = true)
-        }
-        setContent { App() }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        sp.registerOnSharedPreferenceChangeListener(spSyncListener)
-        sp.edit().putBoolean("preview", preview).putBoolean("dragMode", dragMode).apply()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        sp.unregisterOnSharedPreferenceChangeListener(spSyncListener)
-        dragMode = false
-        sp.edit().putBoolean("preview", false).putBoolean("dragMode", false).apply()
-    }
-
-    override fun onResume() { super.onResume(); tick++ }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_FONT_FILE && resultCode == Activity.RESULT_OK) {
-            val uri = data?.data ?: return
-            importFontFile(uri)
-        }
-    }
-
-    private fun importFontFile(uri: Uri) {
-        try {
-            var fileName = "custom_font.ttf"
-            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0 && cursor.moveToFirst()) {
-                    fileName = cursor.getString(idx) ?: fileName
-                }
-            }
-            val dest = File(filesDir, "custom_font.ttf")
-            contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output) }
-            }
-            sp.edit()
-                .putString("font", "custom")
-                .putString("customFontName", fileName)
-                .putLong("customFontRev", System.currentTimeMillis())
-                .apply()
-            resetTick++
-            Toast.makeText(this, "Imported font: $fileName", Toast.LENGTH_SHORT).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Failed to load font: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun scanUpdates(silent: Boolean = false) {
-        if (scanningUpdate) return
-        scanningUpdate = true
-        updateError = null
-        Thread {
-            try {
-                val res = UpdateChecker.scan(this)
-                runOnUiThread {
-                    scanningUpdate = false
-                    updateResult = res
-                    if (!silent && !res.hasUpdate) {
-                        Toast.makeText(this, "You're up to date (${res.latestVersion})", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    scanningUpdate = false
-                    updateError = e.message ?: "Network error"
-                    if (!silent) Toast.makeText(this, "Update scan failed", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }.start()
-    }
-
-    private fun installApkUpdate(url: String, sha: String) {
-        if (downloadingUpdate) return
-        downloadingUpdate = true
-        downloadPct = 0
-        Thread {
-            try {
-                UpdateChecker.downloadAndInstallApk(this, url) { pct ->
-                    runOnUiThread { downloadPct = pct }
-                }
-                UpdateChecker.markInstalled(this, sha)
-                runOnUiThread {
-                    downloadingUpdate = false
-                    Toast.makeText(this, "Installer opened", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    downloadingUpdate = false
-                    Toast.makeText(this, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
-    }
-
-    private fun sendTestNotification() {
-        val nm = getSystemService(NotificationManager::class.java)
-        val chId = "settle_island_test"
-        if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(NotificationChannel(chId, "Test Alerts", NotificationManager.IMPORTANCE_DEFAULT))
-        }
-        val firstRule = Prefs.readContactRules(sp).firstOrNull()
-        val senderTitle = firstRule?.senderMatch ?: "Alex"
-        val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(this, chId) else android.app.Notification.Builder(this)
-        val notif = b
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(senderTitle)
-            .setContentText("Yo! SettleIsland particle burst + custom sender tag working smoothly!")
-            .build()
-        nm.notify(9091, notif)
-    }
-
-    // ---- preference-backed Compose state -------------------------------------------------
-    @Composable private fun bool(k: String, d: Boolean): Pair<Boolean, (Boolean) -> Unit> {
-        var v by remember(k, resetTick) { mutableStateOf(sp.getBoolean(k, d)) }
-        return v to { x: Boolean -> v = x; sp.edit().putBoolean(k, x).apply() }
-    }
-    @Composable private fun str(k: String, d: String): Pair<String, (String) -> Unit> {
-        var v by remember(k, resetTick) { mutableStateOf(sp.getString(k, d) ?: d) }
-        return v to { x: String -> v = x; sp.edit().putString(k, x).apply() }
-    }
-    @Composable private fun flt(k: String, d: Float): Pair<Float, (Float) -> Unit> {
-        var v by remember(k, resetTick) { mutableStateOf(sp.getFloat(k, d)) }
-        return v to { x: Float -> v = x; sp.edit().putFloat(k, x).apply() }
-    }
-
-    // ---- screen --------------------------------------------------------------------------
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable private fun App() {
-        val dark = isSystemInDarkTheme()
-        val scheme = when {
-            Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-            dark -> darkColorScheme()
-            else -> lightColorScheme()
-        }
-        MaterialTheme(colorScheme = scheme) {
-            val sb = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-            Scaffold(
-                modifier = Modifier.nestedScroll(sb.nestedScrollConnection),
-                topBar = { LargeTopAppBar(title = { Text("SettleIsland") }, scrollBehavior = sb) }
-            ) { pad ->
-                Column(
-                    Modifier
-                        .padding(pad)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    HeroCard()
-                    UpdateCard()
-                    SetupCard()
-                    PresetsAndBackupCard()
-                    LookCard()
-                    FontCard()
-                    TelemetryAndNotifCard()
-                    StyleCard()
-                    BehaviorCard()
-                    GestureCard()
-                    OutlinedButton(
-                        onClick = {
-                            Prefs.reset(this@MainActivity)
-                            resetTick++
-                            Toast.makeText(this@MainActivity, "Settings reset to defaults", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Reset all settings to defaults", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                    Spacer(Modifier.height(24.dp))
-                }
-            }
-            if (showAppFilterDialog) {
-                AppFilterDialog(onDismiss = { showAppFilterDialog = false })
-            }
-            if (showContactRulesDialog) {
-                ContactRulesDialog(onDismiss = { showContactRulesDialog = false })
-            }
-            if (showImportBackupDialog) {
-                ImportBackupDialog(onDismiss = { showImportBackupDialog = false })
-            }
-        }
-    }
-
-    @Composable private fun ContactRulesDialog(onDismiss: () -> Unit) {
-        var rules by remember(resetTick) { mutableStateOf(Prefs.readContactRules(sp)) }
-        var senderInput by remember { mutableStateOf("") }
-        var tagInput by remember { mutableStateOf("") }
-        var colorInput by remember { mutableStateOf("gold") }
-
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Custom Contact Alerts") },
-            text = {
-                Column(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "When someone texts you, SettleIsland checks the sender name and adds your custom text badge & color.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = senderInput,
-                        onValueChange = { senderInput = it },
-                        singleLine = true,
-                        label = { Text("Person's name (e.g. Alex, Mom)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tagInput,
-                        onValueChange = { tagInput = it },
-                        singleLine = true,
-                        label = { Text("Custom text tag (e.g. VIP TEXT!)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    AccentChips(colorInput) { colorInput = it }
-                    FilledTonalButton(
-                        onClick = {
-                            if (senderInput.isNotBlank()) {
-                                val updated = rules + Prefs.ContactRule(senderInput.trim(), tagInput.trim().ifEmpty { "VIP" }, colorInput)
-                                rules = updated
-                                Prefs.saveContactRules(this@MainActivity, updated)
-                                senderInput = ""
-                                tagInput = ""
-                                resetTick++
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Add Contact Rule")
-                    }
-                    if (rules.isNotEmpty()) {
-                        HorizontalDivider()
-                        LazyColumn(Modifier.weight(1f, fill = false)) {
-                            items(rules) { rule ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(rule.senderMatch, style = MaterialTheme.typography.bodyMedium)
-                                        Text(
-                                            "Tag: \"${rule.customTag}\" • ${rule.colorKey}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                    TextButton(onClick = {
-                                        val updated = rules.filterNot { it == rule }
-                                        rules = updated
-                                        Prefs.saveContactRules(this@MainActivity, updated)
-                                        resetTick++
-                                    }) {
-                                        Text("Remove")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismiss) { Text("Done") }
-            }
-        )
-    }
-
-    @Composable private fun ImportBackupDialog(onDismiss: () -> Unit) {
-        var jsonText by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Import Settings JSON") },
-            text = {
-                OutlinedTextField(
-                    value = jsonText,
-                    onValueChange = { jsonText = it },
-                    placeholder = { Text("Paste exported JSON here...") },
-                    modifier = Modifier.fillMaxWidth().height(160.dp)
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (Prefs.importJson(this@MainActivity, jsonText)) {
-                        resetTick++
-                        Toast.makeText(this@MainActivity, "Settings restored!", Toast.LENGTH_SHORT).show()
-                        onDismiss()
-                    } else {
-                        Toast.makeText(this@MainActivity, "Invalid JSON format", Toast.LENGTH_SHORT).show()
-                    }
-                }) { Text("Restore") }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-            }
-        )
-    }
-
-    @Composable private fun AppFilterDialog(onDismiss: () -> Unit) {
-        var query by remember { mutableStateOf("") }
-        var installed by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
-        var blocked by remember(resetTick) {
-            mutableStateOf((sp.getStringSet("blockedApps", emptySet()) ?: emptySet()).toSet())
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#080A0F"))
+            setPadding(dp(16), dp(14), dp(16), dp(12))
         }
 
-        LaunchedEffect(Unit) {
-            Thread {
-                val pm = packageManager
-                val list = pm.getInstalledApplications(0)
-                    .filter { it.packageName != packageName && ((it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 || pm.getLaunchIntentForPackage(it.packageName) != null) }
-                    .map { pm.getApplicationLabel(it).toString() to it.packageName }
-                    .sortedBy { it.first.lowercase() }
-                runOnUiThread { installed = list }
-            }.start()
+        // ── 1. TOP HEADER BAR ──────────────────────────────────────────────
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(12))
         }
 
-        val filtered = remember(installed, query) {
-            val all = installed ?: emptyList()
-            val q = query.trim().lowercase()
-            if (q.isEmpty()) all else all.filter { it.first.lowercase().contains(q) || it.second.lowercase().contains(q) }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Muted Apps (${blocked.size})") },
-            text = {
-                Column(Modifier.fillMaxWidth().heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        placeholder = { Text("Search apps...") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (installed == null) {
-                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    } else {
-                        LazyColumn(Modifier.weight(1f, fill = false)) {
-                            items(filtered, key = { it.second }) { (label, pkg) ->
-                                val isMuted = blocked.contains(pkg)
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val next = if (isMuted) blocked - pkg else blocked + pkg
-                                            blocked = next
-                                            sp.edit().putStringSet("blockedApps", next).apply()
-                                            resetTick++
-                                        }
-                                        .padding(vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Checkbox(checked = isMuted, onCheckedChange = null)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = onDismiss) { Text("Done") }
-            },
-            dismissButton = {
-                if (blocked.isNotEmpty()) {
-                    TextButton(onClick = {
-                        blocked = emptySet()
-                        sp.edit().putStringSet("blockedApps", emptySet()).apply()
-                        resetTick++
-                    }) {
-                        Text("Unmute all")
-                    }
-                }
-            }
-        )
-    }
-
-    @Composable private fun HeroCard() {
-        val (enabled, setEnabled) = bool("enabled", true)
-        val t = tick
-        val route = remember(t) { DeviceTelemetry.currentRoute(this) }
-        val bat = remember(t) { DeviceTelemetry.batteryInfo(this) }
-        val codecTag = if (route.kind == "bt" && route.codec.isNotEmpty()) " [${route.codec}]" else ""
-        val btBatTag = if (route.kind == "bt" && route.btBatteryPct in 0..100) " • 🎧${route.btBatteryPct}%" else ""
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-            shape = MaterialTheme.shapes.extraLarge
-        ) {
-            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            if (enabled) "Dynamic Island Active" else "Dynamic Island Paused",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            "Output: ${route.name}$codecTag$btBatTag (${route.volumePct}%) • Phone ${bat.first}%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                        )
-                    }
-                    Switch(checked = enabled, onCheckedChange = {
-                        setEnabled(it)
-                        SettleTileService.requestSync(this@MainActivity)
-                    })
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        onClick = {
-                            preview = !preview
-                            sp.edit().putBoolean("preview", preview).apply()
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (preview) "Hide preview" else "Live preview", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = { sendTestNotification() },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Test alert + particles", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+        val appTitle = TextView(this).apply {
+            text = "SettleIsland"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
         }
-    }
-
-    @Composable private fun PresetsAndBackupCard() {
-        Section("Theme Presets & Backup") {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val presets = listOf(
-                    "glass" to "Liquid Glass",
-                    "cyber" to "Cyber Neon",
-                    "apple" to "Apple Stock",
-                    "oled" to "Minimal OLED"
-                )
-                presets.forEach { (key, label) ->
-                    FilledTonalButton(onClick = {
-                        Prefs.applyPreset(this@MainActivity, key)
-                        resetTick++
-                        Toast.makeText(this@MainActivity, "Applied $label preset", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Text(label, maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        val json = Prefs.exportJson(this@MainActivity)
-                        val cm = getSystemService(ClipboardManager::class.java)
-                        cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Backup", json))
-                        Toast.makeText(this@MainActivity, "Settings JSON copied to clipboard", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Export JSON", maxLines = 1, softWrap = false)
-                }
-                OutlinedButton(
-                    onClick = { showImportBackupDialog = true },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Import JSON", maxLines = 1, softWrap = false)
-                }
-            }
+        statusBadge = TextView(this).apply {
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(2), 0, 0)
         }
-    }
+        titleCol.addView(appTitle)
+        titleCol.addView(statusBadge)
 
-    @Composable private fun UpdateCard() {
-        val (autoScan, setAutoScan) = bool("autoScanUpdates", true)
-        val res = updateResult
-        Section("App Updates") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                    Text(
-                        when {
-                            res?.hasUpdate == true -> "Update available: ${res.latestVersion}"
-                            res != null -> "Up to date (${res.latestVersion})"
-                            else -> "GitHub OTA Scanner"
-                        },
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Text(
-                        updateError ?: res?.notes ?: "Scans DeltabsoluteZero/SettleIsland-Pre-release for new builds",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (updateError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 6
-                    )
+        toggleServiceBtn = Button(this).apply {
+            textSize = 12.5f
+            isAllCaps = false
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            setOnClickListener {
+                if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    return@setOnClickListener
                 }
-                FilledTonalButton(
-                    onClick = { scanUpdates(silent = false) },
-                    enabled = !scanningUpdate && !downloadingUpdate
-                ) {
-                    Text(if (scanningUpdate) "Scanning..." else "Scan update", maxLines = 1, softWrap = false)
-                }
-            }
-            if (downloadingUpdate) {
-                LinearProgressIndicator(
-                    progress = { downloadPct / 100f },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("Downloading APK... $downloadPct%", style = MaterialTheme.typography.bodySmall)
-            }
-            if (res != null && res.hasUpdate) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (res.apkDownloadUrl != null) {
-                        Button(
-                            onClick = { installApkUpdate(res.apkDownloadUrl, res.latestSha) },
-                            enabled = !downloadingUpdate
-                        ) {
-                            Text("Download & Install APK", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    OutlinedButton(onClick = {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(res.htmlUrl)))
-                        UpdateChecker.markInstalled(this@MainActivity, res.latestSha)
-                    }) {
-                        Text(if (res.apkDownloadUrl != null) "View release" else "Open GitHub build", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-            SwitchRow("Auto-scan on startup", "Check for new updates when opening SettleIsland", autoScan, setAutoScan)
-        }
-    }
-
-    @Composable private fun SetupCard() {
-        val t = tick
-        val ov = remember(t) { Settings.canDrawOverlays(this) }
-        val nl = remember(t) { Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true }
-        val au = remember(t) { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
-        val bt = remember(t) {
-            if (Build.VERSION.SDK_INT >= 31) checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-            else true
-        }
-        Section("Permissions") {
-            StatusRow("Display over other apps", ov, "Allow") {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-            }
-            StatusRow("Notification access (media & alerts)", nl, "Allow") {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            }
-            StatusRow("Microphone beat sync (real-time FFT)", au, "Allow") {
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            }
-            StatusRow("Bluetooth device, battery & codec info (optional)", bt, "Allow") {
-                if (Build.VERSION.SDK_INT >= 31) {
-                    requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
-                }
-            }
-        }
-    }
-
-    @Composable private fun LookCard() {
-        val t = tick
-        val au = remember(t) { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
-        val (viz, setViz) = str("viz", "bars")
-        val (vizGain, setVizGain) = flt("vizGain", 100f)
-        val (accent, setAccent) = str("accent", "art")
-        val (bg, setBg) = str("bg", "transparent")
-        val (notifParticles, setNotifParticles) = str("notifParticles", "sparks")
-        val (glow, setGlow) = flt("glow", 100f)
-        val (movingGradient, setMovingGradient) = bool("movingGradient", true)
-        val (borderBeam, setBorderBeam) = bool("borderBeam", false)
-        val (showAlbumArt, setShowAlbumArt) = bool("showAlbumArt", true)
-        val (spinArt, setSpinArt) = bool("spinArt", false)
-        val (showVizCompact, setShowVizCompact) = bool("showVizCompact", true)
-        val (perAppProfiles, setPerAppProfiles) = bool("perAppProfiles", true)
-        val (autoDimNight, setAutoDimNight) = bool("autoDimNight", true)
-        val (burnInShift, setBurnInShift) = bool("burnInShift", true)
-
-        Section("Look & Transparency") {
-            Text("Surface style", style = MaterialTheme.typography.labelLarge)
-            Chips(
-                listOf(
-                    "transparent" to "Transparent",
-                    "glass" to "Liquid Glass",
-                    "black" to "Pure black",
-                    "tint" to "Tinted",
-                    "neon" to "Neon"
-                ),
-                bg, setBg
-            )
-            Text("Notification particle burst", style = MaterialTheme.typography.labelLarge)
-            Chips(
-                listOf("sparks" to "Sparks", "stars" to "Stars", "confetti" to "Confetti", "off" to "Off",
-        "pixel_boom" to "Pixelated Boom"
-    ),
-                notifParticles, setNotifParticles
-            )
-            Text("Visualizer", style = MaterialTheme.typography.labelLarge)
-            Chips(
-                listOf("bars" to "Bars", "wave" to "Wave", "dots" to "Dots", "ring" to "Pulse Ring"),
-                viz, setViz
-            )
-            if (!au) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Grant Microphone permission to sync visualizer to live audio",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    )
-                    FilledTonalButton(onClick = {
-                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-                    }) {
-                        Text("Sync now", maxLines = 1, softWrap = false)
-                    }
-                }
-            } else {
-                Text(
-                    "Audio sync: Active (real-time FFT + AGC)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            SliderRow("Visualizer sensitivity", vizGain, 50f..200f, "%", setVizGain)
-            Text("Accent color", style = MaterialTheme.typography.labelLarge)
-            AccentChips(accent, setAccent)
-            SwitchRow("Moving gradient color", "Diagonal Left to Bottom-Right flowing gradient", movingGradient, setMovingGradient)
-            SwitchRow("Orbiting border beam", "Animated comet light trail orbiting around the pill border", borderBeam, setBorderBeam)
-            SliderRow("Border glow intensity", glow, 0f..150f, "%", setGlow)
-            SwitchRow("Show album art cover", "Display album artwork thumbnail inside the island", showAlbumArt, setShowAlbumArt)
-            if (showAlbumArt) {
-                SwitchRow("Spinning vinyl art", "Rotates album cover like a disc while playing", spinArt, setSpinArt)
-            }
-            SwitchRow("Compact visualizer", "Show mini equalizer when island is collapsed", showVizCompact, setShowVizCompact)
-            SwitchRow("Per-app color profiles", "Auto-adapt accent colors for Spotify, YouTube & SoundCloud", perAppProfiles, setPerAppProfiles)
-            SwitchRow("Night & battery auto-dim", "Softens glow brightness in dark mode or battery saver", autoDimNight, setAutoDimNight)
-            SwitchRow("AMOLED burn-in shift", "Subtle 1px periodic shift to protect OLED displays", burnInShift, setBurnInShift)
-        }
-    }
-
-    @Composable private fun FontCard() {
-        val (font, setFont) = str("font", "default")
-        val customName = remember(resetTick) { sp.getString("customFontName", "") ?: "" }
-        Section("Typography & Custom Font") {
-            Text("Built-in fonts", style = MaterialTheme.typography.labelLarge)
-            Chips(
-                listOf(
-                    "default" to "System",
-                    "mono" to "Monospace",
-                    "serif" to "Serif",
-                    "light" to "Light",
-                    "condensed" to "Condensed",
-                    "custom" to "Custom File"
-                ),
-                font
-            ) { chosen ->
-                if (chosen == "custom" && !File(filesDir, "custom_font.ttf").exists()) {
-                    openFontPicker()
+                val running = SettleIslandService.instance != null
+                val intent = Intent(this@MainActivity, SettleIslandService::class.java)
+                if (running) {
+                    stopService(intent)
                 } else {
-                    setFont(chosen)
+                    ContextCompat.startForegroundService(this@MainActivity, intent)
                 }
+                root.postDelayed({ refreshHeaderState() }, 260L)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { openFontPicker() }) {
-                    Text("Import .ttf / .otf", maxLines = 1, softWrap = false)
-                }
-                Text(
-                    if (customName.isNotEmpty()) customName else "No custom file loaded",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+        }
+        headerRow.addView(titleCol)
+        headerRow.addView(toggleServiceBtn)
+        root.addView(headerRow)
+
+        // ── 2. PINNED LIQUID GLASS LIVE PREVIEW & QUICK TEST STAGE ─────────
+        val heroCard = makeGlassCard(
+            fillColor = Color.argb(34, 130, 175, 255),
+            strokeColor = Color.argb(75, 255, 255, 255),
+            radiusDp = 24f
+        ).apply {
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+        }
+
+        val previewStage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.argb(46, 90, 145, 255),
+                    Color.argb(24, 255, 255, 255),
+                    Color.argb(38, 175, 110, 255)
                 )
+            ).apply {
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.argb(55, 255, 255, 255))
             }
         }
-    }
 
-    @Suppress("DEPRECATION")
-    private fun openFontPicker() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
+        previewPill = TextView(this).apply {
+            text = "SETTLE ISLAND"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(22), dp(10), dp(22), dp(10))
         }
-        startActivityForResult(intent, REQ_FONT_FILE)
-    }
+        previewSub = TextView(this).apply {
+            text = "Tap a quick test trigger below to preview live on your island"
+            setTextColor(Color.argb(170, 255, 255, 255))
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        }
+        previewStage.addView(previewPill, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        previewStage.addView(previewSub)
+        heroCard.addView(previewStage)
 
-    @Composable private fun TelemetryAndNotifCard() {
-        val (showDeviceBadge, setShowDeviceBadge) = bool("showDeviceBadge", true)
-        val (showFpsPill, setShowFpsPill) = bool("showFpsPill", false)
-        val (showNetSpeed, setShowNetSpeed) = bool("showNetSpeed", false)
-        val (showBattery, setShowBattery) = bool("showBattery", true)
-        val (privacyDots, setPrivacyDots) = bool("privacyDots", true)
-        val (flashlightPill, setFlashlightPill) = bool("flashlightPill", true)
-        val (builtInTimer, setBuiltInTimer) = bool("builtInTimer", true)
-        val (systemPills, setSystemPills) = bool("systemPills", true)
-        val (chronometerPill, setChronometerPill) = bool("chronometerPill", true)
-        val (navAndCallPills, setNavAndCallPills) = bool("navAndCallPills", true)
-        val (notifEnabled, setNotifEnabled) = bool("notifEnabled", true)
-        val (notifDuration, setNotifDuration) = flt("notifDuration", 4f)
-        val mutedCount = remember(resetTick) { (sp.getStringSet("blockedApps", emptySet()) ?: emptySet()).size }
-        val contactRuleCount = remember(resetTick) { Prefs.readContactRules(sp).size }
-
-        Section("Live Activities, Telemetry & Alerts") {
-            SwitchRow("Listening device, codec & earbud %", "Show Bluetooth/Headphones, codec, headset battery & volume", showDeviceBadge, setShowDeviceBadge)
-            SwitchRow("Live FPS tracker", "Show real-time screen FPS in island (even when idle)", showFpsPill, setShowFpsPill)
-            SwitchRow("Live network speed", "Show real-time download/upload speed (↓KB/s or MB/s)", showNetSpeed, setShowNetSpeed)
-            SwitchRow("Phone battery percentage", "Display phone battery % next to audio output", showBattery, setShowBattery)
-            SwitchRow("Mic & camera privacy dots", "Show green/orange indicator dot when camera or mic is active", privacyDots, setPrivacyDots)
-            SwitchRow("Flashlight toggle pill", "Pop a quick Turn-Off pill whenever the torch is turned on", flashlightPill, setFlashlightPill)
-            SwitchRow("Built-in focus stopwatch", "Tap the idle island to start/pause a focus timer", builtInTimer, setBuiltInTimer)
-            SwitchRow("Turn-by-turn navigation & calls", "Show Google Maps/Waze directions and active call timers", navAndCallPills, setNavAndCallPills)
-            SwitchRow("Charging & ringer alerts", "Pop open a pill on charger plug-in or silent/vibrate switch", systemPills, setSystemPills)
-            SwitchRow("Timers, download ring & split pill", "Show Clock timers, download progress & liquid split bubble", chronometerPill, setChronometerPill)
-            SwitchRow("Incoming notifications", "Pop open a banner with particle burst, actions & inline reply", notifEnabled, setNotifEnabled)
-            if (notifEnabled) {
-                SliderRow("Notification duration", notifDuration, 2f..10f, "s", setNotifDuration)
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("Custom contact alerts")
-                        Text(
-                            if (contactRuleCount == 0) "Add custom tag & color when specific people text you" else "$contactRuleCount person rule(s) active",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    FilledTonalButton(onClick = { showContactRulesDialog = true }) {
-                        Text("Customize", maxLines = 1, softWrap = false)
-                    }
+        // Quick Test Trigger Strip inside Hero Stage
+        val testStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val quickTests = listOf(
+            "Boom" to "boom",
+            "OTP" to "otp",
+            "Live App" to "live",
+            "Rec" to "rec",
+            "Focus" to "focus"
+        )
+        for ((lbl, code) in quickTests) {
+            val chip = TextView(this).apply {
+                text = lbl
+                setTextColor(Color.WHITE)
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(99).toFloat()
+                    setColor(Color.argb(38, 255, 255, 255))
+                    setStroke(dp(1), Color.argb(55, 255, 255, 255))
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text("Per-app notification filter")
-                        Text(
-                            if (mutedCount == 0) "All apps allowed" else "$mutedCount app(s) muted",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    FilledTonalButton(onClick = { showAppFilterDialog = true }) {
-                        Text("Manage apps", maxLines = 1, softWrap = false)
-                    }
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(3), 0, dp(3), 0)
+                }
+                layoutParams = lp
+                setOnClickListener { runTestTrigger(code) }
+            }
+            testStrip.addView(chip)
+        }
+        heroCard.addView(testStrip)
+        root.addView(heroCard)
+
+        // ── 3. MATERIAL 3 PILL CATEGORY TAB BAR ────────────────────────────
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(99).toFloat()
+                setColor(Color.parseColor("#121620"))
+                setStroke(dp(1), Color.argb(35, 255, 255, 255))
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(12), 0, dp(10)) }
+            layoutParams = lp
+        }
+
+        tabButtons.clear()
+        val tabNames = listOf("Studio", "Effects", "Smart Hub", "System")
+        tabNames.forEachIndexed { idx, name ->
+            val tb = TextView(this).apply {
+                text = name
+                textSize = 12.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    activeTab = idx
+                    updateTabStyles()
+                    renderActiveTab()
                 }
             }
+            tabButtons.add(tb)
+            tabBar.addView(tb)
         }
-    }
+        root.addView(tabBar)
 
-    @Composable private fun StyleCard() {
-        val (shape, setShape) = str("shape", "float")
-        val (x, setX) = flt("x", 0f)
-        val (y, setY) = flt("y", 8f)
-        val (size, setSize) = flt("size", 100f)
-        val (gap, setGap) = flt("gap", 30f)
-        val sh = Prefs.Shape.of(shape)
-        Section("Cutout & Position") {
-            Chips(Prefs.Shape.values().map { it.key to it.label }, shape) { setShape(it); setGap(Prefs.Shape.of(it).gap) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { detect(setShape, setX, setY, setGap, size) }) {
-                    Text("Auto-detect cutout", maxLines = 1, softWrap = false)
-                }
-                OutlinedButton(onClick = { setX(0f); setY(8f); setSize(100f); setGap(sh.gap) }) {
-                    Text("Center", maxLines = 1, softWrap = false)
-                }
-            }
-            SwitchRow("Drag & pinch on screen", "Physically drag the island with your finger and pinch to scale", dragMode) {
-                dragMode = it
-                sp.edit().putBoolean("dragMode", it).apply()
-            }
-            SwitchRow("Preview island", "Keep demo card open while adjusting sliders", preview) {
-                preview = it; sp.edit().putBoolean("preview", it).apply()
-            }
-            SliderRow("Horizontal offset", x, -200f..200f, "dp", setX)
-            if (!sh.attached) SliderRow("Top margin", y, 0f..80f, "dp", setY)
-            if (sh.gap > 0f) SliderRow("Camera gap width", gap, 10f..140f, "dp", setGap)
-            SliderRow("Island scale", size, 70f..140f, "%", setSize)
-        }
-    }
-
-    @Composable private fun BehaviorCard() {
-        val (peek, setPeek) = bool("peek", true)
-        val (haptics, setHaptics) = bool("haptics", true)
-        val (paused, setPaused) = bool("paused", true)
-        val (hideLandscape, setHideLandscape) = bool("hideLandscape", true)
-        val (hideLockscreen, setHideLockscreen) = bool("hideLockscreen", false)
-        val (outsideCollapse, setOutsideCollapse) = bool("outsideCollapse", true)
-        val (remainingTime, setRemainingTime) = bool("remainingTime", false)
-        val (collapse, setCollapse) = flt("collapse", 4f)
-        val (hideAfter, setHideAfter) = flt("hideAfter", 0f)
-        Section("Behavior") {
-            SwitchRow("Peek on song change", "Expands briefly whenever a new track starts", peek, setPeek)
-            SwitchRow("Haptic feedback", "Crisp vibration on taps, swipes, and scrubbing", haptics, setHaptics)
-            SwitchRow("Hide in landscape", "Auto-hide during fullscreen videos or games", hideLandscape, setHideLandscape)
-            SwitchRow("Hide on lockscreen", "Automatically hide the island while locked", hideLockscreen, setHideLockscreen)
-            SwitchRow("Tap outside to collapse", "Close expanded player when tapping elsewhere", outsideCollapse, setOutsideCollapse)
-            SwitchRow("Show remaining time", "Display countdown (-2:14) instead of total length", remainingTime, setRemainingTime)
-            SwitchRow("Stay while paused", "Keep the pill visible when playback is paused", paused, setPaused)
-            SliderRow("Auto-collapse timer", collapse, 2f..10f, "s", setCollapse)
-            if (paused) SliderRow("Hide after pause (0 = never)", hideAfter, 0f..120f, "s", setHideAfter)
-        }
-    }
-
-    @Composable private fun GestureCard() {
-        Section("Gestures & Shortcuts") {
-            Text(
-                "• Tap pill: expand/collapse (or start/pause focus stopwatch when idle)\n" +
-                "• Drag progress bar: scrub to any part of the song\n" +
-                "• Double-tap left / right in card: seek -10s / +10s\n" +
-                "• Drag vertically on right edge: adjust media volume\n" +
-                "• Tap ≡ button in expanded player: toggle lyrics / track info drawer\n" +
-                "• Tap top-right app icon badge: switch active media player\n" +
-                "• Swipe left / right: next/previous track (or reset focus stopwatch)\n" +
-                "• Tap Reply chip on message: inline quick-reply without leaving app\n" +
-                "• Quick Settings tile: toggle SettleIsland from status bar",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium
+        // ── 4. SCROLLABLE ACTIVE WORKSPACE ─────────────────────────────────
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
         }
+        tabContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(2), 0, dp(28))
+        }
+        scroll.addView(tabContent)
+        root.addView(scroll)
+
+        setContentView(root)
+        refreshHeaderState()
+        updatePreviewPill()
+        updateTabStyles()
+        renderActiveTab()
     }
 
-    // ---- cutout auto-detect (Android 11+) ------------------------------------------------
-    private fun detect(setShape: (String) -> Unit, setX: (Float) -> Unit, setY: (Float) -> Unit, setGap: (Float) -> Unit, size: Float) {
-        val d = resources.displayMetrics.density
-        val r = if (Build.VERSION.SDK_INT >= 30) {
-            val m = windowManager.currentWindowMetrics
-            m.windowInsets.displayCutout?.boundingRectTop?.takeIf { !it.isEmpty }
-                ?.let { Triple(it.exactCenterX() - m.bounds.width() / 2f, it.exactCenterY(), it.width().toFloat()) }
-        } else null
-        if (r == null) {
-            setShape("float"); setX(0f); setY(8f); setGap(0f)
-            Toast.makeText(this, "No camera cutout found. Using floating pill.", Toast.LENGTH_LONG).show()
+    override fun onResume() {
+        super.onResume()
+        refreshHeaderState()
+        updatePreviewPill()
+    }
+
+    private fun refreshHeaderState() {
+        val running = SettleIslandService.instance != null
+        statusBadge.text = if (running) "● ACTIVE OVERLAY" else "○ OVERLAY STOPPED"
+        statusBadge.setTextColor(if (running) Color.parseColor("#6EE7B7") else Color.parseColor("#94A3B8"))
+        toggleServiceBtn.text = if (running) "Stop Island" else "Start Island"
+        toggleServiceBtn.setTextColor(if (running) Color.WHITE else Color.parseColor("#081018"))
+        toggleServiceBtn.background = GradientDrawable().apply {
+            cornerRadius = dp(99).toFloat()
+            setColor(if (running) Color.parseColor("#EF4444") else Color.parseColor("#7DD3FC"))
+        }
+    }
+
+    private fun updatePreviewPill() {
+        val c = Prefs.read(this)
+        val bgStyle = c.bg
+        val blur = c.glassBlurRadius
+        val opacity = c.glassOpacity
+        val fillAlpha = ((opacity.coerceIn(10, 95) / 100f) * 220f).toInt()
+        val fillCol = when (bgStyle) {
+            "glass", "frosted" -> Color.argb(fillAlpha, 22, 28, 40)
+            "art" -> Color.argb(210, 42, 30, 56)
+            else -> Color.parseColor("#0B0D12")
+        }
+        val strokeCol = if (bgStyle == "glass" || bgStyle == "frosted")
+            Color.argb(150, 210, 232, 255) else Color.argb(65, 255, 255, 255)
+
+        previewPill.background = GradientDrawable().apply {
+            cornerRadius = dp(99).toFloat()
+            setColor(fillCol)
+            setStroke(dp(1), strokeCol)
+        }
+        previewPill.text = "SETTLE ISLAND  •  ${bgStyle.uppercase()} (${blur}dp)"
+    }
+
+    private fun updateTabStyles() {
+        tabButtons.forEachIndexed { idx, tv ->
+            val sel = idx == activeTab
+            tv.setTextColor(if (sel) Color.parseColor("#09111E") else Color.argb(185, 255, 255, 255))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(99).toFloat()
+                setColor(if (sel) Color.parseColor("#93C5FD") else Color.TRANSPARENT)
+            }
+        }
+    }
+
+    private fun renderActiveTab() {
+        tabContent.removeAllViews()
+        val c = Prefs.read(this)
+        when (activeTab) {
+            0 -> renderStudioTab(c)
+            1 -> renderEffectsTab(c)
+            2 -> renderSmartHubTab(c)
+            3 -> renderSystemTab(c)
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 1: STUDIO (Presets, Liquid Glass Optics, Geometry)
+    // ═══════════════════════════════════════════════════════════════════════
+    private fun renderStudioTab(c: Prefs.Cfg) {
+        // 1. One-Tap Theme Presets
+        val presetCard = addSectionCard("One-Tap Theme Presets", "Instant studio looks with matched glass, blur & motion")
+        val presets = listOf(
+            "Minimal OLED" to "oled",
+            "Liquid Frosted" to "frosted",
+            "Album Ambient" to "ambient",
+            "Pixel RGB" to "rgb"
+        )
+        addChipGrid(presetCard, presets, "") { mode ->
+            when (mode) {
+                "oled" -> {
+                    put("bg", "black")
+                    put("movingGradient", false)
+                    put("borderBeam", false)
+                    put("notifParticles", "none")
+                    put("glassBlurRadius", 0)
+                }
+                "frosted" -> {
+                    put("bg", "glass")
+                    put("glassBlurRadius", 44)
+                    put("glassOpacity", 42)
+                    put("movingGradient", false)
+                    put("borderBeam", true)
+                }
+                "ambient" -> {
+                    put("bg", "art")
+                    put("waveProgress", true)
+                    put("movingGradient", false)
+                    put("borderBeam", false)
+                }
+                "rgb" -> {
+                    put("bg", "glass")
+                    put("glassBlurRadius", 32)
+                    put("movingGradient", true)
+                    put("borderBeam", true)
+                    put("notifParticles", "pixel_boom")
+                }
+            }
+            updatePreviewPill()
+            renderActiveTab()
+            toast("Applied preset")
+        }
+
+        // 2. Liquid Glass & Blur Optics
+        val glassCard = addSectionCard("Liquid Glass & Blur Optics", "Real Android 12+ behind-window blur & specular glass depth")
+        addChipGrid(
+            glassCard,
+            listOf("Liquid Glass" to "glass", "OLED Black" to "black", "Album Cover" to "art"),
+            c.bg
+        ) { bg ->
+            put("bg", bg)
+            if (bg == "glass" && c.glassBlurRadius == 0) put("glassBlurRadius", 36)
+            updatePreviewPill()
+            renderActiveTab()
+        }
+
+        addSlider(glassCard, "Behind-Window Blur Radius", c.glassBlurRadius, 0, 64, "dp") { v ->
+            put("glassBlurRadius", v)
+            if (v > 0) put("bg", "glass")
+            updatePreviewPill()
+        }
+        addSlider(glassCard, "Glass Tint Opacity", c.glassOpacity, 10, 95, "%") { v ->
+            put("glassOpacity", v)
+            put("bg", "glass")
+            updatePreviewPill()
+        }
+
+        // 3. Island Position & Dimensions
+        val geomCard = addSectionCard("Island Position & Dimensions", "Align with your camera cutout and tune pill proportions")
+        if ("xOff" in cfg_fields) addSlider(geomCard, "Horizontal Offset (X)", 0, -220, 220, "px") { put("xOff", it) }
+        if ("yOff" in cfg_fields) addSlider(geomCard, "Vertical Offset (Y)", 12, 0, 180, "px") { put("yOff", it) }
+        if ("w" in cfg_fields) addSlider(geomCard, "Compact Width", 148, 100, 260, "dp") { put("w", it) }
+        if ("h" in cfg_fields) addSlider(geomCard, "Compact Height", 36, 26, 64, "dp") { put("h", it) }
+        if ("rad" in cfg_fields) addSlider(geomCard, "Corner Radius", 24, 8, 40, "dp") { put("rad", it) }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 2: EFFECTS (Pixelated Boom, Spark Colors, Waveforms & Shaders)
+    // ═══════════════════════════════════════════════════════════════════════
+    private fun renderEffectsTab(c: Prefs.Cfg) {
+        val partCard = addSectionCard("Notification Particles", "Choose burst physics when alerts arrive")
+        addChipGrid(
+            partCard,
+            listOf("None" to "none", "Sparks" to "sparks", "Confetti" to "confetti", "Pixelated Boom" to "pixel_boom"),
+            c.notifParticles
+        ) { style ->
+            put("notifParticles", style)
+            renderActiveTab()
+        }
+
+        if ("sparkColor" in cfg_fields) {
+            addSubLabel(partCard, "Spark & Glow Color")
+            addChipGrid(
+                partCard,
+                listOf("Accent" to "accent", "Gold" to "gold", "Cyan" to "cyan", "Rose" to "rose", "Emerald" to "emerald", "Rainbow" to "rainbow"),
+                c.sparkColor
+            ) { col ->
+                put("sparkColor", col)
+                renderActiveTab()
+            }
+        }
+
+        if ("particleTriggers" in cfg_fields) {
+            addSubLabel(partCard, "Trigger Conditions")
+            addChipGrid(
+                partCard,
+                listOf("All Alerts" to "all", "VIP Only" to "vip", "Music Only" to "music"),
+                c.particleTriggers
+            ) { trig ->
+                put("particleTriggers", trig)
+                renderActiveTab()
+            }
+        }
+
+        val motionCard = addSectionCard("Shaders & Music Motion", "Toggle ambient border beams, gradients & audio waveform")
+        if ("waveProgress" in cfg_fields) {
+            addToggleRow(motionCard, "Squiggly Waveform Seekbar", "Animated audio wave progress bar in expanded player", c.waveProgress) {
+                put("waveProgress", it)
+            }
+        }
+        if ("borderBeam" in cfg_fields) {
+            addToggleRow(motionCard, "Specular Border Beam", "Traveling light highlight along the island rim", c.borderBeam) {
+                put("borderBeam", it)
+            }
+        }
+        if ("movingGradient" in cfg_fields) {
+            addToggleRow(motionCard, "RGB Moving Gradient", "Continuous rainbow color cycle across background", c.movingGradient) {
+                put("movingGradient", it)
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 3: SMART HUB (Swappable Quick Dock, Live App Reader, OTP & VIP)
+    // ═══════════════════════════════════════════════════════════════════════
+    private fun renderSmartHubTab(c: Prefs.Cfg) {
+        // 1. Swappable 4-Slot Quick App Dock
+        val dockCard = addSectionCard("Swappable Quick App Dock", "Tap any slot below to assign any app from your phone")
+        if ("quickDockEnabled" in cfg_fields) {
+            addToggleRow(dockCard, "Enable Quick App Dock", "Show 4-slot quick launcher row on island", c.quickDockEnabled) {
+                put("quickDockEnabled", it)
+            }
+        }
+
+        val dockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, dp(2))
+        }
+        val curLabels = c.dockLabelsRaw.split("|")
+        for (slot in 0 until 4) {
+            val pill = TextView(this).apply {
+                text = curLabels.getOrNull(slot)?.ifBlank { "SLOT ${slot + 1}" } ?: "SLOT ${slot + 1}"
+                setTextColor(Color.WHITE)
+                textSize = 11.5f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(12), dp(6), dp(12))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.argb(46, 125, 211, 252))
+                    setStroke(dp(1), Color.argb(85, 255, 255, 255))
+                }
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), 0, dp(4), 0)
+                }
+                layoutParams = lp
+                setOnClickListener {
+                    showAppPickerDialog("Swap Dock Slot ${slot + 1}") { pkg, lbl ->
+                        val latest = Prefs.read(this@MainActivity)
+                        val pkgs = latest.dockPackagesRaw.split("|").toMutableList()
+                        val lbls = latest.dockLabelsRaw.split("|").toMutableList()
+                        while (pkgs.size < 4) pkgs.add("")
+                        while (lbls.size < 4) lbls.add("APP")
+                        val shortTag = lbl.trim().take(6).uppercase().ifEmpty { "APP" }
+                        pkgs[slot] = pkg
+                        lbls[slot] = shortTag
+                        put("dockPackagesRaw", pkgs.joinToString("|"))
+                        put("dockLabelsRaw", lbls.joinToString("|"))
+                        renderActiveTab()
+                        toast("Slot ${slot + 1} set to $lbl")
+                    }
+                }
+            }
+            dockRow.addView(pill)
+        }
+        dockCard.addView(dockRow)
+
+        // 2. Universal Live App Reader (AMD, monitors, downloads, etc.)
+        val readerCard = addSectionCard("Universal Live App Reader", "Surface live telemetry, FPS overlays & progress bars from any app")
+        if ("readAllApps" in cfg_fields) {
+            addToggleRow(readerCard, "Read All Active & Progress Apps", "Auto-display ongoing notifications & download progress", c.readAllApps) {
+                put("readAllApps", it)
+            }
+        }
+
+        val watchedInput = makeGlassEditText(
+            "Priority app keywords (e.g. amd, scene, devcheck, chrome)",
+            c.watchedAppsRaw
+        )
+        readerCard.addView(watchedInput)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val pickAppBtn = makePillButton("Pick App", Color.argb(65, 147, 197, 253), Color.WHITE) {
+            showAppPickerDialog("Add App to Live Reader") { pkg, lbl ->
+                val token = lbl.split(" ").firstOrNull()?.lowercase()?.takeIf { it.length >= 3 } ?: pkg.substringAfterLast('.')
+                val cur = watchedInput.text.toString().trim()
+                val next = if (cur.isEmpty()) token else "$cur, $token"
+                watchedInput.setText(next)
+                put("watchedAppsRaw", next)
+                toast("Added $lbl")
+            }
+        }
+        val saveWatchedBtn = makePillButton("Save List", Color.parseColor("#7DD3FC"), Color.parseColor("#081018")) {
+            put("watchedAppsRaw", watchedInput.text.toString().trim())
+            toast("Saved watched apps")
+        }
+        btnRow.addView(pickAppBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        btnRow.addView(saveWatchedBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        readerCard.addView(btnRow)
+
+        // 3. Smart Automation & VIP Rules
+        val smartCard = addSectionCard("Smart Automation & VIP Contacts", "One-tap OTP copying, clipboard pocket, screen rec & VIP boosts")
+        if ("smartOtp" in cfg_fields) addToggleRow(smartCard, "Smart OTP Code Copier", "Detect 4–8 digit verification codes for 1-tap copy", c.smartOtp) { put("smartOtp", it) }
+        if ("clipboardPocket" in cfg_fields) addToggleRow(smartCard, "Quick Clipboard Pocket", "Keep recent copied text accessible from the island", c.clipboardPocket) { put("clipboardPocket", it) }
+        if ("screenRecCast" in cfg_fields) addToggleRow(smartCard, "Screen Recording & Cast Pill", "Show live timer during screen capture or casting", c.screenRecCast) { put("screenRecCast", it) }
+        if ("lockDimMode" in cfg_fields) addToggleRow(smartCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
+
+        if ("vipRulesRaw" in cfg_fields) {
+            addSubLabel(smartCard, "VIP Contact Names (Comma Separated)")
+            val vipInput = makeGlassEditText("e.g. Mom, Alex, Boss", c.vipRulesRaw)
+            smartCard.addView(vipInput)
+            val saveVip = makePillButton("Save VIP Contacts", Color.argb(55, 255, 255, 255), Color.WHITE) {
+                put("vipRulesRaw", vipInput.text.toString().trim())
+                toast("Saved VIP list")
+            }
+            smartCard.addView(saveVip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            })
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // TAB 4: SYSTEM (Permissions Checklist & JSON Config Backup)
+    // ═══════════════════════════════════════════════════════════════════════
+    private fun renderSystemTab(c: Prefs.Cfg) {
+        val permCard = addSectionCard("Required Permissions", "Grant these so Android never blocks or kills the island")
+
+        val canOverlay = Settings.canDrawOverlays(this)
+        addPermissionRow(permCard, "Draw Over Other Apps", canOverlay) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+
+        val enabledListeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        val hasNotif = enabledListeners.contains(packageName)
+        addPermissionRow(permCard, "Notification & Media Access", hasNotif) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
+        val pm = getSystemService(PowerManager::class.java)
+        val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        addPermissionRow(permCard, "Unrestricted Background Battery", batteryUnrestricted) {
+            try {
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            } catch (_: Throwable) {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+
+        val backupCard = addSectionCard("Config Backup & Restore", "Save or restore your layout, glass sliders, VIPs & dock slots")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val exportBtn = makePillButton("Export JSON", Color.parseColor("#7DD3FC"), Color.parseColor("#081018")) {
+            val all = getSharedPreferences("island", Context.MODE_PRIVATE).all
+            val obj = org.json.JSONObject()
+            for ((k, v) in all) if (v != null) obj.put(k, v)
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Config", obj.toString(2)))
+            toast("Copied JSON backup to clipboard")
+        }
+        val importBtn = makePillButton("Import Clipboard", Color.argb(55, 255, 255, 255), Color.WHITE) {
+            val cm = getSystemService(ClipboardManager::class.java)
+            val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            try {
+                val obj = org.json.JSONObject(raw)
+                val ed = getSharedPreferences("island", Context.MODE_PRIVATE).edit()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    when (val v = obj.get(k)) {
+                        is Boolean -> ed.putBoolean(k, v)
+                        is Int -> ed.putInt(k, v)
+                        is Long -> ed.putLong(k, v)
+                        is Double -> ed.putFloat(k, v.toFloat())
+                        is String -> ed.putString(k, v)
+                    }
+                }
+                ed.apply()
+                syncOverlay()
+                updatePreviewPill()
+                renderActiveTab()
+                toast("Restored config from clipboard!")
+            } catch (_: Throwable) {
+                toast("No valid SettleIsland JSON in clipboard")
+            }
+        }
+        row.addView(exportBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        row.addView(importBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        backupCard.addView(row)
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // HELPERS & GLASS UI BUILDERS
+    // ═══════════════════════════════════════════════════════════════════════
+    private fun runTestTrigger(code: String) {
+        val svc = SettleIslandService.instance
+        if (svc == null) {
+            toast("Tap 'Start Island' at the top first!")
             return
         }
-        val wd = r.third / d
-        val k = if (wd < 44f) "punch" else if (wd < 110f) "drop" else "notch"
-        val s = Prefs.Shape.of(k)
-        setShape(k); setX(r.first / d); setGap((wd + 8f).coerceIn(10f, 140f))
-        setY((r.second / d - s.ch * size / 100f / 2f).coerceIn(0f, 80f))
-        Toast.makeText(this, "Detected: ${s.label}", Toast.LENGTH_SHORT).show()
-    }
-}
-
-// ---- reusable Material 3 pieces ----------------------------------------------------------
-@Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.extraLarge) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            content()
+        when (code) {
+            "boom" -> svc.testPixelBoom()
+            "otp" -> svc.showOtp("Security", "849201")
+            "live" -> svc.updateLiveActivity("AMD Radeon Overlay", "84 FPS • 60°C", "LIVE")
+            "rec" -> svc.setScreenRec(true)
+            "focus" -> svc.startPomodoro(25)
         }
     }
-}
 
-@Composable
-private fun StatusRow(label: String, ok: Boolean, action: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(label)
-            Text(
-                if (ok) "Granted" else "Needed", style = MaterialTheme.typography.bodySmall,
-                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-            )
+    private fun put(key: String, value: Any) {
+        val ed = getSharedPreferences("island", Context.MODE_PRIVATE).edit()
+        when (value) {
+            is Boolean -> ed.putBoolean(key, value)
+            is Int -> ed.putInt(key, value)
+            is Float -> ed.putFloat(key, value)
+            is Long -> ed.putLong(key, value)
+            is String -> ed.putString(key, value)
         }
-        if (!ok) FilledTonalButton(onClick = onClick) { Text(action, maxLines = 1, softWrap = false) }
+        ed.apply()
+        syncOverlay()
     }
-}
 
-@Composable
-private fun SwitchRow(title: String, sub: String, value: Boolean, set: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { set(!value) }.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title)
-            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = value, onCheckedChange = set)
+    private fun syncOverlay() {
+        try {
+            val intent = Intent(this, SettleIslandService::class.java)
+            if (SettleIslandService.instance != null) {
+                ContextCompat.startForegroundService(this, intent)
+            }
+        } catch (_: Throwable) {}
     }
-}
 
-@Composable
-private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, unit: String, set: (Float) -> Unit) {
-    Column {
-        Row(Modifier.fillMaxWidth()) {
-            Text(label, Modifier.weight(1f))
-            Text("${value.roundToInt()}$unit", color = MaterialTheme.colorScheme.primary)
-        }
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = set, valueRange = range)
-    }
-}
-
-@Composable
-private fun Chips(options: List<Pair<String, String>>, selected: String, set: (String) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (k, l) -> FilterChip(selected = selected == k, onClick = { set(k) }, label = { Text(l, maxLines = 1, softWrap = false) }) }
-    }
-}
-
-@Composable
-private fun AccentChips(selected: String, set: (String) -> Unit) {
-    val options = listOf(
-        Triple("art", "Album art", null),
-        Triple("violet", "Violet", Color(0xFF7C5CFF)),
-        Triple("mint", "Mint", Color(0xFF3DDC97)),
-        Triple("coral", "Coral", Color(0xFFFF6B6B)),
-        Triple("sky", "Sky", Color(0xFF4DABF7)),
-        Triple("gold", "Gold", Color(0xFFFFD43B)),
-        Triple("crimson", "Crimson", Color(0xFFFF4D6D)),
-        Triple("white", "White", Color.White)
-    )
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (k, label, swatch) ->
-            FilterChip(
-                selected = selected == k,
-                onClick = { set(k) },
-                label = { Text(label, maxLines = 1, softWrap = false) },
-                leadingIcon = if (swatch != null) {
-                    {
-                        Box(
-                            Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(swatch)
-                        )
-                    }
-                } else null
-            )
+    private fun makeGlassCard(
+        fillColor: Int = Color.parseColor("#121621"),
+        strokeColor: Int = Color.argb(38, 255, 255, 255),
+        radiusDp: Float = 22f
+    ): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(16))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(radiusDp.toInt()).toFloat()
+                setColor(fillColor)
+                setStroke(dp(1), strokeColor)
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(12) }
+            layoutParams = lp
         }
     }
+
+    private fun addSectionCard(title: String, subtitle: String): LinearLayout {
+        val card = makeGlassCard()
+        val tvTitle = TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 15.5f
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val tvSub = TextView(this).apply {
+            text = subtitle
+            setTextColor(Color.argb(155, 255, 255, 255))
+            textSize = 11.5f
+            setPadding(0, dp(2), 0, dp(10))
+        }
+        card.addView(tvTitle)
+        card.addView(tvSub)
+        tabContent.addView(card)
+        return card
+    }
+
+    private fun addSubLabel(parent: LinearLayout, label: String) {
+        parent.addView(TextView(this).apply {
+            text = label
+            setTextColor(Color.argb(200, 255, 255, 255))
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(10), 0, dp(6))
+        })
+    }
+
+    private fun addChipGrid(
+        parent: LinearLayout,
+        items: List<Pair<String, String>>,
+        selectedValue: String,
+        onSelect: (String) -> Unit
+    ) {
+        var row: LinearLayout? = null
+        items.forEachIndexed { idx, (label, value) ->
+            if (idx % 2 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(3), 0, dp(3))
+                }
+                parent.addView(row)
+            }
+            val active = value == selectedValue
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(if (active) Color.parseColor("#081018") else Color.WHITE)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (active) Color.parseColor("#7DD3FC") else Color.argb(30, 255, 255, 255))
+                    setStroke(dp(1), if (active) Color.parseColor("#BAE6FD") else Color.argb(42, 255, 255, 255))
+                }
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(3), 0, dp(3), 0)
+                }
+                layoutParams = lp
+                setOnClickListener { onSelect(value) }
+            }
+            row?.addView(chip)
+        }
+    }
+
+    private fun addSlider(
+        parent: LinearLayout,
+        label: String,
+        current: Int,
+        minVal: Int,
+        maxVal: Int,
+        unit: String,
+        onChanged: (Int) -> Unit
+    ) {
+        val lbl = TextView(this).apply {
+            text = "$label: $current$unit"
+            setTextColor(Color.argb(230, 255, 255, 255))
+            textSize = 12.5f
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val sb = SeekBar(this).apply {
+            max = maxVal - minVal
+            progress = (current - minVal).coerceIn(0, maxVal - minVal)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                    val v = minVal + p
+                    lbl.text = "$label: $v$unit"
+                    if (fromUser) onChanged(v)
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        parent.addView(lbl)
+        parent.addView(sb)
+    }
+
+    private fun addToggleRow(
+        parent: LinearLayout,
+        title: String,
+        subtitle: String,
+        checked: Boolean,
+        onToggle: (Boolean) -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(7), 0, dp(7))
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(10)
+            }
+        }
+        textCol.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        textCol.addView(TextView(this).apply {
+            text = subtitle
+            setTextColor(Color.argb(145, 255, 255, 255))
+            textSize = 11f
+        })
+        val sw = Switch(this).apply {
+            isChecked = checked
+            setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+        }
+        row.addView(textCol)
+        row.addView(sw)
+        parent.addView(row)
+    }
+
+    private fun addPermissionRow(parent: LinearLayout, title: String, granted: Boolean, onGrant: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        val infoCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        infoCol.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        infoCol.addView(TextView(this).apply {
+            text = if (granted) "Granted & Active" else "Action Needed"
+            setTextColor(if (granted) Color.parseColor("#6EE7B7") else Color.parseColor("#FBBF24"))
+            textSize = 11f
+        })
+        val btn = makePillButton(
+            if (granted) "Ready" else "Grant",
+            if (granted) Color.argb(40, 110, 231, 183) else Color.parseColor("#7DD3FC"),
+            if (granted) Color.parseColor("#6EE7B7") else Color.parseColor("#081018")
+        ) { onGrant() }
+        row.addView(infoCol)
+        row.addView(btn)
+        parent.addView(row)
+    }
+
+    private fun makeGlassEditText(hintText: String, initial: String): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            setText(initial)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(115, 255, 255, 255))
+            textSize = 12.5f
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.argb(28, 255, 255, 255))
+                setStroke(dp(1), Color.argb(45, 255, 255, 255))
+            }
+        }
+    }
+
+    private fun makePillButton(label: String, bgCol: Int, txtCol: Int, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(txtCol)
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(99).toFloat()
+                setColor(bgCol)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun showAppPickerDialog(titleText: String, onPicked: (pkg: String, label: String) -> Unit) {
+        val pm = packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+            .map { ri -> ri.activityInfo.packageName to ri.loadLabel(pm).toString() }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(8))
+        }
+        val searchBox = EditText(this).apply {
+            hint = "Search installed apps..."
+            setSingleLine(true)
+        }
+        val listView = ListView(this)
+        container.addView(searchBox)
+        container.addView(listView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(340)
+        ))
+
+        var filtered = apps
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = filtered.size
+            override fun getItem(pos: Int) = filtered[pos]
+            override fun getItemId(pos: Int) = pos.toLong()
+            override fun getView(pos: Int, convertView: View?, parent: ViewGroup?): View {
+                val tv = (convertView as? TextView) ?: TextView(this@MainActivity).apply {
+                    setPadding(dp(8), dp(11), dp(8), dp(11))
+                    textSize = 13.5f
+                }
+                val (pkg, lbl) = filtered[pos]
+                tv.text = "$lbl\n$pkg"
+                return tv
+            }
+        }
+        listView.adapter = adapter
+
+        searchBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val q = s?.toString()?.trim()?.lowercase().orEmpty()
+                filtered = if (q.isEmpty()) apps else apps.filter {
+                    it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
+                }
+                adapter.notifyDataSetChanged()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        val dlg = AlertDialog.Builder(this)
+            .setTitle(titleText)
+            .setView(container)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            val (pkg, lbl) = filtered[pos]
+            dlg.dismiss()
+            onPicked(pkg, lbl)
+        }
+        dlg.show()
+    }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }
