@@ -242,6 +242,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        LiveActivityHub.onNotificationRemoved(sbn)
         SettleIslandService.instance?.clearLive()
         if (sbn == null) return
         if (sbn.key == activeTimerKey) {
@@ -263,6 +264,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        LiveActivityHub.onNotificationPosted(this, sbn)
         if (sbn == null || !::cfg.isInitialized || !cfg.enabled) return
         if (sbn.packageName == packageName || sbn.packageName == "android" || sbn.packageName == "com.android.systemui") return
         val n = sbn.notification ?: return

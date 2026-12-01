@@ -262,7 +262,7 @@ object LiveActivityHub {
     fun refreshMediaSessions(ctx: Context): MediaController? {
         try {
             val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return null
-            val cn = ComponentName(ctx, NotificationListenerService::class.java)
+            val cn = ComponentName(ctx, SettleIslandService::class.java)
             val list = msm.getActiveSessions(cn).filter { ctrl ->
                 val st = ctrl.playbackState?.state
                 st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_PAUSED || st == PlaybackState.STATE_BUFFERING
