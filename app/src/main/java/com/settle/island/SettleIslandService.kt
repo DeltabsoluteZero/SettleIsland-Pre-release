@@ -80,6 +80,8 @@ class SettleIslandService : NotificationListenerService() {
     private var lastNotifActions: List<NotifActionItem> = emptyList()
     private var activeTimerKey: String? = null
     private var activeProgressKey: String? = null
+    private var activeNavKey: String? = null
+    private var activeCallKey: String? = null
     private var lastRingerMode = -1
 
     private val cb = object : MediaController.Callback() {
@@ -174,17 +176,19 @@ class SettleIslandService : NotificationListenerService() {
         if (sbn == null) return
         if (sbn.key == activeTimerKey) {
             activeTimerKey = null
-            h.post {
-                island?.clearExternalTimer()
-                refresh()
-            }
+            h.post { island?.clearExternalTimer(); refresh() }
         }
         if (sbn.key == activeProgressKey) {
             activeProgressKey = null
-            h.post {
-                island?.clearDownloadProgress()
-                refresh()
-            }
+            h.post { island?.clearDownloadProgress(); refresh() }
+        }
+        if (sbn.key == activeNavKey) {
+            activeNavKey = null
+            h.post { island?.clearNavigation(); refresh() }
+        }
+        if (sbn.key == activeCallKey) {
+            activeCallKey = null
+            h.post { island?.clearCall(); refresh() }
         }
     }
 
@@ -202,6 +206,44 @@ class SettleIslandService : NotificationListenerService() {
         }
 
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+        val text = (if (!bigText.isNullOrEmpty()) bigText else extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()) ?: ""
+
+        // Active / Incoming Call Pill
+        if (cfg.navAndCallPills && n.category == Notification.CATEGORY_CALL) {
+            val appIcon = try { drawableToBitmap(packageManager.getApplicationIcon(sbn.packageName)) } catch (_: Exception) { null }
+            val validActions = n.actions
+                ?.filter { !it.title.isNullOrBlank() && it.actionIntent != null }
+                ?.take(3)
+                ?.map { NotifActionItem(it.title.toString(), it.actionIntent, null) } ?: emptyList()
+            lastNotifActions = validActions
+            lastNotifIntent = n.contentIntent
+            activeCallKey = sbn.key
+            val startMs = if (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false) && n.`when` > 0L) n.`when` else 0L
+            h.post {
+                island?.setCall(title.ifEmpty { appName }, text.ifEmpty { "Incoming Call" }, startMs, appIcon, validActions.map { it.title })
+                refresh()
+            }
+            return
+        }
+
+        // Turn-by-Turn Navigation Pill (Google Maps / Waze)
+        if (cfg.navAndCallPills && (n.category == Notification.CATEGORY_NAVIGATION || sbn.packageName == "com.google.android.apps.maps" || sbn.packageName == "com.waze") && (n.flags and Notification.FLAG_ONGOING_EVENT) != 0) {
+            if (title.isNotEmpty() || text.isNotEmpty()) {
+                val combined = "$title $text".lowercase()
+                val dir = when {
+                    combined.contains("left") -> "left"
+                    combined.contains("right") -> "right"
+                    else -> "straight"
+                }
+                activeNavKey = sbn.key
+                h.post {
+                    island?.setNavigation(title, text.ifEmpty { appName }, dir, null)
+                    refresh()
+                }
+                return
+            }
+        }
 
         // Live Chronometer / Timer pill support
         if (cfg.chronometerPill && (n.flags and Notification.FLAG_ONGOING_EVENT) != 0 && extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)) {
@@ -244,14 +286,20 @@ class SettleIslandService : NotificationListenerService() {
             return
         }
 
+        // Live lyric line extraction if current media player posts ongoing lyric text
+        if (sbn.packageName == ctl?.packageName && (n.flags and Notification.FLAG_ONGOING_EVENT) != 0) {
+            val lyric = text.ifEmpty { title }
+            if (lyric.isNotEmpty() && lyric != ctl?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)) {
+                h.post { island?.setLyricLine(lyric) }
+            }
+            return
+        }
+
         if (!cfg.notifEnabled) return
         if (cfg.blockedApps.contains(sbn.packageName)) return
         if ((n.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
         if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return
-
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
-        val text = (if (!bigText.isNullOrEmpty()) bigText else extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()) ?: ""
         if (title.isEmpty() && text.isEmpty()) return
 
         val appIcon = try {
@@ -431,6 +479,12 @@ class SettleIslandService : NotificationListenerService() {
         val density = resources.displayMetrics.density
 
         val v = IslandView(this).apply {
+            onDragPosition = { nx, ny ->
+                Prefs.sp(this@SettleIslandService).edit().putFloat("x", nx).putFloat("y", ny).apply()
+            }
+            onPinchScale = { nextPct ->
+                Prefs.sp(this@SettleIslandService).edit().putFloat("size", nextPct).apply()
+            }
             onNotifTap = {
                 try {
                     lastNotifIntent?.send()
@@ -586,6 +640,9 @@ class SettleIslandService : NotificationListenerService() {
         place()
         refresh()
         try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
+        if (cfg.dragMode != old.dragMode) {
+            v.setDragAlignmentMode(cfg.dragMode)
+        }
         if (cfg.preview != old.preview) {
             if (cfg.preview) v.setDemo(true) else { v.setDemo(false); meta(ctl?.metadata); state(ctl?.playbackState) }
         }
@@ -599,10 +656,10 @@ class SettleIslandService : NotificationListenerService() {
         val lockedHidden = cfg.hideLockscreen && (km?.isKeyguardLocked == true)
         val playing = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
             ctl?.playbackState?.state == PlaybackState.STATE_BUFFERING
-        val allowedOrientation = !cfg.hideLandscape || !isLandscape || cfg.preview
+        val allowedOrientation = !cfg.hideLandscape || !isLandscape || cfg.preview || cfg.dragMode
         val hasMedia = ctl != null && !pausedHide && (playing || cfg.showPaused)
-        val show = cfg.enabled && allowedOrientation && !lockedHidden &&
-            (cfg.preview || v.notifActive || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || cfg.showFpsPill || hasMedia)
+        val show = (cfg.enabled && allowedOrientation && !lockedHidden &&
+            (cfg.preview || v.notifActive || v.callActive || v.navActive || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || cfg.showFpsPill || hasMedia)) || cfg.dragMode
         rv.visibility = if (show) View.VISIBLE else View.GONE
     }
 
@@ -677,7 +734,9 @@ class SettleIslandService : NotificationListenerService() {
         island?.setTrack(
             m?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "",
             m?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: m?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: "",
-            art, m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            art,
+            m?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L,
+            m?.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: ""
         )
     }
 

@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
@@ -40,7 +42,9 @@ class MainActivity : ComponentActivity() {
     private var tick by mutableStateOf(0)
     private var resetTick by mutableStateOf(0)
     private var preview by mutableStateOf(false)
+    private var dragMode by mutableStateOf(false)
     private var showAppFilterDialog by mutableStateOf(false)
+    private var showImportBackupDialog by mutableStateOf(false)
 
     // Update scanner state
     private var scanningUpdate by mutableStateOf(false)
@@ -48,6 +52,12 @@ class MainActivity : ComponentActivity() {
     private var downloadPct by mutableStateOf(0)
     private var updateResult by mutableStateOf<UpdateChecker.UpdateResult?>(null)
     private var updateError by mutableStateOf<String?>(null)
+
+    private val spSyncListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "x" || key == "y" || key == "size") {
+            resetTick++
+        }
+    }
 
     private companion object {
         const val REQ_FONT_FILE = 401
@@ -57,15 +67,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(b)
         enableEdgeToEdge()
         sp = Prefs.sp(this)
-        sp.edit().putBoolean("preview", false).apply()
+        sp.edit().putBoolean("preview", false).putBoolean("dragMode", false).apply()
         if (sp.getBoolean("autoScanUpdates", true)) {
             scanUpdates(silent = true)
         }
         setContent { App() }
     }
 
-    override fun onStart() { super.onStart(); sp.edit().putBoolean("preview", preview).apply() }
-    override fun onStop() { super.onStop(); sp.edit().putBoolean("preview", false).apply() }
+    override fun onStart() {
+        super.onStart()
+        sp.registerOnSharedPreferenceChangeListener(spSyncListener)
+        sp.edit().putBoolean("preview", preview).putBoolean("dragMode", dragMode).apply()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        sp.unregisterOnSharedPreferenceChangeListener(spSyncListener)
+        dragMode = false
+        sp.edit().putBoolean("preview", false).putBoolean("dragMode", false).apply()
+    }
+
     override fun onResume() { super.onResume(); tick++ }
 
     @Deprecated("Deprecated in Java")
@@ -203,6 +224,7 @@ class MainActivity : ComponentActivity() {
                     HeroCard()
                     UpdateCard()
                     SetupCard()
+                    PresetsAndBackupCard()
                     LookCard()
                     FontCard()
                     TelemetryAndNotifCard()
@@ -225,7 +247,40 @@ class MainActivity : ComponentActivity() {
             if (showAppFilterDialog) {
                 AppFilterDialog(onDismiss = { showAppFilterDialog = false })
             }
+            if (showImportBackupDialog) {
+                ImportBackupDialog(onDismiss = { showImportBackupDialog = false })
+            }
         }
+    }
+
+    @Composable private fun ImportBackupDialog(onDismiss: () -> Unit) {
+        var jsonText by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Import Settings JSON") },
+            text = {
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = { jsonText = it },
+                    placeholder = { Text("Paste exported JSON here...") },
+                    modifier = Modifier.fillMaxWidth().height(160.dp)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (Prefs.importJson(this@MainActivity, jsonText)) {
+                        resetTick++
+                        Toast.makeText(this@MainActivity, "Settings restored!", Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    } else {
+                        Toast.makeText(this@MainActivity, "Invalid JSON format", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        )
     }
 
     @Composable private fun AppFilterDialog(onDismiss: () -> Unit) {
@@ -318,6 +373,7 @@ class MainActivity : ComponentActivity() {
         val route = remember(t) { DeviceTelemetry.currentRoute(this) }
         val bat = remember(t) { DeviceTelemetry.batteryInfo(this) }
         val codecTag = if (route.kind == "bt" && route.codec.isNotEmpty()) " [${route.codec}]" else ""
+        val btBatTag = if (route.kind == "bt" && route.btBatteryPct in 0..100) " • 🎧${route.btBatteryPct}%" else ""
 
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -332,7 +388,7 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            "Output: ${route.name}$codecTag (${route.volumePct}%) • Battery ${bat.first}%",
+                            "Output: ${route.name}$codecTag$btBatTag (${route.volumePct}%) • Phone ${bat.first}%",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
@@ -358,6 +414,47 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Text("Test alert", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
+                }
+            }
+        }
+    }
+
+    @Composable private fun PresetsAndBackupCard() {
+        Section("Theme Presets & Backup") {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val presets = listOf(
+                    "glass" to "Liquid Glass",
+                    "cyber" to "Cyber Neon",
+                    "apple" to "Apple Stock",
+                    "oled" to "Minimal OLED"
+                )
+                presets.forEach { (key, label) ->
+                    FilledTonalButton(onClick = {
+                        Prefs.applyPreset(this@MainActivity, key)
+                        resetTick++
+                        Toast.makeText(this@MainActivity, "Applied $label preset", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text(label, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val json = Prefs.exportJson(this@MainActivity)
+                        val cm = getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Backup", json))
+                        Toast.makeText(this@MainActivity, "Settings JSON copied to clipboard", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Export JSON", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { showImportBackupDialog = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Import JSON", maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -439,7 +536,7 @@ class MainActivity : ComponentActivity() {
             StatusRow("Microphone beat sync (real-time FFT)", au, "Allow") {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             }
-            StatusRow("Bluetooth device & codec info (optional)", bt, "Allow") {
+            StatusRow("Bluetooth device, battery & codec info (optional)", bt, "Allow") {
                 if (Build.VERSION.SDK_INT >= 31) {
                     requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
                 }
@@ -458,6 +555,9 @@ class MainActivity : ComponentActivity() {
         val (movingGradient, setMovingGradient) = bool("movingGradient", true)
         val (spinArt, setSpinArt) = bool("spinArt", false)
         val (showVizCompact, setShowVizCompact) = bool("showVizCompact", true)
+        val (autoDimNight, setAutoDimNight) = bool("autoDimNight", true)
+        val (burnInShift, setBurnInShift) = bool("burnInShift", true)
+
         Section("Look & Transparency") {
             Text("Surface style", style = MaterialTheme.typography.labelLarge)
             Chips(
@@ -503,6 +603,8 @@ class MainActivity : ComponentActivity() {
             SliderRow("Border glow intensity", glow, 0f..150f, "%", setGlow)
             SwitchRow("Spinning vinyl art", "Rotates album cover like a disc while playing", spinArt, setSpinArt)
             SwitchRow("Compact visualizer", "Show mini equalizer when island is collapsed", showVizCompact, setShowVizCompact)
+            SwitchRow("Night & battery auto-dim", "Softens glow brightness in dark mode or battery saver", autoDimNight, setAutoDimNight)
+            SwitchRow("AMOLED burn-in shift", "Subtle 1px periodic shift to protect OLED displays", burnInShift, setBurnInShift)
         }
     }
 
@@ -559,16 +661,18 @@ class MainActivity : ComponentActivity() {
         val (showBattery, setShowBattery) = bool("showBattery", true)
         val (systemPills, setSystemPills) = bool("systemPills", true)
         val (chronometerPill, setChronometerPill) = bool("chronometerPill", true)
+        val (navAndCallPills, setNavAndCallPills) = bool("navAndCallPills", true)
         val (notifEnabled, setNotifEnabled) = bool("notifEnabled", true)
         val (notifDuration, setNotifDuration) = flt("notifDuration", 4f)
         val mutedCount = remember(resetTick) { (sp.getStringSet("blockedApps", emptySet()) ?: emptySet()).size }
 
-        Section("Device Info, FPS & Notifications") {
-            SwitchRow("Listening device & codec badge", "Show Bluetooth/Headphones/Speaker, codec & volume", showDeviceBadge, setShowDeviceBadge)
+        Section("Live Activities, Device & Alerts") {
+            SwitchRow("Listening device, codec & earbud %", "Show Bluetooth/Headphones, codec, headset battery & volume", showDeviceBadge, setShowDeviceBadge)
             SwitchRow("Live FPS tracker", "Show real-time screen FPS in island (even when idle)", showFpsPill, setShowFpsPill)
-            SwitchRow("Battery percentage", "Display battery % next to audio output", showBattery, setShowBattery)
+            SwitchRow("Phone battery percentage", "Display phone battery % next to audio output", showBattery, setShowBattery)
+            SwitchRow("Turn-by-turn navigation & calls", "Show Google Maps/Waze directions and active call timers", navAndCallPills, setNavAndCallPills)
             SwitchRow("Charging & ringer alerts", "Pop open a pill on charger plug-in or silent/vibrate switch", systemPills, setSystemPills)
-            SwitchRow("Live timer & download ring", "Show active Clock timers and circular download progress", chronometerPill, setChronometerPill)
+            SwitchRow("Timers, download ring & split pill", "Show Clock timers, download progress & dual-activity split bubble", chronometerPill, setChronometerPill)
             SwitchRow("Incoming notifications", "Pop open a banner with quick actions & inline reply", notifEnabled, setNotifEnabled)
             if (notifEnabled) {
                 SliderRow("Notification duration", notifDuration, 2f..10f, "s", setNotifDuration)
@@ -605,6 +709,10 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton(onClick = { setX(0f); setY(8f); setSize(100f); setGap(sh.gap) }) {
                     Text("Center", maxLines = 1, softWrap = false)
                 }
+            }
+            SwitchRow("Drag & pinch on screen", "Physically drag the island with your finger and pinch to scale", dragMode) {
+                dragMode = it
+                sp.edit().putBoolean("dragMode", it).apply()
             }
             SwitchRow("Preview island", "Keep demo card open while adjusting sliders", preview) {
                 preview = it; sp.edit().putBoolean("preview", it).apply()
@@ -646,6 +754,7 @@ class MainActivity : ComponentActivity() {
                 "• Drag progress bar: scrub to any part of the song\n" +
                 "• Double-tap left / right in card: seek -10s / +10s\n" +
                 "• Drag vertically on right edge: adjust media volume\n" +
+                "• Tap ≡ button in expanded player: toggle lyrics / track info drawer\n" +
                 "• Tap top-right app icon badge: switch active media player\n" +
                 "• Swipe left / right: next or previous track\n" +
                 "• Tap Reply chip on message: inline quick-reply without leaving app\n" +

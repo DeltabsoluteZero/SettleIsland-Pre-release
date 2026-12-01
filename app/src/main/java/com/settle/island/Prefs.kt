@@ -2,6 +2,8 @@ package com.settle.island
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Shared settings: written by the Material 3 app, read live by the overlay service. */
 object Prefs {
@@ -24,13 +26,14 @@ object Prefs {
         val glow: Float, val movingGradient: Boolean, val spinArt: Boolean, val showVizCompact: Boolean,
         val showDeviceBadge: Boolean, val showFpsPill: Boolean, val showBattery: Boolean,
         val systemPills: Boolean, val chronometerPill: Boolean,
+        val navAndCallPills: Boolean, val burnInShift: Boolean, val autoDimNight: Boolean,
         val notifEnabled: Boolean, val notifDuration: Int, val blockedApps: Set<String>,
         val peek: Boolean, val collapse: Int, val haptics: Boolean,
         val showPaused: Boolean, val hideAfter: Int, val hideLandscape: Boolean,
         val hideLockscreen: Boolean,
         val outsideCollapse: Boolean, val remainingTime: Boolean,
         val autoScanUpdates: Boolean,
-        val enabled: Boolean, val preview: Boolean
+        val enabled: Boolean, val preview: Boolean, val dragMode: Boolean
     )
 
     fun read(c: Context): Cfg {
@@ -58,6 +61,9 @@ object Prefs {
             showBattery = s.getBoolean("showBattery", true),
             systemPills = s.getBoolean("systemPills", true),
             chronometerPill = s.getBoolean("chronometerPill", true),
+            navAndCallPills = s.getBoolean("navAndCallPills", true),
+            burnInShift = s.getBoolean("burnInShift", true),
+            autoDimNight = s.getBoolean("autoDimNight", true),
             notifEnabled = s.getBoolean("notifEnabled", true),
             notifDuration = s.getFloat("notifDuration", 4f).toInt(),
             blockedApps = s.getStringSet("blockedApps", emptySet()) ?: emptySet(),
@@ -72,8 +78,94 @@ object Prefs {
             remainingTime = s.getBoolean("remainingTime", false),
             autoScanUpdates = s.getBoolean("autoScanUpdates", true),
             enabled = s.getBoolean("enabled", true),
-            preview = s.getBoolean("preview", false)
+            preview = s.getBoolean("preview", false),
+            dragMode = s.getBoolean("dragMode", false)
         )
+    }
+
+    fun applyPreset(c: Context, preset: String) {
+        val e = sp(c).edit()
+        when (preset) {
+            "apple" -> e
+                .putString("bg", "black")
+                .putString("accent", "art")
+                .putString("viz", "bars")
+                .putFloat("glow", 35f)
+                .putBoolean("movingGradient", false)
+                .putBoolean("spinArt", false)
+                .putBoolean("showVizCompact", true)
+            "glass" -> e
+                .putString("bg", "glass")
+                .putString("accent", "art")
+                .putString("viz", "wave")
+                .putFloat("glow", 95f)
+                .putBoolean("movingGradient", true)
+                .putBoolean("spinArt", false)
+                .putBoolean("showVizCompact", true)
+            "cyber" -> e
+                .putString("bg", "neon")
+                .putString("accent", "violet")
+                .putString("viz", "ring")
+                .putFloat("glow", 145f)
+                .putBoolean("movingGradient", true)
+                .putBoolean("spinArt", true)
+                .putBoolean("showVizCompact", true)
+            "oled" -> e
+                .putString("bg", "black")
+                .putString("accent", "white")
+                .putString("viz", "dots")
+                .putFloat("glow", 0f)
+                .putBoolean("movingGradient", false)
+                .putBoolean("spinArt", false)
+                .putBoolean("showVizCompact", false)
+        }
+        e.apply()
+    }
+
+    fun exportJson(c: Context): String {
+        val s = sp(c)
+        val obj = JSONObject()
+        for ((k, v) in s.all) {
+            if (k == "preview" || k == "dragMode" || k == "installed_sha") continue
+            when (v) {
+                is Boolean -> obj.put(k, v)
+                is Float -> obj.put(k, v.toDouble())
+                is Int -> obj.put(k, v)
+                is Long -> obj.put(k, v)
+                is String -> obj.put(k, v)
+                is Set<*> -> obj.put(k, JSONArray(v.toList()))
+            }
+        }
+        return obj.toString(2)
+    }
+
+    fun importJson(c: Context, raw: String): Boolean {
+        return try {
+            val obj = JSONObject(raw)
+            val e = sp(c).edit()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                if (k == "preview" || k == "dragMode" || k == "installed_sha") continue
+                when (val v = obj.get(k)) {
+                    is Boolean -> e.putBoolean(k, v)
+                    is Number -> {
+                        if (k == "customFontRev") e.putLong(k, v.toLong())
+                        else e.putFloat(k, v.toFloat())
+                    }
+                    is String -> e.putString(k, v)
+                    is JSONArray -> {
+                        val set = LinkedHashSet<String>()
+                        for (i in 0 until v.length()) set.add(v.getString(i))
+                        e.putStringSet(k, set)
+                    }
+                }
+            }
+            e.apply()
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun reset(c: Context) {

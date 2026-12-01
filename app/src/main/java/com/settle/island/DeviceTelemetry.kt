@@ -21,7 +21,8 @@ object DeviceTelemetry {
         val name: String,
         val kind: String,
         val volumePct: Int,
-        val codec: String = ""
+        val codec: String = "",
+        val btBatteryPct: Int = -1
     )
 
     @Volatile
@@ -78,6 +79,15 @@ object DeviceTelemetry {
         }
     }
 
+    private fun queryBtBatteryLevel(dev: BluetoothDevice): Int {
+        return try {
+            val lvl = (dev.javaClass.getMethod("getBatteryLevel").invoke(dev) as? Int) ?: -1
+            if (lvl in 0..100) lvl else -1
+        } catch (_: Throwable) {
+            -1
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun currentRoute(c: Context): AudioRoute {
         val am = c.getSystemService(AudioManager::class.java)
@@ -94,28 +104,30 @@ object DeviceTelemetry {
         }
         if (btDev != null) {
             var devName = btDev.productName?.toString()?.trim().orEmpty()
-            if (devName.isEmpty() || devName.equals(Build.MODEL, ignoreCase = true)) {
-                try {
-                    val canBt = Build.VERSION.SDK_INT < 31 ||
-                        c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-                    if (canBt) {
-                        val bm = c.getSystemService(BluetoothManager::class.java)
-                        val bonded = bm?.adapter?.bondedDevices
-                        val connected = bonded?.firstOrNull { d ->
-                            try {
-                                (d.javaClass.getMethod("isConnected").invoke(d) as? Boolean) == true
-                            } catch (_: Throwable) {
-                                false
-                            }
-                        }
-                        if (!connected?.name.isNullOrBlank()) {
-                            devName = connected!!.name
+            var btBat = -1
+            try {
+                val canBt = Build.VERSION.SDK_INT < 31 ||
+                    c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                if (canBt) {
+                    val bm = c.getSystemService(BluetoothManager::class.java)
+                    val bonded = bm?.adapter?.bondedDevices
+                    val connected = bonded?.firstOrNull { d ->
+                        try {
+                            (d.javaClass.getMethod("isConnected").invoke(d) as? Boolean) == true
+                        } catch (_: Throwable) {
+                            false
                         }
                     }
-                } catch (_: Throwable) {}
-            }
+                    if (connected != null) {
+                        if (devName.isEmpty() || devName.equals(Build.MODEL, ignoreCase = true)) {
+                            if (!connected.name.isNullOrBlank()) devName = connected.name
+                        }
+                        btBat = queryBtBatteryLevel(connected)
+                    }
+                }
+            } catch (_: Throwable) {}
             val codec = queryA2dpCodec(c)
-            return AudioRoute(devName.ifEmpty { "Bluetooth" }, "bt", volPct, codec)
+            return AudioRoute(devName.ifEmpty { "Bluetooth" }, "bt", volPct, codec, btBat)
         }
 
         val usbDev = outputs.firstOrNull {
