@@ -1231,13 +1231,13 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        var big = expanded
-        if (big || particles.isNotEmpty()) {
-            setMeasuredDimension((wE() + dp(32f)).roundToInt(), (hE() + dp(40f)).roundToInt())
-        } else {
-            val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
-            setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f)).roundToInt())
-        }
+        val kc = k.coerceIn(0f, 1f)
+        val curW = lerp(wC(), wE(), kc)
+        val curH = lerp(hC(), hE(), kc)
+        val padW = if (particles.isNotEmpty()) dp(28f) else dp(4f)
+        val padH = if (particles.isNotEmpty()) dp(32f) else dp(4f)
+        val splitPad = if (hasSplitBubble()) (hC() + dp(12f)) * (1f - kc) else 0f
+        setMeasuredDimension((curW + padW + splitPad).roundToInt(), (curH + padH).roundToInt())
     }
 
     // ---- touch: drag-to-position, zones, scrubbing, double-tap seek, volume drag ------------
@@ -2389,6 +2389,17 @@ class IslandView(ctx: Context) : View(ctx) {
         lastFrameMs = nowMs
         val t = (nowMs % 3_600_000L) / 1000f
 
+        // Smooth 120Hz expand/collapse spring interpolation
+        val targetK = if (expanded) 1f else 0f
+        if (abs(k - targetK) > 0.001f) {
+            val springStep = (1f - kotlin.math.exp(-24f * dt)).coerceIn(0.10f, 0.55f)
+            k += (targetK - k) * springStep
+            if (abs(k - targetK) <= 0.005f) k = targetK
+            requestLayout()
+            postInvalidateOnAnimation()
+        }
+
+
         // OLED burn-in micro-shift
         val burnShiftX = if (cfg.burnInShift && !cfg.dragMode) sin((System.currentTimeMillis() % 60_000L) / 60_000f * (2f * PI.toFloat())) * dp(1.5f) else 0f
         val burnShiftY = if (cfg.burnInShift && !cfg.dragMode) cos((System.currentTimeMillis() % 90_000L) / 90_000f * (2f * PI.toFloat())) * dp(1.2f) else 0f
@@ -2404,7 +2415,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val release = if (liveExt != null) 0.24f else 0.16f
         for (i in 0..3) {
             val beatPulse = (0.5f + 0.5f * sin(t * 7.8f + i * 1.15f)).pow(2.2f)
-            val sim = if (playing) (0.14f + 0.76f * beatPulse * cfg.vizGain).coerceIn(0.06f, 1f) else 0.06f
+            val sim = if (playing || demo) (0.22f + 0.74f * beatPulse * cfg.vizGain.coerceAtLeast(0.6f)).coerceIn(0.16f, 1f) else 0.06f
             val target = liveExt?.get(i) ?: sim
             bars[i] += (target - bars[i]) * (if (target > bars[i]) attack else release)
         }
