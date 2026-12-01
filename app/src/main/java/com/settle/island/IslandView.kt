@@ -2146,7 +2146,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     p.typeface = boldTypeface; p.textSize = dp(9.5f)
                     p.color = Color.argb((aa * 235).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
                     p.textAlign = Paint.Align.RIGHT
-                    c.drawText("⇄", cx0 + chipW - dp(5f), cy0 + dp(14.5f), p)
+                    c.drawText("⇄", cx0 + playerChipW - dp(5f), cy0 + dp(14.5f), p)
                     p.textAlign = Paint.Align.LEFT
                 }
             }
