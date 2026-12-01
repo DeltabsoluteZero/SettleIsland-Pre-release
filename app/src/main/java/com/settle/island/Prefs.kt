@@ -7,6 +7,22 @@ import org.json.JSONObject
 
 /** Shared settings: written by the Material 3 app, read live by the overlay service. */
 object Prefs {
+    val SPARK_COLORS = listOf(
+        "accent" to "Theme Accent",
+        "gold" to "Gold",
+        "mint" to "Mint",
+        "sky" to "Sky Blue",
+        "crimson" to "Crimson",
+        "violet" to "Violet",
+        "white" to "Pure White"
+    )
+    val PARTICLE_TRIGGERS = listOf(
+        "all" to "All Events",
+        "notif" to "Notifications Only",
+        "hardware" to "Charge & BT Only",
+        "track" to "Track Skip Only"
+    )
+
     fun sp(c: Context): SharedPreferences = c.getSharedPreferences("island", Context.MODE_PRIVATE)
 
     /** cw/ch = compact size (dp). gap = empty space left for the camera. cr = compact corner radius (dp). */
@@ -44,7 +60,15 @@ object Prefs {
         val hideLockscreen: Boolean,
         val outsideCollapse: Boolean, val remainingTime: Boolean,
         val autoScanUpdates: Boolean,
-        val enabled: Boolean, val preview: Boolean, val dragMode: Boolean
+        val enabled: Boolean, val preview: Boolean, val dragMode: Boolean,
+        val sparkColor: String = "accent",
+        val waveProgress: Boolean = true,
+        val particleTriggers: String = "all",
+        val smartOtp: Boolean = true,
+        val liveDeliveries: Boolean = true,
+        val hideLandscape: Boolean = true,
+        val lockDimMode: Boolean = true,
+        val clipboardPocket: Boolean = true
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -136,7 +160,15 @@ object Prefs {
             autoScanUpdates = s.getBoolean("autoScanUpdates", true),
             enabled = s.getBoolean("enabled", true),
             preview = s.getBoolean("preview", false),
-            dragMode = s.getBoolean("dragMode", false)
+            dragMode = s.getBoolean("dragMode", false),
+            sparkColor = sp.getString("sparkColor", "accent") ?: "accent",
+            waveProgress = sp.getBoolean("waveProgress", true),
+            particleTriggers = sp.getString("particleTriggers", "all") ?: "all",
+            smartOtp = sp.getBoolean("smartOtp", true),
+            liveDeliveries = sp.getBoolean("liveDeliveries", true),
+            hideLandscape = sp.getBoolean("hideLandscape", true),
+            lockDimMode = sp.getBoolean("lockDimMode", true),
+            clipboardPocket = sp.getBoolean("clipboardPocket", true)
         )
     }
 
