@@ -1263,8 +1263,8 @@ class IslandView(ctx: Context) : View(ctx) {
         if (expanded && (playing || demo)) {
             val barL = dp(18f)
             val barR = width - dp(18f)
-            val barTop = height * 0.52f
-            val barBot = height * 0.76f
+            val barTop = height * 0.45f
+            val barBot = minOf(height * 0.60f, height - dp(44f))
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (e.y in barTop..barBot && e.x in barL..barR && barR > barL) {
