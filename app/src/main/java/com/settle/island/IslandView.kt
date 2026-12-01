@@ -1297,7 +1297,7 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         // Tapping top header zone inside expanded island cleanly collapses it
         if (expanded && e.actionMasked == MotionEvent.ACTION_UP && !scrubbingTrack && e.y < dp(46f)) {
-            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply(); post { SettleIslandService.instance?.refresh() }; quickDockOpen = false
+            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply(); quickDockOpen = false
             requestLayout()
             invalidate()
             return true
