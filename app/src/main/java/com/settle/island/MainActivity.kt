@@ -22,6 +22,7 @@ import android.view.WindowInsets
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.FileProvider
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -55,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private var latestReleaseNotes: String = ""
     private var latestApkUrl: String = ""
     private var updateStatusMsg: String = "Tap Check for Updates to scan GitHub Releases"
+    private var isDownloadingUpdate = false
 
     private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuGrantHelper.REQ_CODE_SHIZUKU) {
@@ -728,12 +730,21 @@ class MainActivity : AppCompatActivity() {
                 checkGitHubUpdates(silent = false)
             }
         }
-        val openRepoBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = if (latestApkUrl.isNotEmpty()) "Download APK" else "Open Releases"
+        val openRepoBtn = MaterialButton(this).apply {
+            text = when {
+                isDownloadingUpdate -> "Downloading..."
+                latestApkUrl.endsWith(".apk", ignoreCase = true) -> "1-Tap Update"
+                else -> "Open Releases"
+            }
+            isEnabled = !isDownloadingUpdate
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
             setOnClickListener {
-                val target = latestApkUrl.ifEmpty { "https://github.com/DeltabsoluteZero/SettleIsland-Pre-release/releases" }
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                if (latestApkUrl.endsWith(".apk", ignoreCase = true)) {
+                    downloadAndInstallApk(latestApkUrl)
+                } else {
+                    val target = latestApkUrl.ifEmpty { "https://github.com/DeltabsoluteZero/SettleIsland-Pre-release/releases" }
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                }
             }
         }
         btnRow.addView(scanBtn)
@@ -792,6 +803,98 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (activeTab == 3) renderActiveTab()
                     if (!silent) toast(updateStatusMsg)
+                }
+            }
+        }.start()
+    }
+
+
+    private fun downloadAndInstallApk(apkUrl: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            toast("Allow 'Install unknown apps' for SettleIsland, then tap 1-Tap Update again")
+            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        if (isDownloadingUpdate) return
+        isDownloadingUpdate = true
+        updateStatusMsg = "Downloading update (0%)..."
+        if (activeTab == 3) renderActiveTab()
+
+        Thread {
+            try {
+                val otaDir = File(cacheDir, "ota").apply { mkdirs() }
+                otaDir.listFiles()?.forEach { it.delete() }
+                val apkFile = File(otaDir, "SettleIsland-update.apk")
+
+                var currentUrl = apkUrl
+                var conn: HttpURLConnection? = null
+                for (redirect in 0 until 6) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        setRequestProperty("User-Agent", "SettleIsland-Android")
+                        connectTimeout = 12000
+                        readTimeout = 20000
+                    }
+                    val code = c.responseCode
+                    if (code in 301..308) {
+                        val loc = c.getHeaderField("Location") ?: break
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        c.disconnect()
+                    } else {
+                        conn = c
+                        break
+                    }
+                }
+
+                val activeConn = conn ?: throw IllegalStateException("Redirect loop")
+                val totalBytes = activeConn.contentLengthLong
+                var downloaded = 0L
+                var lastPct = -1
+
+                activeConn.inputStream.use { inp ->
+                    apkFile.outputStream().use { out ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            downloaded += n
+                            if (totalBytes > 0) {
+                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastPct && (pct % 5 == 0 || pct == 100)) {
+                                    lastPct = pct
+                                    runOnUiThread {
+                                        updateStatusMsg = "Downloading update ($pct%)..."
+                                        if (activeTab == 3) renderActiveTab()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val contentUri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    "$packageName.fileprovider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+
+                runOnUiThread {
+                    isDownloadingUpdate = false
+                    updateStatusMsg = "Ready to install ($latestReleaseTag)"
+                    if (activeTab == 3) renderActiveTab()
+                    startActivity(installIntent)
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    isDownloadingUpdate = false
+                    updateStatusMsg = "Download failed: ${t.message ?: "Error"}"
+                    if (activeTab == 3) renderActiveTab()
+                    toast(updateStatusMsg)
                 }
             }
         }.start()
