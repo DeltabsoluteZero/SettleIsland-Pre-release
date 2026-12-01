@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.MediaMetadata
@@ -52,6 +53,10 @@ class SettleIslandService : NotificationListenerService() {
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() { cleanup(); super.onDestroy() }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refresh()
+    }
 
     private fun sendMediaKey(c: MediaController, code: Int) {
         val now = SystemClock.uptimeMillis()
@@ -142,9 +147,11 @@ class SettleIslandService : NotificationListenerService() {
 
     private fun refresh() {
         val v = island ?: return
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val playing = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
             ctl?.playbackState?.state == PlaybackState.STATE_BUFFERING
-        val show = cfg.enabled && (cfg.preview || (ctl != null && !pausedHide && (playing || cfg.showPaused)))
+        val allowedOrientation = !cfg.hideLandscape || !isLandscape || cfg.preview
+        val show = cfg.enabled && allowedOrientation && (cfg.preview || (ctl != null && !pausedHide && (playing || cfg.showPaused)))
         v.visibility = if (show) View.VISIBLE else View.GONE
     }
 

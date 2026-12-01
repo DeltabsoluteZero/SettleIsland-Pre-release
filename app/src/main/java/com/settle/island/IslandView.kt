@@ -38,11 +38,13 @@ class IslandView(ctx: Context) : View(ctx) {
         const val Z_BODY = 0
         const val Z_BAR = 1
         const val Z_CTRL = 2
+        const val Z_ART = 3
+        const val Z_TIME = 4
 
         val DEMO_TRACKS = listOf(
-            Triple("Preview Song", "SettleIsland", 215_000L),
-            Triple("Midnight Synth", "Demo Track 2", 168_000L),
-            Triple("Neon Horizon", "Demo Track 3", 252_000L)
+            Triple("Preview Song — SettleIsland", "Interactive Demo", 215_000L),
+            Triple("Midnight Synthwave", "Demo Track 2", 168_000L),
+            Triple("Neon Horizon (Extended Mix)", "Demo Track 3", 252_000L)
         )
     }
 
@@ -65,6 +67,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var basePos = 0L; private var baseTime = 0L; private var speed = 1f
     private var k = 0f; private var expanded = false; private var big = false
     private var press = 0f; private var pop = 1f; private var scrub = -1f
+    private var artAngle = 0f; private var lastFrameMs = 0L
     private var anim: ValueAnimator? = null; private var pressAnim: ValueAnimator? = null
     private var artAnim: ValueAnimator? = null; private var popAnim: ValueAnimator? = null
     @Volatile private var ext: FloatArray? = null
@@ -77,11 +80,21 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
     private fun ss(a: Float, b: Float, x: Float): Float { val t = ((x - a) / (b - a)).coerceIn(0f, 1f); return t * t * (3 - 2 * t) }
-    private fun fmt(ms: Long) = "${ms / 60000}:${((ms / 1000) % 60).toString().padStart(2, '0')}"
+    private fun fmt(ms: Long): String {
+        val neg = ms < 0
+        val a = abs(ms)
+        return "${if (neg) "-" else ""}${a / 60000}:${((a / 1000) % 60).toString().padStart(2, '0')}"
+    }
     private fun buzz() { if (cfg.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
     private fun accent(): Int = when (cfg.accent) {
-        "violet" -> 0xFF7C5CFF.toInt(); "mint" -> 0xFF3DDC97.toInt(); "coral" -> 0xFFFF6B6B.toInt()
-        "sky" -> 0xFF4DABF7.toInt(); "white" -> Color.WHITE; else -> artAccent
+        "violet" -> 0xFF7C5CFF.toInt()
+        "mint" -> 0xFF3DDC97.toInt()
+        "coral" -> 0xFFFF6B6B.toInt()
+        "sky" -> 0xFF4DABF7.toInt()
+        "gold" -> 0xFFFFD43B.toInt()
+        "crimson" -> 0xFFFF4D6D.toInt()
+        "white" -> Color.WHITE
+        else -> artAccent
     }
     private fun pos(): Long {
         val now = SystemClock.elapsedRealtime()
@@ -214,12 +227,15 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     // ---- touch: zones, scrubbing, swipes, long-press -------------------------------------------
-    private fun zoneAt(y: Float): Int {
+    private fun zoneAt(x: Float, y: Float): Int {
         if (!expanded) return Z_BODY
         val o = off()
+        val localX = x - bodyLeft()
         return when {
-            y >= o + dp(116f) -> Z_CTRL
-            y in (o + dp(80f))..(o + dp(116f)) && duration > 0 -> Z_BAR
+            y >= o + dp(118f) -> Z_CTRL
+            y in (o + dp(104f))..(o + dp(118f)) && localX > bodyW() - dp(72f) && duration > 0 -> Z_TIME
+            y in (o + dp(80f))..(o + dp(118f)) && duration > 0 -> Z_BAR
+            y in (o + dp(12f))..(o + dp(82f)) && localX in dp(12f)..dp(84f) -> Z_ART
             else -> Z_BODY
         }
     }
@@ -227,10 +243,10 @@ class IslandView(ctx: Context) : View(ctx) {
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_OUTSIDE -> { if (expanded && !demo) setExpanded(false); return false }
+            MotionEvent.ACTION_OUTSIDE -> { if (expanded && !demo && cfg.outsideCollapse) setExpanded(false); return false }
             MotionEvent.ACTION_DOWN -> {
                 x0 = e.x; y0 = e.y; longFired = false; removeCallbacks(collapse)
-                zone = zoneAt(e.y); pressTo(1f)
+                zone = zoneAt(e.x, e.y); pressTo(1f)
                 if (zone == Z_BODY) postDelayed(longPress, 650)
                 if (zone == Z_BAR) { scrub = fracAt(e.x); invalidate() }
             }
@@ -240,6 +256,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress); pressTo(0f)
+                val moved = hypot(e.x - x0, e.y - y0) > dp(14f)
                 when {
                     zone == Z_BAR && scrub >= 0f -> {
                         val tgt = (scrub * duration).toLong(); val now = SystemClock.elapsedRealtime()
@@ -248,6 +265,13 @@ class IslandView(ctx: Context) : View(ctx) {
                         scrub = -1f; invalidate()
                     }
                     zone == Z_CTRL -> controlTap(e.x)
+                    zone == Z_ART && !moved -> { buzz(); onAction("open") }
+                    zone == Z_TIME && !moved -> {
+                        buzz()
+                        val next = !cfg.remainingTime
+                        Prefs.sp(context).edit().putBoolean("remainingTime", next).apply()
+                        cfg = cfg.copy(remainingTime = next)
+                    }
                     !longFired -> released(e)
                 }
                 scheduleCollapse()
@@ -314,12 +338,6 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     // ---- drawing --------------------------------------------------------------------------------
-    private fun fit(s: String, w: Float): String {
-        if (w <= 0) return ""
-        val n = p.breakText(s, true, w, null)
-        return if (n >= s.length) s else s.take(max(0, n - 1)) + "…"
-    }
-
     private fun tri(c: Canvas, cx: Float, cy: Float, s: Float, dir: Int) {
         icon.reset(); icon.moveTo(cx + dir * s, cy); icon.lineTo(cx - dir * s, cy - s * 1.15f); icon.lineTo(cx - dir * s, cy + s * 1.15f)
         icon.close(); c.drawPath(icon, p)
@@ -333,13 +351,25 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun artLayer(c: Canvas, b: Bitmap?, l: Float, t: Float, s: Float, acc: Int, alpha: Int) {
         p.style = Paint.Style.FILL
-        if (b != null) { p.alpha = alpha; c.drawBitmap(b, null, RectF(l, t, l + s, t + s), p); p.alpha = 255 }
-        else { p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc)); c.drawRect(l, t, l + s, t + s, p) }
+        if (b != null) {
+            p.alpha = alpha; c.drawBitmap(b, null, RectF(l, t, l + s, t + s), p); p.alpha = 255
+        } else {
+            p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
+            c.drawRect(l, t, l + s, t + s, p)
+            if (cfg.spinArt) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.5f)
+                p.color = Color.argb((alpha * 0.35f).toInt(), 255, 255, 255)
+                c.drawCircle(l + s / 2f, t + s / 2f, s * 0.3f, p)
+                p.style = Paint.Style.FILL
+                c.drawCircle(l + s / 2f, t + s / 2f, s * 0.09f, p)
+            }
+        }
     }
 
-    private fun drawViz(c: Canvas, cx: Float, cy: Float, mh: Float, t: Float, acc: Int) {
+    private fun drawViz(c: Canvas, cx: Float, cy: Float, mh: Float, t: Float, acc: Int, alpha: Int) {
+        if (alpha <= 4) return
         val vw = dp(26f)
-        p.color = acc
+        p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
         when (cfg.viz) {
             "wave" -> {
                 edge.reset()
@@ -353,6 +383,13 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(edge, p); p.style = Paint.Style.FILL
             }
             "dots" -> for (i in 0..3) c.drawCircle(cx - vw / 2 + vw * (i + .5f) / 4, cy, dp(2f) + bars[i] * dp(4f), p)
+            "ring" -> {
+                val r = dp(4f) + bass * (mh * 0.38f)
+                p.style = Paint.Style.STROKE; p.strokeWidth = dp(2.2f)
+                c.drawCircle(cx, cy, r, p)
+                p.style = Paint.Style.FILL
+                c.drawCircle(cx, cy, dp(2.4f) + bars[2] * dp(2.2f), p)
+            }
             else -> {
                 val bw = dp(3.5f); val g = dp(2.5f); val bx0 = cx - (4 * bw + 3 * g) / 2
                 for (i in 0..3) {
@@ -368,7 +405,17 @@ class IslandView(ctx: Context) : View(ctx) {
         val kc = k.coerceIn(0f, 1f); val acc = accent()
         val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
         val rad = lerp(dp(sh.cr), dp(36f), kc).coerceAtMost(min(w, h) / 2)
-        val t = SystemClock.elapsedRealtime() / 1000f
+        val nowMs = SystemClock.elapsedRealtime()
+        val dt = if (lastFrameMs == 0L) 0f else ((nowMs - lastFrameMs) / 1000f).coerceIn(0f, 0.1f)
+        lastFrameMs = nowMs
+        val t = nowMs / 1000f
+
+        if (playing && cfg.spinArt) {
+            artAngle = (artAngle + dt * 36f) % 360f
+        } else if (!cfg.spinArt) {
+            artAngle = 0f
+        }
+
         for (i in 0..3) {
             val target = ext?.get(i) ?: if (playing) .3f + .3f * (.5f + .5f * sin(t * (3f + i * 1.7f) + i * 2f)) else .06f
             bars[i] += (target - bars[i]) * (if (target > bars[i]) .55f else .14f)   // quick attack, slow release
@@ -378,48 +425,105 @@ class IslandView(ctx: Context) : View(ctx) {
         val sc = (1f - .035f * press) * (1f + bass * .012f)
         c.save(); c.scale(sc, sc, width / 2f, 0f); c.translate(bodyLeft(), 0f)
 
-        // body + glow ring
+        // body background
         body(clip, 0f, 0f, w, h, rad)
         p.style = Paint.Style.FILL
-        p.color = if (cfg.bg == "tint") Color.rgb((Color.red(acc) * .2f).toInt(), (Color.green(acc) * .2f).toInt(), (Color.blue(acc) * .2f).toInt()) else Color.BLACK
-        c.drawPath(clip, p)
-        body(edge, dp(.75f), dp(.75f), w - dp(.75f), h - dp(.75f), rad)
-        p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.5f)
-        p.color = Color.argb((50 + bass * 205).toInt().coerceIn(0, 255), Color.red(acc), Color.green(acc), Color.blue(acc))
-        c.drawPath(edge, p)
+        when (cfg.bg) {
+            "tint" -> {
+                p.color = Color.rgb((Color.red(acc) * .22f).toInt(), (Color.green(acc) * .22f).toInt(), (Color.blue(acc) * .22f).toInt())
+                c.drawPath(clip, p)
+            }
+            "glass" -> {
+                p.color = Color.argb(195, 16, 18, 24)
+                c.drawPath(clip, p)
+                p.shader = LinearGradient(0f, 0f, 0f, h, Color.argb(46, 255, 255, 255), Color.argb(4, 255, 255, 255), Shader.TileMode.CLAMP)
+                c.drawPath(clip, p)
+                p.shader = null
+            }
+            "neon" -> {
+                p.color = Color.rgb(6, 6, 10)
+                c.drawPath(clip, p)
+                p.shader = LinearGradient(0f, 0f, w, h, Color.argb(55, Color.red(acc), Color.green(acc), Color.blue(acc)), Color.argb(12, Color.red(acc), Color.green(acc), Color.blue(acc)), Shader.TileMode.CLAMP)
+                c.drawPath(clip, p)
+                p.shader = null
+            }
+            else -> {
+                p.color = Color.BLACK
+                c.drawPath(clip, p)
+            }
+        }
+
+        // border glow ring
+        val glowBoost = if (cfg.bg == "neon") 1.45f else 1f
+        val glowAlpha = ((40 + bass * 215) * cfg.glow * glowBoost).toInt().coerceIn(0, 255)
+        if (glowAlpha > 2) {
+            body(edge, dp(.85f), dp(.85f), w - dp(.85f), h - dp(.85f), rad)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(if (cfg.bg == "neon") 2.1f else 1.5f)
+            p.color = Color.argb(glowAlpha, Color.red(acc), Color.green(acc), Color.blue(acc))
+            c.drawPath(edge, p)
+        } else if (cfg.bg == "glass") {
+            body(edge, dp(.75f), dp(.75f), w - dp(.75f), h - dp(.75f), rad)
+            p.style = Paint.Style.STROKE; p.strokeWidth = dp(1f)
+            p.color = Color.argb(55, 255, 255, 255)
+            c.drawPath(edge, p)
+        }
+
         p.style = Paint.Style.FILL
         c.save(); c.clipPath(clip)
 
-        // album art (cross-fades between tracks)
+        // album art (cross-fades + optional vinyl spin)
         val ca = dp(if (hasGap()) 22f else 24f)
         val axC = if (hasGap()) (wc - gp) / 4 - ca / 2 else dp(6f)
         val s = lerp(ca, dp(64f), kc); val ax = lerp(axC, dp(16f), kc); val ay = lerp((hc - ca) / 2, o + dp(16f), kc)
-        val ar = lerp(s / 2, dp(14f), kc)
+        val ar = if (cfg.spinArt) s / 2f else lerp(s / 2, dp(14f), kc)
         c.save(); edge.reset(); edge.addRoundRect(ax, ay, ax + s, ay + s, ar, ar, Path.Direction.CW); c.clipPath(edge)
+        if (cfg.spinArt && artAngle != 0f) c.rotate(artAngle, ax + s / 2f, ay + s / 2f)
         val pa = prevArt
         if (artT < 1f && pa != null) { artLayer(c, pa, ax, ay, s, acc, 255); artLayer(c, art, ax, ay, s, acc, (artT * 255).toInt()) }
         else artLayer(c, art, ax, ay, s, acc, 255)
         c.restore()
 
-        // title + artist
-        val tx = ax + s + dp(10f); val maxW = w - tx - lerp(dp(40f), dp(48f), kc)
+        // title (with smooth circular marquee if longer than available width) + artist
+        val tx = ax + s + dp(10f)
+        val vizSpace = if (!cfg.showVizCompact && kc < 0.25f) dp(14f) else lerp(dp(40f), dp(48f), kc)
+        val maxW = max(0f, w - tx - vizSpace)
+        val displayTitle = title.ifEmpty { "Nothing playing" }
         val ta = if (sh.text) 255 else (ss(.3f, .8f, kc) * 255).toInt()
-        if (ta > 4) {
+        var marqueeActive = false
+        if (ta > 4 && maxW > dp(12f)) {
             p.color = Color.argb(ta, 255, 255, 255); p.typeface = Typeface.DEFAULT_BOLD; p.textSize = lerp(dp(12.5f), dp(17f), kc)
-            c.drawText(fit(title.ifEmpty { "Nothing playing" }, maxW), tx, lerp(h / 2 + dp(4.5f), ay + dp(26f), kc), p)
+            val ty = lerp(h / 2 + dp(4.5f), ay + dp(26f), kc)
+            val tw = p.measureText(displayTitle)
+            if (tw <= maxW) {
+                c.drawText(displayTitle, tx, ty, p)
+            } else {
+                marqueeActive = true
+                val gapW = dp(32f)
+                val span = tw + gapW
+                val shift = (t * dp(26f)) % span
+                c.save()
+                c.clipRect(tx, ty - dp(20f), tx + maxW, ty + dp(8f))
+                c.drawText(displayTitle, tx - shift, ty, p)
+                c.drawText(displayTitle, tx - shift + span, ty, p)
+                c.restore()
+            }
         }
         val aa = ss(.25f, .7f, kc)
-        if (aa > .01f) {
+        if (aa > .01f && maxW > dp(12f)) {
             p.typeface = Typeface.DEFAULT; p.textSize = dp(14f); p.color = Color.argb((aa * 190).toInt(), 255, 255, 255)
-            c.drawText(fit(artist, maxW), tx, ay + dp(46f), p)
+            val n = p.breakText(artist, true, maxW, null)
+            val fitArtist = if (n >= artist.length) artist else artist.take(max(0, n - 1)) + "…"
+            c.drawText(fitArtist, tx, ay + dp(46f), p)
         }
 
         // visualizer
         val vw = dp(26f)
         val vxC = if (hasGap()) w - (wc - gp) / 4 else w - dp(14f) - vw / 2
-        drawViz(c, lerp(vxC, w - dp(16f) - vw / 2, kc), lerp(hc / 2, if (o > 0) o / 2 else dp(32f), kc), lerp(dp(18f), dp(30f), kc), t, acc)
+        val vizAlpha = if (cfg.showVizCompact) 255 else (ss(.15f, .65f, kc) * 255).toInt()
+        drawViz(c, lerp(vxC, w - dp(16f) - vw / 2, kc), lerp(hc / 2, if (o > 0) o / 2 else dp(32f), kc), lerp(dp(18f), dp(30f), kc), t, acc, vizAlpha)
 
-        // progress bar (fades in, then the controls slide up)
+        // progress bar + timestamps
         val pg = ss(.35f, .8f, kc)
         if (pg > .01f) {
             val al = (pg * 255).toInt()
@@ -433,8 +537,11 @@ class IslandView(ctx: Context) : View(ctx) {
             p.style = Paint.Style.FILL; p.color = Color.argb(al, 255, 255, 255); c.drawCircle(kx, py, dp(if (scrub >= 0f) 8f else 5f), p)
             p.typeface = Typeface.DEFAULT; p.textSize = dp(10.5f); p.color = Color.argb(al * 2 / 3, 255, 255, 255)
             c.drawText(fmt(ps), bx0, py + dp(18f), p)
-            p.textAlign = Paint.Align.RIGHT; c.drawText(fmt(duration), bx1, py + dp(18f), p); p.textAlign = Paint.Align.LEFT
+            val rightLabel = if (cfg.remainingTime && duration > 0) fmt(-(duration - ps)) else fmt(duration)
+            p.textAlign = Paint.Align.RIGHT; c.drawText(rightLabel, bx1, py + dp(18f), p); p.textAlign = Paint.Align.LEFT
         }
+
+        // transport controls
         val cg = ss(.5f, 1f, kc)
         if (cg > .01f) {
             val al = (cg * 255).toInt()
@@ -452,6 +559,6 @@ class IslandView(ctx: Context) : View(ctx) {
             c.restore()
         }
         c.restore(); c.restore()
-        if (playing || bars.any { it > .08f }) postInvalidateOnAnimation()
+        if (playing || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     }
 }
