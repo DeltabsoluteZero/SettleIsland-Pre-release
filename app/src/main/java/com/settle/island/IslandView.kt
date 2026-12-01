@@ -1136,6 +1136,7 @@ class IslandView(ctx: Context) : View(ctx) {
         if (expanded == e) return
         expanded = e; anim?.cancel()
         updateFpsLoop()
+        val big = expanded
         if (e) {
             big = true
             requestLayout()
