@@ -543,7 +543,7 @@ class MainActivity : AppCompatActivity() {
         val vizCard = addM3Card("Audio Visualizer & Shaders", "Waveform style, sensitivity, border beams & gradients")
         addM3ChipGroup(
             vizCard,
-            listOf("Bars" to "bars", "Wave" to "wave", "Dots" to "dots", "None" to "none"),
+            listOf("3D Orbs" to "orbs", "Bars" to "bars", "Wave" to "wave", "Dots" to "dots", "None" to "none"),
             c.viz.lowercase()
         ) { vz ->
             put("viz", vz)

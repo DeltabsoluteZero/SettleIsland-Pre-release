@@ -1773,6 +1773,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val vw = dp(26f)
         p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
         when (cfg.viz) {
+                "orbs" -> draw3dOrbsVisualizer(c, w - dp(24f), h * 0.5f, dp(28f), h * 0.72f, acc)
             "wave" -> {
                 edge.reset()
                 for (i in 0..10) {
@@ -1920,6 +1921,153 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         p.style = Paint.Style.FILL
     }
+    private var orbSpinPhase = 0f
+    private var lastOrbFrameMs = 0L
+
+    private fun draw3dOrbsVisualizer(
+        c: Canvas,
+        cx: Float,
+        cy: Float,
+        areaW: Float,
+        areaH: Float,
+        primaryColor: Int
+    ) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = if (lastOrbFrameMs == 0L) 0.016f else ((now - lastOrbFrameMs).coerceIn(1L, 64L) / 1000f)
+        lastOrbFrameMs = now
+
+        // Sample bass & treble energy from audio visualizer bars
+        var bass = 0.28f
+        var treble = 0.28f
+        try {
+            if (bars.isNotEmpty()) {
+                val midIdx = (bars.size / 2).coerceAtLeast(1)
+                var bSum = 0f
+                for (i in 0 until midIdx) bSum += bars[i]
+                var tSum = 0f
+                for (i in midIdx until bars.size) tSum += bars[i]
+                bass = ((bSum / midIdx) * cfg.vizGain).coerceIn(0.14f, 1.65f)
+                val tCount = (bars.size - midIdx).coerceAtLeast(1)
+                treble = ((tSum / tCount) * cfg.vizGain).coerceIn(0.14f, 1.65f)
+            }
+        } catch (_: Throwable) {}
+
+        val energy = ((bass + treble) * 0.5f).coerceIn(0.15f, 1.5f)
+        val spinSpeed = if (playing) (2.7f + energy * 3.9f) else 0.95f
+        orbSpinPhase = (orbSpinPhase + dt * spinSpeed) % (Math.PI.toFloat() * 2f)
+
+        // 3D tilted elliptical orbit radii
+        val orbitRx = (areaW * 0.37f).coerceAtLeast(dp(7.5f))
+        val orbitRy = (areaH * 0.25f).coerceAtLeast(dp(3.4f))
+        val tiltRad = 0.28f
+        val cosT = Math.cos(tiltRad.toDouble()).toFloat()
+        val sinT = Math.sin(tiltRad.toDouble()).toFloat()
+
+        // Secondary hue-shifted orb color for clear dual-orb 3D separation
+        val hsv = FloatArray(3)
+        Color.colorToHSV(primaryColor, hsv)
+        hsv[0] = (hsv[0] + 52f) % 360f
+        hsv[1] = hsv[1].coerceIn(0.58f, 1f)
+        hsv[2] = 1f
+        val secondaryColor = Color.HSVToColor(hsv)
+
+        // 1. Subtle 3D orbital motion trails
+        val oldStyle = p.style
+        val oldStroke = p.strokeWidth
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(1.1f)
+        for (orbIdx in 0..1) {
+            val baseAngle = orbSpinPhase + if (orbIdx == 0) 0f else Math.PI.toFloat()
+            val trailColor = if (orbIdx == 0) primaryColor else secondaryColor
+            for (seg in 1..6) {
+                val a0 = baseAngle - (seg - 1) * 0.22f
+                val a1 = baseAngle - seg * 0.22f
+                val lx0 = Math.cos(a0.toDouble()).toFloat() * orbitRx
+                val ly0 = Math.sin(a0.toDouble()).toFloat() * orbitRy
+                val lx1 = Math.cos(a1.toDouble()).toFloat() * orbitRx
+                val ly1 = Math.sin(a1.toDouble()).toFloat() * orbitRy
+                val sx0 = cx + (lx0 * cosT - ly0 * sinT)
+                val sy0 = cy + (lx0 * sinT + ly0 * cosT)
+                val sx1 = cx + (lx1 * cosT - ly1 * sinT)
+                val sy1 = cy + (lx1 * sinT + ly1 * cosT)
+                val alpha = ((7 - seg) * 18).coerceIn(14, 110)
+                p.color = Color.argb(alpha, Color.red(trailColor), Color.green(trailColor), Color.blue(trailColor))
+                c.drawLine(sx0, sy0, sx1, sy1, p)
+            }
+        }
+        p.style = Paint.Style.FILL
+        p.strokeWidth = oldStroke
+
+        // 2. Compute 3D coordinates & perspective depth (z in [-1..1])
+        val baseOrbR = (minOf(areaW, areaH) * 0.21f).coerceIn(dp(2.7f), dp(8.0f))
+        val xs = FloatArray(2)
+        val ys = FloatArray(2)
+        val zs = FloatArray(2)
+        val rs = FloatArray(2)
+        val cols = intArrayOf(primaryColor, secondaryColor)
+
+        for (idx in 0..1) {
+            val angle = orbSpinPhase + if (idx == 0) 0f else Math.PI.toFloat()
+            val lx = Math.cos(angle.toDouble()).toFloat() * orbitRx
+            val ly = Math.sin(angle.toDouble()).toFloat() * orbitRy
+            val z = Math.sin(angle.toDouble()).toFloat()
+            xs[idx] = cx + (lx * cosT - ly * sinT)
+            ys[idx] = cy + (lx * sinT + ly * cosT)
+            zs[idx] = z
+            val pulse = if (idx == 0) (0.88f + bass * 0.35f) else (0.88f + treble * 0.35f)
+            val depthScale = 0.72f + 0.36f * ((z + 1f) * 0.5f)
+            rs[idx] = baseOrbR * pulse * depthScale
+        }
+
+        // 3. Painter's algorithm depth sort: draw back orb first, front orb overlapping on top
+        val order = if (zs[0] <= zs[1]) intArrayOf(0, 1) else intArrayOf(1, 0)
+        for (idx in order) {
+            val ox = xs[idx]
+            val oy = ys[idx]
+            val orad = rs[idx]
+            val col = cols[idx]
+            val depth01 = ((zs[idx] + 1f) * 0.5f).coerceIn(0f, 1f)
+            val alpha = (155 + depth01 * 100f).toInt().coerceIn(140, 255)
+
+            // Outer volumetric glow halo
+            val haloR = orad * 2.2f
+            p.shader = android.graphics.RadialGradient(
+                ox, oy, haloR,
+                intArrayOf(
+                    Color.argb((alpha * 0.55f).toInt(), Color.red(col), Color.green(col), Color.blue(col)),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            c.drawCircle(ox, oy, haloR, p)
+
+            // 3D shaded sphere (off-center white specular highlight -> vibrant body -> deep shadow rim)
+            val rCol = Color.red(col)
+            val gCol = Color.green(col)
+            val bCol = Color.blue(col)
+            val deepCol = Color.argb(alpha, (rCol * 0.35f).toInt(), (gCol * 0.35f).toInt(), (bCol * 0.35f).toInt())
+            val midCol  = Color.argb(alpha, rCol, gCol, bCol)
+            val specCol = Color.argb(alpha, 255, 255, 255)
+
+            p.shader = android.graphics.RadialGradient(
+                ox - orad * 0.32f,
+                oy - orad * 0.32f,
+                orad * 1.35f,
+                intArrayOf(specCol, midCol, deepCol),
+                floatArrayOf(0f, 0.45f, 1f),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+            c.drawCircle(ox, oy, orad, p)
+            p.shader = null
+        }
+
+        p.style = oldStyle
+        if (playing) {
+            postInvalidateOnAnimation()
+        }
+    }
+
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
         val t = (cfg.glassOpacity.coerceIn(5, 90) / 100f)
         val veilTop = (22 + t * 85f).toInt().coerceIn(18, 120)
