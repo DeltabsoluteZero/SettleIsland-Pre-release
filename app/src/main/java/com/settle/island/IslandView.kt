@@ -1236,6 +1236,22 @@ class IslandView(ctx: Context) : View(ctx) {
     }
     private fun fracAt(x: Float) = ((x - bodyLeft() - dp(20f)) / (bodyW() - dp(40f))).coerceIn(0f, 1f)
 
+    fun collapseIsland() {
+        quickDockOpen = false
+        volumeHudLevel = -1
+        removeCallbacks(clearQuickDock)
+        removeCallbacks(clearVolumeHud)
+        try {
+            val f = this::class.java.declaredFields.firstOrNull { it.name in listOf("expanded", "isExpanded", "clipPocketOpen") }
+            f?.let {
+                it.isAccessible = true
+                if (it.type == Boolean::class.javaPrimitiveType) it.setBoolean(this, false)
+            }
+        } catch (_: Throwable) {}
+        requestLayout()
+        invalidate()
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (cfg.dragMode) {
             scaleDetector.onTouchEvent(e)
