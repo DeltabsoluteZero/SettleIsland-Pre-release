@@ -260,7 +260,13 @@ class IslandView(ctx: Context) : View(ctx) {
     private var boldTypeface: Typeface = Typeface.DEFAULT_BOLD
 
     // Animation, jelly morph, double-tap ripple & touch state
-    private var k = 0f; private var expanded = false
+    private var k = 0f; private var expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 850L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+    private var lastSpringFrameMs = 0L
+    private var pageSlideOffset = 0f
+    private var swipeDownY = -1f
+    private var swipeDownX = -1f
+    private var activePillPage = 0
+    private var wasAnimatingSlide = false
     private var press = 0f; private var pop = 1f; private var scrub = -1f
     private var jellyX = 0f; private var jellyY = 0f
     private var rippleSide = 0; private var rippleAlpha = 0f
@@ -1259,40 +1265,34 @@ class IslandView(ctx: Context) : View(ctx) {
     private var scrubFrac = -1f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        // Multi-pill horizontal swipe switcher (when not dragging island position or scrubbing track)
-        if (!cfg.dragMode && !scrubbingTrack) {
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    swipeDownX = e.x
-                    swipeDownY = e.y
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (swipeDownX >= 0f) {
-                        val dx = e.x - swipeDownX
-                        val dy = e.y - swipeDownY
-                        swipeDownX = -1f
-                        if (kotlin.math.abs(dx) > dp(34f) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.4f) {
-                            activePillPage = if (dx < 0f) (activePillPage + 1) % 2 else (activePillPage + 1) % 2
-                            pageSlideOffset = if (dx < 0f) -dp(18f) else dp(18f)
-                            invalidate()
-                            return true
-                        }
-                    }
-                }
+        // Unified gesture coordinator (prevents touch lockups, Play/Pause blocking, and bounce re-open)
+        val nowTouch = android.os.SystemClock.uptimeMillis()
+        if (e.actionMasked == MotionEvent.ACTION_CANCEL) {
+            scrubbingTrack = false
+            scrubFrac = -1f
+            swipeDownX = -1f
+            swipeDownY = -1f
+        }
+
+        // 1. Cooldown shield after user collapses island so release events cannot re-open it
+        if (!expanded && nowTouch < collapseCooldownUntil) {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_UP) {
+                return true
             }
         }
 
-        // Dedicated music track scrubbing & tap-to-close handling
-        if (expanded && (playing || demo)) {
-            val barL = dp(18f)
-            val barR = width - dp(18f)
-            val barTop = height * 0.45f
-            val barBot = minOf(height * 0.60f, height - dp(44f))
+        // 2. Waveform track scrubbing (strictly confined above the bottom 48dp Play/Pause/Prev/Next row)
+        if (expanded && (playing || demo) && !cfg.dragMode) {
+            val barL = dp(20f)
+            val barR = width - dp(20f)
+            val barTop = height * 0.44f
+            val barBot = minOf(height * 0.58f, height - dp(50f))
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (e.y in barTop..barBot && e.x in barL..barR && barR > barL) {
+                    if (barBot > barTop && e.y in barTop..barBot && e.x in barL..barR && barR > barL) {
                         scrubbingTrack = true
                         scrubFrac = ((e.x - barL) / (barR - barL)).coerceIn(0f, 1f)
+                        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         invalidate()
                         return true
                     }
@@ -1304,7 +1304,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         return true
                     }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                MotionEvent.ACTION_UP -> {
                     if (scrubbingTrack) {
                         val finalFrac = scrubFrac
                         scrubbingTrack = false
@@ -1318,9 +1318,36 @@ class IslandView(ctx: Context) : View(ctx) {
                 }
             }
         }
+
+        // 3. Horizontal multi-pill swipe (when not dragging island position or scrubbing track)
+        if (!cfg.dragMode && !scrubbingTrack) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    swipeDownX = e.x
+                    swipeDownY = e.y
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (swipeDownX >= 0f) {
+                        val dx = e.x - swipeDownX
+                        val dy = e.y - swipeDownY
+                        swipeDownX = -1f
+                        swipeDownY = -1f
+                        if (kotlin.math.abs(dx) > dp(36f) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                            activePillPage = (activePillPage + 1) % 2
+                            pageSlideOffset = if (dx < 0f) -dp(22f) else dp(22f)
+                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                            invalidate()
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+
+
         // Tapping top header zone inside expanded island cleanly collapses it
         if (expanded && e.actionMasked == MotionEvent.ACTION_UP && !scrubbingTrack && e.y < dp(46f)) {
-            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply(); quickDockOpen = false
+            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 850L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
             requestLayout()
             invalidate()
             return true
@@ -2137,6 +2164,10 @@ class IslandView(ctx: Context) : View(ctx) {
         cfg = newCfg
         cachedFontKey = ""
         p.typeface = resolveActiveTypeface()
+        val nowSpringMs = android.os.SystemClock.uptimeMillis()
+        val springDt = if (lastSpringFrameMs == 0L) 0.016f else ((nowSpringMs - lastSpringFrameMs).coerceIn(1L, 48L) / 1000f)
+        lastSpringFrameMs = nowSpringMs
+        val smoothK = (1f - kotlin.math.exp(-22f * springDt)).coerceIn(0.08f, 0.65f)
         if (playing) {
             AudioSyncEngine.ensureRunning(context)
             if (AudioSyncEngine.isRealFftActive && bars.isNotEmpty()) {
@@ -3352,6 +3383,18 @@ class IslandView(ctx: Context) : View(ctx) {
             for (idx in 0 until multiCount) {
                 p.color = if (idx == (activePillPage % multiCount)) Color.WHITE else Color.argb(95, 255, 255, 255)
                 c.drawCircle(midX + (idx - 0.5f) * dp(7f), dotY, dp(1.7f), p)
+            }
+        }
+
+        // Unified 120Hz animation loop & post-settle WindowManager resize (prevents mid-morph clipping)
+        val isMorphing = (kotlin.math.abs(pageSlideOffset) > 0.4f)
+        if (isMorphing) {
+            wasAnimatingSlide = true
+            postInvalidateOnAnimation()
+        } else if (wasAnimatingSlide) {
+            wasAnimatingSlide = false
+            if (!expanded) {
+                post { SettleIslandService.instance?.refresh() }
             }
         }
 }

@@ -790,6 +790,7 @@ class SettleIslandService : NotificationListenerService() {
     fun refresh() {
         val latestCfg = Prefs.read(this)
         island?.let { v ->
+            isOverlayActive = true
             v.applyConfig(latestCfg)
             try {
                 val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager
