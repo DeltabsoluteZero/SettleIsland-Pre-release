@@ -260,7 +260,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var boldTypeface: Typeface = Typeface.DEFAULT_BOLD
 
     // Animation, jelly morph, double-tap ripple & touch state
-    private var k = 0f; private var expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 650L; private var big = false
+    private var k = 0f; private var expanded = false
     private var press = 0f; private var pop = 1f; private var scrub = -1f
     private var jellyX = 0f; private var jellyY = 0f
     private var rippleSide = 0; private var rippleAlpha = 0f
