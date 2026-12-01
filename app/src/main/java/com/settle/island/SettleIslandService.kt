@@ -72,9 +72,6 @@ class SettleIslandService : NotificationListenerService() {
         cfg = Prefs.read(this)
         val v = IslandView(this).apply {
             visibility = View.GONE
-            onWindowResize = {
-                try { if (isAttachedToWindow) wm.updateViewLayout(this, lp) } catch (_: Exception) {}
-            }
             onAction = { a ->
                 val c = ctl
                 if (a == "open") {

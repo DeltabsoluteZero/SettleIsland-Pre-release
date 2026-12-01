@@ -24,15 +24,14 @@ private class SpringInterp(private val zeta: Float = .72f, private val w0: Float
 }
 
 /**
- * The island. The overlay window only changes size when the state changes (never per frame);
- * the morph is drawn inside the window with a spring, which keeps it smooth and keeps touches accurate.
+ * The island. The overlay window resizes atomically via ViewRootImpl layout traversal
+ * when state changes, keeping the spring morph centered and touches accurate.
  */
 class IslandView(ctx: Context) : View(ctx) {
     var onAction: (String) -> Unit = {}
     var onSeek: (Long) -> Unit = {}
-    var onWindowResize: () -> Unit = {}
     var cfg: Prefs.Cfg = Prefs.read(ctx)
-        set(v) { field = v; requestLayout(); onWindowResize(); invalidate() }
+        set(v) { field = v; requestLayout(); invalidate() }
 
     private companion object {
         const val Z_BODY = 0
@@ -56,8 +55,8 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun hC() = dp(cfg.shape.ch)
     private fun wE() = min(dp(360f), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
     private fun hE() = dp(188f) + off()
-    private fun bodyW() = lerp(wC(), wE(), k)
-    private fun bodyH() = lerp(hC(), hE(), k)
+    private fun bodyW() = min(lerp(wC(), wE(), k), width.toFloat())
+    private fun bodyH() = min(lerp(hC(), hE(), k), height.toFloat())
     private fun bodyLeft() = (width - bodyW()) / 2f
 
     private var title = ""; private var artist = ""
@@ -71,6 +70,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var anim: ValueAnimator? = null; private var pressAnim: ValueAnimator? = null
     private var artAnim: ValueAnimator? = null; private var popAnim: ValueAnimator? = null
     @Volatile private var ext: FloatArray? = null
+    @Volatile private var extTime = 0L
     private val bars = FloatArray(4); private var bass = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
     private val clip = Path(); private val edge = Path(); private val icon = Path()
@@ -161,14 +161,18 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    /** FFT bytes from android.media.audiofx.Visualizer -> 4 bands (bass .. treble). */
+    /** FFT bytes from android.media.audiofx.Visualizer -> 4 bands (ignores silent/blocked OEM buffers). */
     fun feed(f: ByteArray) {
         val n = f.size / 2
         val bands = arrayOf(1..2, 3..6, 7..14, 15..40)
-        ext = FloatArray(4) { b ->
+        val out = FloatArray(4) { b ->
             var s = 0f; var c = 0
             for (i in bands[b]) if (i < n) { s += hypot(f[2 * i].toFloat(), f[2 * i + 1].toFloat()); c++ }
             if (c == 0) 0f else (s / c / 60f).coerceIn(0f, 1f)
+        }
+        if ((out.maxOrNull() ?: 0f) > 0.02f) {
+            ext = out
+            extTime = SystemClock.elapsedRealtime()
         }
     }
 
@@ -179,7 +183,6 @@ class IslandView(ctx: Context) : View(ctx) {
         if (e) {
             big = true
             requestLayout()
-            onWindowResize()
         }
         anim = ValueAnimator.ofFloat(k, if (e) 1f else 0f).apply {
             duration = 650; interpolator = SpringInterp()
@@ -191,7 +194,6 @@ class IslandView(ctx: Context) : View(ctx) {
                     if (!cancelled && !expanded) {
                         big = false
                         requestLayout()
-                        onWindowResize()
                     }
                 }
             })
@@ -402,6 +404,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val sh = cfg.shape; val w = bodyW(); val h = bodyH()
+        if (w <= 0f || h <= 0f) return
         val kc = k.coerceIn(0f, 1f); val acc = accent()
         val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
         val rad = lerp(dp(sh.cr), dp(36f), kc).coerceAtMost(min(w, h) / 2)
@@ -416,9 +419,11 @@ class IslandView(ctx: Context) : View(ctx) {
             artAngle = 0f
         }
 
+        val liveExt = if (nowMs - extTime < 400L) ext else null
         for (i in 0..3) {
-            val target = ext?.get(i) ?: if (playing) .3f + .3f * (.5f + .5f * sin(t * (3f + i * 1.7f) + i * 2f)) else .06f
-            bars[i] += (target - bars[i]) * (if (target > bars[i]) .55f else .14f)   // quick attack, slow release
+            val sim = if (playing) .28f + .62f * (.5f + .5f * sin(t * (3.4f + i * 1.8f) + i * 1.9f)) * (.65f + .35f * cos(t * 2.1f - i)) else .06f
+            val target = liveExt?.get(i) ?: sim
+            bars[i] += (target - bars[i]) * (if (target > bars[i]) .55f else .14f)
         }
         bass += ((bars[0] + bars[1]) / 2 - bass) * .3f
 
@@ -434,7 +439,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
             }
             "glass" -> {
-                p.color = Color.argb(195, 16, 18, 24)
+                p.color = Color.argb(205, 16, 18, 24)
                 c.drawPath(clip, p)
                 p.shader = LinearGradient(0f, 0f, 0f, h, Color.argb(46, 255, 255, 255), Color.argb(4, 255, 255, 255), Shader.TileMode.CLAMP)
                 c.drawPath(clip, p)
@@ -455,7 +460,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
         // border glow ring
         val glowBoost = if (cfg.bg == "neon") 1.45f else 1f
-        val glowAlpha = ((40 + bass * 215) * cfg.glow * glowBoost).toInt().coerceIn(0, 255)
+        val glowAlpha = ((45 + bass * 210) * cfg.glow * glowBoost).toInt().coerceIn(0, 255)
         if (glowAlpha > 2) {
             body(edge, dp(.85f), dp(.85f), w - dp(.85f), h - dp(.85f), rad)
             p.style = Paint.Style.STROKE
