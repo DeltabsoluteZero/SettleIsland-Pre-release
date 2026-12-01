@@ -1259,6 +1259,29 @@ class IslandView(ctx: Context) : View(ctx) {
     private var scrubFrac = -1f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        // Multi-pill horizontal swipe switcher (when not dragging island position or scrubbing track)
+        if (!cfg.dragMode && !scrubbingTrack) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    swipeDownX = e.x
+                    swipeDownY = e.y
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (swipeDownX >= 0f) {
+                        val dx = e.x - swipeDownX
+                        val dy = e.y - swipeDownY
+                        swipeDownX = -1f
+                        if (kotlin.math.abs(dx) > dp(34f) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.4f) {
+                            activePillPage = if (dx < 0f) (activePillPage + 1) % 2 else (activePillPage + 1) % 2
+                            pageSlideOffset = if (dx < 0f) -dp(18f) else dp(18f)
+                            invalidate()
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+
         // Dedicated music track scrubbing & tap-to-close handling
         if (expanded && (playing || demo)) {
             val barL = dp(18f)
@@ -2093,10 +2116,42 @@ class IslandView(ctx: Context) : View(ctx) {
         return cachedTypeface
     }
 
+    fun updateLyricLine(line: String) {
+        val clean = line.trim()
+        if (clean != liveLyricLine) {
+            liveLyricLine = clean
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun resolveAccentColor(): Int = when (cfg.accent.lowercase()) {
+        "violet", "purple" -> Color.parseColor("#C084FC")
+        "emerald", "green" -> Color.parseColor("#34D399")
+        "rose", "pink", "red" -> Color.parseColor("#FB7185")
+        "amber", "gold", "orange" -> Color.parseColor("#FBBF24")
+        "white" -> Color.WHITE
+        else -> Color.parseColor("#38BDF8")
+    }
+
     fun applyConfig(newCfg: Prefs.Cfg) {
         cfg = newCfg
         cachedFontKey = ""
         p.typeface = resolveActiveTypeface()
+        if (playing) {
+            AudioSyncEngine.ensureRunning(context)
+            if (AudioSyncEngine.isRealFftActive && bars.isNotEmpty()) {
+                val src = AudioSyncEngine.levels
+                for (i in bars.indices) {
+                    val srcIdx = (i * src.size) / bars.size
+                    bars[i] = src[srcIdx.coerceIn(0, src.size - 1)]
+                }
+            }
+        }
+        if (kotlin.math.abs(pageSlideOffset) > 0.5f) {
+            pageSlideOffset *= 0.72f
+        } else {
+            pageSlideOffset = 0f
+        }
         requestLayout()
         invalidate()
     }
@@ -3246,5 +3301,58 @@ class IslandView(ctx: Context) : View(ctx) {
         updateAndDrawParticles(c, dt)
         c.restore() // end burn-in translate
         if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
-    }
+    
+        // 1. Expanded 3D Dual-Orb Stage when visualizer is set to 3D Orbs
+        if (expanded && playing && cfg.viz.equals("orbs", ignoreCase = true)) {
+            draw3dOrbsVisualizer(c, width * 0.5f, height * 0.43f, width * 0.48f, dp(32f), resolveAccentColor())
+        }
+
+        // 2. Synced Lyric Ticker Ribbon in expanded player when lyrics are detected
+        if (expanded && playing && liveLyricLine.isNotEmpty()) {
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(215, 224, 242, 254)
+            p.textSize = dp(10.5f)
+            p.textAlign = Paint.Align.CENTER
+            val trimmed = if (liveLyricLine.length > 38) liveLyricLine.take(36) + "…" else liveLyricLine
+            c.drawText("♪ $trimmed", width * 0.5f, height * 0.36f, p)
+            p.textAlign = Paint.Align.LEFT
+        }
+
+        // 3. Nearby Device Radar Overlay on Island when scanning or device detected nearby
+        if (NearbyDeviceScanner.hasActiveBanner() && (activePillPage == 1 || !playing)) {
+            val topDev = NearbyDeviceScanner.devices.firstOrNull()
+            if (topDev != null) {
+                val padX = dp(12f)
+                val pillTop = if (expanded) height - dp(38f) else dp(4f)
+                val pillBot = if (expanded) height - dp(8f) else height - dp(4f)
+                p.style = Paint.Style.FILL
+                p.color = Color.argb(215, 12, 20, 36)
+                c.drawRoundRect(padX, pillTop, width - padX, pillBot, dp(16f), dp(16f), p)
+
+                // Radar dot
+                p.color = if (topDev.connected) Color.parseColor("#34D399") else Color.parseColor("#38BDF8")
+                c.drawCircle(padX + dp(12f), (pillTop + pillBot) * 0.5f, dp(4f), p)
+
+                // Device Name + Battery + Signal
+                p.color = Color.WHITE
+                p.textSize = dp(11f)
+                p.textAlign = Paint.Align.LEFT
+                val batStr = if (topDev.battery >= 0) " • ${topDev.battery}%" else ""
+                val statusStr = if (topDev.connected) "Connected" else "${topDev.rssi}dBm"
+                val label = "${topDev.name}$batStr ($statusStr)"
+                c.drawText(label.take(30), padX + dp(22f), (pillTop + pillBot) * 0.5f + dp(4f), p)
+            }
+        }
+
+        // 4. Multi-Pill Activity Page Dots when both Media and Nearby Radar/Live Activity are active
+        val multiCount = (if (playing) 1 else 0) + (if (NearbyDeviceScanner.hasActiveBanner()) 1 else 0)
+        if (multiCount > 1 && !expanded) {
+            val dotY = height - dp(3.5f)
+            val midX = width * 0.5f
+            for (idx in 0 until multiCount) {
+                p.color = if (idx == (activePillPage % multiCount)) Color.WHITE else Color.argb(95, 255, 255, 255)
+                c.drawCircle(midX + (idx - 0.5f) * dp(7f), dotY, dp(1.7f), p)
+            }
+        }
+}
 }

@@ -184,6 +184,7 @@ class MainActivity : AppCompatActivity() {
         }
         val testChips = ChipGroup(this).apply { isSingleLine = true }
         val triggers = listOf(
+            "Scan Nearby" to "scan",
             "Test Boom" to "boom",
             "Test OTP" to "otp",
             "Test Live App" to "live",
@@ -294,6 +295,65 @@ class MainActivity : AppCompatActivity() {
     // TAB 0: STUDIO (Presets, Surface, Album Sync Color, Fonts & Geometry)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderStudioTab(c: Prefs.Cfg) {
+        // ── INTERACTIVE LIVE STUDIO PREVIEW CARD ───────────────────────────
+        val previewCard = addM3Card("Live Island Preview", "Tap preview pill to test expand/collapse, font & glass tint")
+        var previewOpen = false
+        val previewPill = MaterialCardView(this).apply {
+            radius = dp(24).toFloat()
+            cardElevation = dp(2).toFloat()
+            strokeWidth = dp(1)
+            strokeColor = resolveAttrColor(com.google.android.material.R.attr.colorOutline)
+            setCardBackgroundColor(
+                if (c.bg == "glass" || c.bg == "frosted")
+                    resolveAttrColor(com.google.android.material.R.attr.colorSecondaryContainer)
+                else
+                    resolveAttrColor(com.google.android.material.R.attr.colorInverseSurface)
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val previewInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val previewTitle = TextView(this).apply {
+            text = "SettleIsland  •  ${c.bg.uppercase()}  •  ${c.viz.uppercase()}"
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+            setTextColor(
+                if (c.bg == "glass" || c.bg == "frosted")
+                    resolveAttrColor(com.google.android.material.R.attr.colorOnSecondaryContainer)
+                else
+                    resolveAttrColor(com.google.android.material.R.attr.colorInverseOnSurface)
+            )
+            typeface = when (c.font.lowercase()) {
+                "mono" -> android.graphics.Typeface.MONOSPACE
+                "serif" -> android.graphics.Typeface.SERIF
+                else -> android.graphics.Typeface.SANS_SERIF
+            }
+        }
+        val previewSub = TextView(this).apply {
+            text = "Blur ${c.glassBlurRadius}dp • Opacity ${c.glassOpacity}% • Accent: ${c.accent.uppercase()} • Tap to collapse"
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(
+                if (c.bg == "glass" || c.bg == "frosted")
+                    resolveAttrColor(com.google.android.material.R.attr.colorOnSecondaryContainer)
+                else
+                    resolveAttrColor(com.google.android.material.R.attr.colorInverseOnSurface)
+            )
+            visibility = View.GONE
+            setPadding(0, dp(4), 0, 0)
+        }
+        previewInner.addView(previewTitle)
+        previewInner.addView(previewSub)
+        previewPill.addView(previewInner)
+        previewPill.setOnClickListener {
+            previewOpen = !previewOpen
+            previewSub.visibility = if (previewOpen) View.VISIBLE else View.GONE
+        }
+        previewCard.addView(previewPill)
+
         // ── DEDICATED LIQUID GLASS ON/OFF CARD ─────────────────────────────
         val lgOn = (c.bg == "glass" || c.bg == "frosted")
         val lgCard = addM3Card("Liquid Glass", "Crystal-clear optical refraction, behind-window blur & curved bevel")
@@ -492,6 +552,16 @@ class MainActivity : AppCompatActivity() {
         }
 
         val geomCard = addM3Card("Position & Scale", "Align with your camera cutout and adjust pill size")
+        val autoCutoutBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Auto-Snap to Camera Cutout"
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+            setOnClickListener {
+                snapToCameraCutout()
+            }
+        }
+        geomCard.addView(autoCutoutBtn)
         addM3Switch(geomCard, "Drag-to-Position Mode", "Drag the island directly on screen", c.dragMode) { put("dragMode", it) }
         addM3Switch(geomCard, "Force Expanded Preview", "Keep island expanded while tuning layout", c.preview) { put("preview", it) }
         addM3Slider(geomCard, "Horizontal Offset (X)", c.x.toInt(), -220, 220, "px") { put("x", it.toFloat()) }
@@ -564,6 +634,52 @@ class MainActivity : AppCompatActivity() {
     // TAB 2: SMART HUB (Quick Dock, Live App Reader, System Pills, VIP & Blocklist)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderSmartHubTab(c: Prefs.Cfg) {
+        val nearbyCard = addM3Card("Nearby Device Radar", "Scan nearby Bluetooth/BLE earbuds, watches & controllers onto the island")
+        val foundList = NearbyDeviceScanner.devices
+        val nearbyStatus = TextView(this).apply {
+            text = when {
+                NearbyDeviceScanner.isScanning -> "Scanning nearby devices..."
+                foundList.isNotEmpty() -> foundList.joinToString("\n") { d ->
+                    val bat = if (d.battery >= 0) " • ${d.battery}%" else ""
+                    val tag = if (d.connected) "Connected" else "${d.rssi} dBm"
+                    "• ${d.name} (${d.kind})$bat — $tag"
+                }
+                else -> "No nearby devices scanned yet"
+            }
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(resolveAttrColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            setPadding(0, 0, 0, dp(10))
+        }
+        nearbyCard.addView(nearbyStatus)
+
+        val scanRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val scanNowBtn = MaterialButton(this).apply {
+            text = if (NearbyDeviceScanner.isScanning) "Scanning..." else "Scan Nearby Devices"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                if (!NearbyDeviceScanner.hasScanPermission(this@MainActivity)) {
+                    requestNearbyPermissions()
+                } else {
+                    NearbyDeviceScanner.startScan(this@MainActivity) {
+                        runOnUiThread { if (activeTab == 2) renderActiveTab() }
+                    }
+                    renderActiveTab()
+                }
+            }
+        }
+        val dismissRadarBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Dismiss Pill"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                NearbyDeviceScanner.dismissBanner()
+                syncOverlay()
+                renderActiveTab()
+            }
+        }
+        scanRow.addView(scanNowBtn)
+        scanRow.addView(dismissRadarBtn)
+        nearbyCard.addView(scanRow)
+
         val dockCard = addM3Card("Swappable Quick App Dock", "Tap any slot button to assign any app from your phone")
         addM3Switch(dockCard, "Enable Quick App Dock", "Show 4-slot quick launcher row on island", c.quickDockEnabled) { put("quickDockEnabled", it) }
 
@@ -645,6 +761,7 @@ class MainActivity : AppCompatActivity() {
         addM3Switch(mediaCard, "Per-App Profiles", "Adapt island behavior per active foreground app", c.perAppProfiles) { put("perAppProfiles", it) }
         addM3Switch(mediaCard, "Show Network Speed (KB/s)", "Show live data throughput badge when idle", c.showNetSpeed) { put("showNetSpeed", it) }
         addM3Switch(mediaCard, "Show FPS Pill", "Show real-time refresh rate / FPS readout", c.showFpsPill) { put("showFpsPill", it) }
+        addM3Switch(mediaCard, "Smart Game & Telemetry HUD", "Show compact FPS, temp & ping badge in landscape games", getSharedPreferences("island", Context.MODE_PRIVATE).getBoolean("gameHudMode", true)) { put("gameHudMode", it) }
         addM3Switch(mediaCard, "Battery & Charging Pill", "Animate charging status & battery percentage", c.showBattery) { put("showBattery", it) }
         addM3Switch(mediaCard, "Privacy Mic / Camera Dots", "Show indicator dots when mic or camera is active", c.privacyDots) { put("privacyDots", it) }
         addM3Switch(mediaCard, "Flashlight Pill", "Show active torch toggle on island", c.flashlightPill) { put("flashlightPill", it) }
@@ -883,11 +1000,18 @@ class MainActivity : AppCompatActivity() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
 
+                val (silentOk, silentMsg) = ShizukuGrantHelper.silentInstallApk(this@MainActivity, apkFile.absolutePath)
                 runOnUiThread {
                     isDownloadingUpdate = false
-                    updateStatusMsg = "Ready to install ($latestReleaseTag)"
-                    if (activeTab == 3) renderActiveTab()
-                    startActivity(installIntent)
+                    if (silentOk) {
+                        updateStatusMsg = silentMsg
+                        if (activeTab == 3) renderActiveTab()
+                        toast(silentMsg)
+                    } else {
+                        updateStatusMsg = "Ready to install ($latestReleaseTag)"
+                        if (activeTab == 3) renderActiveTab()
+                        startActivity(installIntent)
+                    }
                 }
             } catch (t: Throwable) {
                 runOnUiThread {
@@ -964,6 +1088,13 @@ class MainActivity : AppCompatActivity() {
         val enabledListeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
         addPermissionRow(permCard, "Notification & Media Access", enabledListeners.contains(packageName)) {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+
+        addPermissionRow(permCard, "Microphone (Audio Visualizer Sync)", AudioSyncEngine.hasMicPermission(this)) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 5101)
+        }
+        addPermissionRow(permCard, "Nearby Bluetooth Devices", NearbyDeviceScanner.hasScanPermission(this)) {
+            requestNearbyPermissions()
         }
 
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -1043,6 +1174,17 @@ class MainActivity : AppCompatActivity() {
     // NATIVE MATERIAL 3 COMPONENT BUILDERS & DIALOGS
     // ═══════════════════════════════════════════════════════════════════════
     private fun runTestTrigger(code: String) {
+        if (code == "scan") {
+            if (!NearbyDeviceScanner.hasScanPermission(this)) {
+                requestNearbyPermissions()
+                return
+            }
+            toast("Scanning nearby Bluetooth devices...")
+            NearbyDeviceScanner.startScan(this) {
+                runOnUiThread { if (activeTab == 2) renderActiveTab() }
+            }
+            return
+        }
         val svc = SettleIslandService.instance
         if (svc == null) {
             toast("Tap Start at the top first")
@@ -1367,6 +1509,46 @@ class MainActivity : AppCompatActivity() {
             onPicked(pkg, lbl)
         }
         dlg.show()
+    }
+
+
+    private fun requestNearbyPermissions() {
+        val perms = if (Build.VERSION.SDK_INT >= 31) {
+            arrayOf(
+                android.Manifest.permission.BLUETOOTH_CONNECT,
+                android.Manifest.permission.BLUETOOTH_SCAN
+            )
+        } else {
+            arrayOf(
+                android.Manifest.permission.BLUETOOTH,
+                android.Manifest.permission.ACCESS_FINE_LOCATION
+            )
+        }
+        requestPermissions(perms, 5102)
+    }
+
+    private fun snapToCameraCutout() {
+        val screenW = resources.displayMetrics.widthPixels
+        val density = resources.displayMetrics.density
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val cutout = window.decorView.rootWindowInsets?.displayCutout
+            val rect = cutout?.boundingRects?.firstOrNull()
+            if (rect != null && rect.width() > 0) {
+                val offsetX = (rect.centerX() - (screenW / 2)).toFloat()
+                val offsetY = (rect.top - dp(2)).coerceAtLeast(0).toFloat()
+                val splitGap = ((rect.width() / density) + 8f).coerceIn(0f, 48f)
+                put("x", offsetX)
+                put("y", offsetY)
+                put("gap", splitGap)
+                renderActiveTab()
+                toast("Snapped to camera cutout (X=${offsetX.toInt()}, Y=${offsetY.toInt()})")
+                return
+            }
+        }
+        put("x", 0f)
+        put("y", dp(6).toFloat())
+        renderActiveTab()
+        toast("Centered at top status bar (no cutout inset reported)")
     }
 
     private fun resolveAttrColor(attr: Int): Int {

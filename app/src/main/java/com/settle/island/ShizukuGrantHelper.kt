@@ -153,6 +153,11 @@ object ShizukuGrantHelper {
         if (Build.VERSION.SDK_INT >= 33) {
             cmds.add("pm grant $pkg android.permission.POST_NOTIFICATIONS")
         }
+        cmds.add("pm grant $pkg android.permission.RECORD_AUDIO")
+        if (Build.VERSION.SDK_INT >= 31) {
+            cmds.add("pm grant $pkg android.permission.BLUETOOTH_CONNECT")
+            cmds.add("pm grant $pkg android.permission.BLUETOOTH_SCAN")
+        }
         return cmds.joinToString("; ")
     }
 
@@ -170,4 +175,19 @@ object ShizukuGrantHelper {
             true to "Granted via $via (some optional flags skipped)"
         }
     }
+
+    fun silentInstallApk(ctx: Context, apkPath: String): Pair<Boolean, String> {
+        val mode = detectMode(ctx)
+        if (mode != PrivMode.SHIZUKU_READY && mode != PrivMode.ROOT_READY) {
+            return false to "Shizuku/Root not active"
+        }
+        val safePath = apkPath.replace("\"", "\\\"")
+        val (ok, out) = runPrivileged("pm install -r -d \"$safePath\"")
+        return if (ok || out.contains("Success", ignoreCase = true)) {
+            true to "Updated silently via ${if (mode == PrivMode.SHIZUKU_READY) "Shizuku" else "Root"}!"
+        } else {
+            false to (out.ifEmpty { "pm install failed" })
+        }
+    }
+
 }

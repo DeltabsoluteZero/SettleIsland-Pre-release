@@ -209,6 +209,8 @@ class SettleIslandService : NotificationListenerService() {
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
+        AudioSyncEngine.stop()
+        NearbyDeviceScanner.stopScan()
         instance = null
         cleanup()
     }
@@ -779,6 +781,10 @@ class SettleIslandService : NotificationListenerService() {
             island = null
             isOverlayActive = false
         } catch (_: Throwable) {}
+    }
+
+    fun forwardLyricLine(line: String) {
+        island?.updateLyricLine(line)
     }
 
     fun refresh() {
