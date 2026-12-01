@@ -1274,6 +1274,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun put(key: String, value: Any) {
+        when (k) {
+            "shape", "islandShape", "pillShape", "style" -> {
+                val sVal = v?.toString() ?: "pill"
+                getSharedPreferences("island", Context.MODE_PRIVATE).edit()
+                    .putString("shape", sVal)
+                    .putString("islandShape", sVal)
+                    .apply()
+            }
+            "radius", "cornerRadius", "roundness" -> {
+                val rVal = (v as? Number)?.toFloat() ?: v?.toString()?.toFloatOrNull() ?: 24f
+                getSharedPreferences("island", Context.MODE_PRIVATE).edit()
+                    .putFloat("radius", rVal)
+                    .putFloat("cornerRadius", rVal)
+                    .putInt("radiusInt", rVal.toInt())
+                    .apply()
+            }
+        }
         val ed = getSharedPreferences("island", Context.MODE_PRIVATE).edit()
         when (value) {
             is Boolean -> ed.putBoolean(key, value)

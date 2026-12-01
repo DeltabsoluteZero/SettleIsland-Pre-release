@@ -1269,6 +1269,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private var scrubbingTrack = false
     private var collapseCooldownUntil = 0L
+    private var lastPreviewPref = false
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
 
@@ -2096,6 +2097,60 @@ class IslandView(ctx: Context) : View(ctx) {
         "amber", "gold", "orange" -> Color.parseColor("#FBBF24")
         "white" -> Color.WHITE
         else -> Color.parseColor("#38BDF8")
+    }
+
+    fun isIslandExpanded(): Boolean = expanded
+
+    private fun resolveShapeMode(): String {
+        val sp = context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE)
+        val raw = sp.getString("shape", sp.getString("islandShape", ""))?.trim().orEmpty()
+        if (raw.isNotEmpty()) return raw.lowercase()
+        return try {
+            val f = cfg.javaClass.getDeclaredField("shape")
+            f.isAccessible = true
+            (f.get(cfg) as? String)?.lowercase() ?: "pill"
+        } catch (_: Throwable) {
+            "pill"
+        }
+    }
+
+    private fun resolveCornerRadiusPx(w: Float, h: Float): Float {
+        val maxR = minOf(w, h) * 0.5f
+        val sp = context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE)
+        val customDp = if (sp.contains("cornerRadius")) sp.getFloat("cornerRadius", -1f)
+                       else if (sp.contains("radius")) sp.getFloat("radius", -1f)
+                       else -1f
+        val shape = resolveShapeMode()
+        return when {
+            shape.contains("box") || shape.contains("rect") || shape.contains("sharp") -> dp(6f).coerceAtMost(maxR)
+            shape.contains("squircle") || shape.contains("rounded") -> dp(14f).coerceAtMost(maxR)
+            customDp >= 0f -> dp(customDp).coerceIn(dp(4f), maxR)
+            else -> maxR
+        }
+    }
+
+    private fun buildIslandShapePath(w: Float, h: Float): android.graphics.Path {
+        val path = android.graphics.Path()
+        val shape = resolveShapeMode()
+        val r = resolveCornerRadiusPx(w, h)
+
+        if (shape.contains("notch") || shape.contains("flat")) {
+            // Flat top edge flush with status bar, rounded bottom corners
+            val radii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            path.addRoundRect(0f, 0f, w, h, radii, android.graphics.Path.Direction.CW)
+        } else if (shape.contains("split") && !expanded && w > dp(90f)) {
+            // Dual split-pill framing center camera cutout
+            val gapPx = dp(cfg.gap.coerceAtLeast(18f)).coerceAtMost(w * 0.34f)
+            val leftW = ((w - gapPx) * 0.5f).coerceAtLeast(dp(24f))
+            val rightL = leftW + gapPx
+            val lr = minOf(leftW, h) * 0.5f
+            val rr = minOf(w - rightL, h) * 0.5f
+            path.addRoundRect(0f, 0f, leftW, h, lr, lr, android.graphics.Path.Direction.CW)
+            path.addRoundRect(rightL, 0f, w, h, rr, rr, android.graphics.Path.Direction.CW)
+        } else {
+            path.addRoundRect(0f, 0f, w, h, r, r, android.graphics.Path.Direction.CW)
+        }
+        return path
     }
 
     fun applyConfig(newCfg: Prefs.Cfg) {
@@ -3285,10 +3340,7 @@ class IslandView(ctx: Context) : View(ctx) {
         c.restore() // end burn-in translate
         if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     
-        val clipPath = android.graphics.Path().apply {
-            val r = minOf(width, height) * 0.5f
-            addRoundRect(0f, 0f, width.toFloat(), height.toFloat(), r, r, android.graphics.Path.Direction.CW)
-        }
+        val clipPath = buildIslandShapePath(width.toFloat(), height.toFloat())
         c.save()
         c.clipPath(clipPath)
         // 1. Expanded 3D Dual-Orb Stage when visualizer is set to 3D Orbs

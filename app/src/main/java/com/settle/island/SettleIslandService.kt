@@ -917,6 +917,15 @@ class SettleIslandService : NotificationListenerService() {
                             lp.blurBehindRadius = 0
                         }
                     }
+                    val isExpNow = v.isIslandExpanded()
+                    val dens = resources.displayMetrics.density
+                    val screenW = resources.displayMetrics.widthPixels
+                    if (isExpNow) {
+                        val targetExpW = (348f * dens).toInt().coerceAtMost(screenW - (16f * dens).toInt())
+                        val targetExpH = (168f * dens).toInt()
+                        if (lp.width < targetExpW) lp.width = targetExpW
+                        if (lp.height < targetExpH) lp.height = targetExpH
+                    }
                     wm.updateViewLayout(v, lp)
                 }
             } catch (_: Throwable) {}
