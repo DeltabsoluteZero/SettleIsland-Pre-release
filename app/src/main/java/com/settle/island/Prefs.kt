@@ -93,7 +93,9 @@ object Prefs {
         val readAllApps: Boolean = true,
         val watchedAppsRaw: String = "amd, scene, devcheck, cpu, monitor, download",
         val quickDockEnabled: Boolean = true,
-        val swipeVolume: Boolean = true
+        val swipeVolume: Boolean = true,
+        val dockPackagesRaw: String = "|||com.android.settings",
+        val dockLabelsRaw: String = "CAM|MUSIC|WEB|GEAR"
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -198,7 +200,9 @@ object Prefs {
             readAllApps = s.getBoolean("readAllApps", true),
             watchedAppsRaw = s.getString("watchedAppsRaw", "amd, scene, devcheck, cpu, monitor, download") ?: "",
             quickDockEnabled = s.getBoolean("quickDockEnabled", true),
-            swipeVolume = s.getBoolean("swipeVolume", true)
+            swipeVolume = s.getBoolean("swipeVolume", true),
+            dockPackagesRaw = s.getString("dockPackagesRaw", "|||com.android.settings") ?: "|||com.android.settings",
+            dockLabelsRaw = s.getString("dockLabelsRaw", "CAM|MUSIC|WEB|GEAR") ?: "CAM|MUSIC|WEB|GEAR"
         )
     }
 

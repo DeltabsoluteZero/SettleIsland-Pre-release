@@ -2115,7 +2115,8 @@ class IslandView(ctx: Context) : View(ctx) {
         // Quick App Dock (4 one-tap app slots on double-tap)
         if (quickDockOpen && cfg.quickDockEnabled) {
             applyTextShadow(true)
-            val labels = listOf("CAM", "MUSIC", "WEB", "GEAR")
+            val rawLbls = cfg.dockLabelsRaw.split("|")
+            val labels = List(4) { i -> rawLbls.getOrNull(i)?.takeIf { it.isNotBlank() }?.take(6)?.uppercase() ?: listOf("CAM", "MUSIC", "WEB", "GEAR")[i] }
             val slotW = (w - dp(24f)) / 4f
             for (idx in 0 until 4) {
                 val sx = dp(12f) + idx * slotW
