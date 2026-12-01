@@ -1,7 +1,6 @@
 package com.settle.island
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
@@ -14,147 +13,181 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
-import kotlin.math.roundToInt
 
+/** Reads active audio output device, Bluetooth codec, L/R earbud battery, volume, and phone battery. */
 object DeviceTelemetry {
     data class AudioRoute(
         val name: String,
-        val kind: String,
+        val kind: String,        // "bt", "wired", "usb", "speaker"
         val volumePct: Int,
-        val codec: String = "",
-        val btBatteryPct: Int = -1
+        val codec: String = "",  // e.g. "LDAC", "aptX HD", "AAC", "SBC"
+        val btBatteryPct: Int = -1,
+        val leftBatPct: Int = -1,
+        val rightBatPct: Int = -1,
+        val caseBatPct: Int = -1
     )
 
-    @Volatile
-    private var a2dpProxy: BluetoothProfile? = null
-    @Volatile
-    private var proxyRequested = false
-
-    @SuppressLint("MissingPermission")
-    private fun queryA2dpCodec(c: Context): String {
-        if (Build.VERSION.SDK_INT < 29) return ""
-        try {
-            val bm = c.getSystemService(BluetoothManager::class.java) ?: return ""
-            val adapter: BluetoothAdapter = bm.adapter ?: return ""
-            if (!adapter.isEnabled) return ""
-            if (Build.VERSION.SDK_INT >= 31 &&
-                c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-            ) {
-                return ""
-            }
-            val proxy = a2dpProxy
-            if (proxy == null) {
-                if (!proxyRequested) {
-                    proxyRequested = true
-                    adapter.getProfileProxy(c.applicationContext, object : BluetoothProfile.ServiceListener {
-                        override fun onServiceConnected(profile: Int, p: BluetoothProfile?) {
-                            if (profile == BluetoothProfile.A2DP) a2dpProxy = p
-                        }
-                        override fun onServiceDisconnected(profile: Int) {
-                            if (profile == BluetoothProfile.A2DP) {
-                                a2dpProxy = null
-                                proxyRequested = false
-                            }
-                        }
-                    }, BluetoothProfile.A2DP)
-                }
-                return ""
-            }
-            val getCodecStatus = proxy.javaClass.getMethod("getCodecStatus", BluetoothDevice::class.java)
-            val status = getCodecStatus.invoke(proxy, null) ?: return ""
-            val codecConfig = status.javaClass.getMethod("getCodecConfig").invoke(status) ?: return ""
-            val codecType = (codecConfig.javaClass.getMethod("getCodecType").invoke(codecConfig) as? Int) ?: -1
-            return when (codecType) {
-                0 -> "SBC"
-                1 -> "AAC"
-                2 -> "aptX"
-                3 -> "aptX HD"
-                4 -> "LDAC"
-                5 -> "LC3"
-                6 -> "Opus"
-                else -> ""
-            }
-        } catch (_: Throwable) {
-            return ""
-        }
-    }
-
-    private fun queryBtBatteryLevel(dev: BluetoothDevice): Int {
-        return try {
-            val lvl = (dev.javaClass.getMethod("getBatteryLevel").invoke(dev) as? Int) ?: -1
-            if (lvl in 0..100) lvl else -1
-        } catch (_: Throwable) {
-            -1
-        }
-    }
-
-    @SuppressLint("MissingPermission")
     fun currentRoute(c: Context): AudioRoute {
         val am = c.getSystemService(AudioManager::class.java)
         val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val volPct = ((cur * 100f) / max).roundToInt().coerceIn(0, 100)
+        val pct = ((cur * 100f) / max).toInt().coerceIn(0, 100)
 
-        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        val btDev = outputs.firstOrNull {
+        val devs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val bt = devs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                 it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                 it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
                 it.type == AudioDeviceInfo.TYPE_HEARING_AID
         }
-        if (btDev != null) {
-            var devName = btDev.productName?.toString()?.trim().orEmpty()
-            var btBat = -1
-            try {
-                val canBt = Build.VERSION.SDK_INT < 31 ||
-                    c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-                if (canBt) {
-                    val bm = c.getSystemService(BluetoothManager::class.java)
-                    val bonded = bm?.adapter?.bondedDevices
-                    val connected = bonded?.firstOrNull { d ->
-                        try {
-                            (d.javaClass.getMethod("isConnected").invoke(d) as? Boolean) == true
-                        } catch (_: Throwable) {
-                            false
-                        }
+        val wired = devs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+        }
+        val usb = devs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+        }
+
+        val canReadBt = Build.VERSION.SDK_INT < 31 ||
+            c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+        return when {
+            bt != null -> {
+                val (codec, bat, lBat, rBat, cBat) = if (canReadBt) readBtExtras(c) else BtExtras("", -1, -1, -1, -1)
+                AudioRoute(
+                    name = bt.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Bluetooth",
+                    kind = "bt",
+                    volumePct = pct,
+                    codec = codec,
+                    btBatteryPct = bat,
+                    leftBatPct = lBat,
+                    rightBatPct = rBat,
+                    caseBatPct = cBat
+                )
+            }
+            wired != null -> AudioRoute(
+                name = wired.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Headphones",
+                kind = "wired",
+                volumePct = pct
+            )
+            usb != null -> AudioRoute(
+                name = usb.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB Audio",
+                kind = "usb",
+                volumePct = pct
+            )
+            else -> AudioRoute(name = "Phone Speaker", kind = "speaker", volumePct = pct)
+        }
+    }
+
+    private data class BtExtras(
+        val codec: String,
+        val mainBat: Int,
+        val leftBat: Int,
+        val rightBat: Int,
+        val caseBat: Int
+    )
+
+    @Suppress("MissingPermission")
+    private fun readBtExtras(c: Context): BtExtras {
+        return try {
+            val bm = c.getSystemService(BluetoothManager::class.java)
+            val adapter: BluetoothAdapter = bm?.adapter ?: return BtExtras("", -1, -1, -1, -1)
+            val connectedDevices: List<BluetoothDevice> = try {
+                bm.getConnectedDevices(BluetoothProfile.A2DP)
+                    .ifEmpty { bm.getConnectedDevices(BluetoothProfile.HEADSET) }
+                    .ifEmpty { adapter.bondedDevices?.filter { isDeviceConnected(it) } ?: emptyList() }
+            } catch (_: Throwable) {
+                adapter.bondedDevices?.filter { isDeviceConnected(it) } ?: emptyList()
+            }
+
+            val dev = connectedDevices.firstOrNull() ?: return BtExtras("", -1, -1, -1, -1)
+
+            // Standard single battery level
+            val mainBat = try {
+                val raw = dev.javaClass.getMethod("getBatteryLevel").invoke(dev) as? Int ?: -1
+                if (raw in 0..100) raw else -1
+            } catch (_: Throwable) { -1 }
+
+            // Untethered TWS Left / Right / Case battery via BluetoothDevice.getMetadata(int)
+            var leftBat = -1
+            var rightBat = -1
+            var caseBat = -1
+            if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    val getMeta = dev.javaClass.getMethod("getMetadata", Int::class.javaPrimitiveType)
+                    fun readMetaInt(key: Int): Int {
+                        val bytes = getMeta.invoke(dev, key) as? ByteArray ?: return -1
+                        val str = String(bytes, Charsets.UTF_8).trim().removeSuffix("%")
+                        return str.toIntOrNull()?.takeIf { it in 0..100 } ?: -1
                     }
-                    if (connected != null) {
-                        if (devName.isEmpty() || devName.equals(Build.MODEL, ignoreCase = true)) {
-                            if (!connected.name.isNullOrBlank()) devName = connected.name
+                    // Android BluetoothDevice constants: 10 = LEFT, 11 = RIGHT, 12 = CASE
+                    leftBat = readMetaInt(10)
+                    rightBat = readMetaInt(11)
+                    caseBat = readMetaInt(12)
+                } catch (_: Throwable) {}
+            }
+
+            val codecName = readA2dpCodec(c, adapter, dev)
+            BtExtras(codecName, mainBat, leftBat, rightBat, caseBat)
+        } catch (_: Throwable) {
+            BtExtras("", -1, -1, -1, -1)
+        }
+    }
+
+    private fun isDeviceConnected(dev: BluetoothDevice): Boolean {
+        return try {
+            dev.javaClass.getMethod("isConnected").invoke(dev) as? Boolean ?: false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @Suppress("MissingPermission")
+    private fun readA2dpCodec(c: Context, adapter: BluetoothAdapter, dev: BluetoothDevice): String {
+        var result = ""
+        try {
+            adapter.getProfileProxy(c, object : BluetoothProfile.ServiceListener {
+                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
+                    try {
+                        if (proxy != null) {
+                            val status = proxy.javaClass.getMethod("getCodecStatus", BluetoothDevice::class.java).invoke(proxy, dev)
+                            val cfg = status?.javaClass?.getMethod("getCodecConfig")?.invoke(status)
+                            val type = cfg?.javaClass?.getMethod("getCodecType")?.invoke(cfg) as? Int ?: -1
+                            cachedCodec = mapCodecType(type)
+                            cachedCodecDev = dev.address
                         }
-                        btBat = queryBtBatteryLevel(connected)
-                    }
+                    } catch (_: Throwable) {}
+                    try { adapter.closeProfileProxy(profile, proxy) } catch (_: Throwable) {}
                 }
-            } catch (_: Throwable) {}
-            val codec = queryA2dpCodec(c)
-            return AudioRoute(devName.ifEmpty { "Bluetooth" }, "bt", volPct, codec, btBat)
-        }
+                override fun onServiceDisconnected(profile: Int) {}
+            }, BluetoothProfile.A2DP)
+            if (cachedCodecDev == dev.address) result = cachedCodec
+        } catch (_: Throwable) {}
+        return result
+    }
 
-        val usbDev = outputs.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
-        }
-        if (usbDev != null) {
-            val n = usbDev.productName?.toString()?.trim().orEmpty()
-            return AudioRoute(n.ifEmpty { "USB Audio" }, "usb", volPct)
-        }
+    @Volatile private var cachedCodec: String = ""
+    @Volatile private var cachedCodecDev: String = ""
 
-        val wiredDev = outputs.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-        }
-        if (wiredDev != null) {
-            return AudioRoute("Headphones", "wired", volPct)
-        }
-
-        return AudioRoute("Speaker", "speaker", volPct)
+    private fun mapCodecType(type: Int): String = when (type) {
+        0 -> "SBC"
+        1 -> "AAC"
+        2 -> "aptX"
+        3 -> "aptX HD"
+        4 -> "LDAC"
+        5 -> "LC3"
+        6 -> "Opus"
+        else -> ""
     }
 
     fun batteryInfo(c: Context): Pair<Int, Boolean> {
-        val intent = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else 100
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-        return pct to charging
+        val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val lvl = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val sc = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val st = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val pct = if (lvl >= 0 && sc > 0) ((lvl * 100f) / sc).toInt().coerceIn(0, 100) else 100
+        val chg = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+        return pct to chg
     }
 }

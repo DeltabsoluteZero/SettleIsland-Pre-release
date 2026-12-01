@@ -31,10 +31,10 @@ private class SpringInterp(private val zeta: Float = .72f, private val w0: Float
 
 /**
  * The island. Features:
+ * - Clean vector icons (zero emojis on the island)
+ * - Left / Right TWS earbud battery detection (L:85% R:90%)
  * - Notification particle burst system (Sparks / Stars / Confetti)
  * - Per-sender custom text tags & accent colors when someone texts you
- * - Left-to-bottom-right diagonal moving gradient color + toggleable album cover art
- * - Fluid liquid metaball split secondary bubble & orbiting border-beam comet
  */
 class IslandView(ctx: Context) : View(ctx) {
     var onAction: (String) -> Unit = {}
@@ -138,9 +138,10 @@ class IslandView(ctx: Context) : View(ctx) {
     private var lyricsDrawerOpen = false
     private var liveLyricLine = ""
 
-    // Device, FPS, Network & Privacy telemetry
+    // Device, TWS L/R Earbuds, FPS, Network & Privacy telemetry
     private var deviceName = "Speaker"; private var deviceKind = "speaker"; private var deviceCodec = ""
     private var btDeviceBat = -1
+    private var leftBatPct = -1; private var rightBatPct = -1; private var caseBatPct = -1
     private var volumePct = 80; private var batteryPct = 100; private var charging = false
     private var currentFps = 60
     private var fpsFrames = 0; private var fpsWindowStart = 0L; private var fpsRunning = false
@@ -522,7 +523,6 @@ class IslandView(ctx: Context) : View(ctx) {
                     c.restore()
                 }
                 else -> {
-                    // Glowing spark orb
                     c.drawCircle(pt.x, pt.y, pt.size * (0.5f + 0.5f * frac), p)
                 }
             }
@@ -535,6 +535,9 @@ class IslandView(ctx: Context) : View(ctx) {
         deviceKind = route.kind
         deviceCodec = route.codec
         btDeviceBat = route.btBatteryPct
+        leftBatPct = route.leftBatPct
+        rightBatPct = route.rightBatPct
+        caseBatPct = route.caseBatPct
         if (!volDrag) volumePct = route.volumePct
         batteryPct = bat.first
         charging = bat.second
@@ -1270,6 +1273,26 @@ class IslandView(ctx: Context) : View(ctx) {
         icon.close(); c.drawPath(icon, p)
     }
 
+    private fun drawBoltIcon(c: Canvas, cx: Float, cy: Float, r: Float) {
+        p.style = Paint.Style.FILL
+        icon.reset()
+        icon.moveTo(cx + r * 0.15f, cy - r)
+        icon.lineTo(cx - r * 0.65f, cy + r * 0.08f)
+        icon.lineTo(cx - r * 0.05f, cy + r * 0.08f)
+        icon.lineTo(cx - r * 0.18f, cy + r)
+        icon.lineTo(cx + r * 0.65f, cy - r * 0.08f)
+        icon.lineTo(cx + r * 0.05f, cy - r * 0.08f)
+        icon.close()
+        c.drawPath(icon, p)
+    }
+
+    private fun drawMusicNoteIcon(c: Canvas, cx: Float, cy: Float, r: Float) {
+        p.style = Paint.Style.FILL
+        c.drawCircle(cx - r * 0.35f, cy + r * 0.55f, r * 0.32f, p)
+        c.drawRect(cx - r * 0.12f, cy - r * 0.7f, cx + r * 0.08f, cy + r * 0.55f, p)
+        c.drawRect(cx - r * 0.12f, cy - r * 0.7f, cx + r * 0.52f, cy - r * 0.45f, p)
+    }
+
     /** Rounded body; "attached" shapes (notch, waterdrop) are flat on top so they hang off the screen edge. */
     private fun body(out: Path, l: Float, t: Float, r: Float, b: Float, rad: Float) {
         val tr = if (cfg.shape.attached) 0f else rad
@@ -1396,6 +1419,21 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
         p.style = Paint.Style.FILL
+    }
+
+    /** Formats clean text-only L/R earbud battery info with zero emojis. */
+    private fun formatBtBatteryText(): String {
+        val hasL = leftBatPct in 0..100
+        val hasR = rightBatPct in 0..100
+        val hasC = caseBatPct in 0..100
+        return when {
+            hasL && hasR && hasC -> "L:$leftBatPct% R:$rightBatPct% C:$caseBatPct%"
+            hasL && hasR -> "L:$leftBatPct% R:$rightBatPct%"
+            hasL -> "L:$leftBatPct%"
+            hasR -> "R:$rightBatPct%"
+            btDeviceBat in 0..100 -> "$btDeviceBat%"
+            else -> ""
+        }
     }
 
     /** Fluid liquid-gooey metaball bridge + detached circular secondary bubble. */
@@ -1804,15 +1842,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRect(cx - r, cy, cx + r, cy + r * 0.6f, p)
                 c.drawCircle(cx, cy + r * 0.85f, r * 0.25f, p)
             } else {
-                icon.reset()
-                icon.moveTo(cx + r * 0.15f, cy - r * 1.15f)
-                icon.lineTo(cx - r * 0.75f, cy + r * 0.1f)
-                icon.lineTo(cx - r * 0.05f, cy + r * 0.1f)
-                icon.lineTo(cx - r * 0.2f, cy + r * 1.15f)
-                icon.lineTo(cx + r * 0.75f, cy - r * 0.1f)
-                icon.lineTo(cx + r * 0.05f, cy - r * 0.1f)
-                icon.close()
-                c.drawPath(icon, p)
+                drawBoltIcon(c, cx, cy, r * 1.15f)
             }
 
             val tx = ax + s + dp(12f)
@@ -2051,7 +2081,7 @@ class IslandView(ctx: Context) : View(ctx) {
             return
         }
 
-        // ---- TITLE (MARQUEE) + ARTIST + DEVICE/CODEC/BT-BATTERY/FPS/NET BADGE ---------------
+        // ---- TITLE (MARQUEE) + ARTIST + DEVICE/CODEC/L-R-BUDS/FPS/NET BADGE -----------------
         val tx = contentStartX
         applyTextShadow(true)
 
@@ -2160,8 +2190,9 @@ class IslandView(ctx: Context) : View(ctx) {
                 val rightLimit = w - dp(16f)
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
 
-                val batTxt = if (cfg.showBattery) "${if (charging) "⚡" else ""}$batteryPct%" else ""
-                val batW = if (batTxt.isNotEmpty()) p.measureText(batTxt) + dp(8f) else 0f
+                val batTxt = if (cfg.showBattery) "$batteryPct%" else ""
+                val boltW = if (cfg.showBattery && charging) dp(8f) else 0f
+                val batW = if (batTxt.isNotEmpty()) boltW + p.measureText(batTxt) + dp(8f) else 0f
 
                 val fpsTxt = if (cfg.showFpsPill) "$currentFps FPS" else ""
                 val fpsW = if (fpsTxt.isNotEmpty()) p.measureText(fpsTxt) + dp(8f) else 0f
@@ -2172,7 +2203,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 var bx = tx
                 if (cfg.showDeviceBadge) {
                     val codecPart = if (deviceKind == "bt" && deviceCodec.isNotEmpty()) " • $deviceCodec" else ""
-                    val btBatPart = if (deviceKind == "bt" && btDeviceBat in 0..100) " • 🎧$btDeviceBat%" else ""
+                    val btBatStr = if (deviceKind == "bt") formatBtBatteryText() else ""
+                    val btBatPart = if (btBatStr.isNotEmpty()) " • $btBatStr" else ""
                     val volSuffix = "$codecPart$btBatPart • $volumePct%"
                     val fixedDevW = dp(13f) + p.measureText(volSuffix) + dp(8f)
                     val availForName = max(0f, rightLimit - bx - batW - fpsW - netW - fixedDevW)
@@ -2195,6 +2227,11 @@ class IslandView(ctx: Context) : View(ctx) {
                     bx += fpsW
                 }
                 if (cfg.showBattery && bx + batW - dp(8f) <= rightLimit) {
+                    if (charging) {
+                        p.color = Color.argb((aa * 235).toInt(), 61, 220, 151)
+                        drawBoltIcon(c, bx + dp(3f), badgeY - dp(3.5f), dp(4f))
+                        bx += boltW
+                    }
                     p.color = Color.argb((aa * 185).toInt(), 255, 255, 255)
                     c.drawText(batTxt, bx, badgeY, p)
                 }
@@ -2225,15 +2262,15 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.color = Color.argb((al * 0.14f).toInt(), 255, 255, 255)
                 c.drawRoundRect(bx0, py - dp(14f), bx1, py + dp(20f), dp(12f), dp(12f), p)
                 applyTextShadow(true)
-                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.argb(al, 255, 255, 255)
-                p.textAlign = Paint.Align.CENTER
                 val infoLine = when {
-                    liveLyricLine.isNotBlank() -> "♪ $liveLyricLine"
+                    liveLyricLine.isNotBlank() -> liveLyricLine
                     albumName.isNotBlank() -> "Album: $albumName • ${playerAppName.ifEmpty { "Media" }}"
                     else -> "Playing on ${playerAppName.ifEmpty { "Media Player" }} • ${fmt(pos())} / ${fmt(duration)}"
                 }
-                c.drawText(fitText(infoLine, bx1 - bx0 - dp(16f)), w / 2f, py + dp(6f), p)
-                p.textAlign = Paint.Align.LEFT
+                p.color = Color.argb(al, Color.red(acc), Color.green(acc), Color.blue(acc))
+                drawMusicNoteIcon(c, bx0 + dp(14f), py + dp(2f), dp(5.5f))
+                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.argb(al, 255, 255, 255)
+                c.drawText(fitText(infoLine, bx1 - bx0 - dp(32f)), bx0 + dp(24f), py + dp(6f), p)
                 applyTextShadow(false)
             } else {
                 val ps = if (scrub >= 0f) (scrub * duration).toLong() else pos()
