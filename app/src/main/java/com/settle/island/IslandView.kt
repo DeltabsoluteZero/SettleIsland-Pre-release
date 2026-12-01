@@ -1266,328 +1266,273 @@ class IslandView(ctx: Context) : View(ctx) {
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
 
-    override fun onTouchEvent(e: MotionEvent): Boolean {
-        // Smarter Music Output Switcher & Active Call Mute button hitboxes in expanded mode
-        if (expanded && !cfg.dragMode && e.actionMasked == MotionEvent.ACTION_UP) {
-            val liveAct = LiveActivityHub.getPrimaryLiveActivity()
-            if (liveAct?.kind == LiveActivityHub.ActivityKind.CALL && e.y in (height * 0.55f)..height.toFloat()) {
-                SettleIslandService.instance?.toggleCallMute()
-                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                return true
-            }
-            if (playing && e.x > (width - dp(92f)) && e.y in dp(10f)..dp(36f)) {
-                SettleIslandService.instance?.cycleAudioOutput()
-                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                return true
-            }
-        }
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        val w = width.toFloat()
+        val h = height.toFloat()
 
-        // Unified gesture coordinator (prevents touch lockups, Play/Pause blocking, and bounce re-open)
-        val nowTouch = android.os.SystemClock.uptimeMillis()
-        if (e.actionMasked == MotionEvent.ACTION_CANCEL) {
+        // Reset all transient gesture & seekbar states immediately on finger lift/cancel
+        fun resetTouchState() {
             scrubbingTrack = false
             scrubFrac = -1f
             swipeDownX = -1f
             swipeDownY = -1f
+            isSwipingCarousel = false
+            scrubbingTrack = false; scrubFrac = -1f
         }
 
-        // 1. Cooldown shield after user collapses island so release events cannot re-open it
-        if (!expanded && nowTouch < collapseCooldownUntil) {
-            if (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_UP) {
-                return true
+        if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            resetTouchState()
+            invalidate()
+            return false
+        }
+
+        // 0. Reject ghost touches outside the actual drawn pill bounds
+        val padMargin = dp(4f)
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (ev.x < -padMargin || ev.x > w + padMargin || ev.y < -padMargin || ev.y > h + padMargin) {
+                return false
             }
         }
 
-        
-
-        // 3. Horizontal multi-pill swipe (when not dragging island position or scrubbing track)
-        if (!cfg.dragMode) {
-            when (e.actionMasked) {
+        // 1. Drag-to-Position Mode (moves the island X/Y offset when enabled in Studio)
+        if (cfg.dragMode) {
+            when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    swipeDownX = e.x
-                    swipeDownY = e.y
+                    swipeDownX = ev.rawX
+                    swipeDownY = ev.rawY
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (swipeDownX >= 0f) {
+                        val dx = ev.rawX - swipeDownX
+                        val dy = ev.rawY - swipeDownY
+                        swipeDownX = ev.rawX
+                        swipeDownY = ev.rawY
+                        val sp = context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE)
+                        val nx = (sp.getFloat("x", cfg.x) + dx).coerceIn(-350f, 350f)
+                        val ny = (sp.getFloat("y", cfg.y) + dy).coerceIn(0f, 400f)
+                        sp.edit().putFloat("x", nx).putFloat("y", ny).apply()
+                        SettleIslandService.instance?.refresh()
+                    }
+                    return true
                 }
                 MotionEvent.ACTION_UP -> {
+                    resetTouchState()
+                    return true
+                }
+            }
+        }
+
+        // 2. Active Seekbar Scrubbing (locked exclusively to the narrow seekbar strip)
+        if (scrubbingTrack) {
+            val barL = dp(20f)
+            val barR = (w - dp(20f)).coerceAtLeast(barL + 1f)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    scrubFrac = ((ev.x - barL) / (barR - barL)).coerceIn(0f, 1f)
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val finalFrac = scrubFrac
+                    resetTouchState()
+                    if (finalFrac >= 0f) {
+                        SettleIslandService.instance?.seekToFraction(finalFrac)
+                    }
+                    invalidate()
+                    return true
+                }
+            }
+        }
+
+        // 3. COMPACT MODE: Tap to expand, Swipe Left/Right to switch cards, Swipe Up to dismiss
+        if (!expanded) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    swipeDownX = ev.x
+                    swipeDownY = ev.y
+                    isSwipingCarousel = false
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
                     if (swipeDownX >= 0f) {
-                        val dx = e.x - swipeDownX
-                        val dy = e.y - swipeDownY
-                        swipeDownX = -1f
-                        swipeDownY = -1f
-                        if (kotlin.math.abs(dx) > dp(36f) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
-                            val dir = if (dx < 0f) 1 else -1
-                            if (playing && LiveActivityHub.activeSessions.size > 1) {
-                                SettleIslandService.instance?.switchMediaSession(dir)
-                            } else {
-                                activePillPage = (activePillPage + 1) % 2
+                        val dx = ev.x - swipeDownX
+                        val dy = ev.y - swipeDownY
+                        if (!isSwipingCarousel && (kotlin.math.abs(dx) > dp(10f) || dy < -dp(12f))) {
+                            isSwipingCarousel = true
+                        }
+                        if (isSwipingCarousel) {
+                            if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+                                carouselDragX = (dx * 0.78f).coerceIn(-w * 0.65f, w * 0.65f)
+                                dismissDragY = 0f
+                            } else if (dy < 0f) {
+                                dismissDragY = (dy * 0.85f).coerceIn(-h * 1.1f, 0f)
+                                carouselDragX = 0f
                             }
-                            pageSlideOffset = if (dx < 0f) -dp(22f) else dp(22f)
-                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                             invalidate()
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val startX = swipeDownX
+                    val startY = swipeDownY
+                    val dx = if (startX >= 0f) ev.x - startX else 0f
+                    val dy = if (startY >= 0f) ev.y - startY else 0f
+                    resetTouchState()
+
+                    // A. Swipe up dismisses Notification / Clock / Alert card
+                    if (dy < -dp(24f) && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.25f) {
+                        val cards = LiveActivityHub.getSwipeableCards()
+                        if (cards.isNotEmpty()) {
+                            val idx = if (playing) (activePillPage - 1).coerceAtLeast(0) else activePillPage
+                            pendingDismissCard = cards[idx % cards.size]
+                            dismissAnimY = -dp(8f)
+                            carouselDragX = 0f
+                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            postInvalidateOnAnimation()
                             return true
                         }
                     }
-                }
-            }
-        }
 
-
-        // Tapping top header zone inside expanded island cleanly collapses it
-        if (expanded && e.actionMasked == MotionEvent.ACTION_UP && !scrubbingTrack && e.y < dp(46f)) {
-            expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 120L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
-            invalidate(); return true
-            requestLayout()
-            invalidate()
-            return true
-        }
-
-        if (cfg.dragMode) {
-            scaleDetector.onTouchEvent(e)
-            val dens = resources.displayMetrics.density
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    dragStartRawX = e.rawX
-                    dragStartRawY = e.rawY
-                    dragStartCfgX = cfg.x
-                    dragStartCfgY = cfg.y
-                    pressTo(1f)
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!scaleDetector.isInProgress) {
-                        val nx = (dragStartCfgX + (e.rawX - dragStartRawX) / dens).coerceIn(-200f, 200f)
-                        val ny = (dragStartCfgY + (e.rawY - dragStartRawY) / dens).coerceIn(0f, 80f)
-                        onDragPosition(nx, ny)
+                    // B. Swipe left/right cycles Music <-> Notifications <-> Clock <-> Nav
+                    val totalSlots = (if (playing) LiveActivityHub.activeSessions.size.coerceAtLeast(1) else 0) +
+                        LiveActivityHub.getSwipeableCards().size
+                    if (kotlin.math.abs(dx) > dp(26f) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f && totalSlots > 1) {
+                        val dir = if (dx < 0f) 1 else -1
+                        if (playing && LiveActivityHub.activeSessions.size > 1 && activePillPage == 0) {
+                            SettleIslandService.instance?.switchMediaSession(dir)
+                        } else {
+                            activePillPage = (activePillPage + dir + totalSlots) % totalSlots
+                        }
+                        carouselAnimX = if (dx < 0f) w * 0.42f else -w * 0.42f
+                        carouselDragX = 0f
+                        dismissDragY = 0f
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        postInvalidateOnAnimation()
+                        return true
                     }
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    pressTo(0f)
-                    springJelly()
+
+                    // C. Clean tap expands the island (respects 120ms anti-bounce cooldown)
+                    carouselAnimX = carouselDragX
+                    carouselDragX = 0f
+                    dismissDragY = 0f
+                    if (kotlin.math.abs(dx) < dp(12f) && kotlin.math.abs(dy) < dp(12f) && now >= collapseCooldownUntil) {
+                        expanded = true
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        SettleIslandService.instance?.refresh()
+                    }
+                    postInvalidateOnAnimation()
+                    return true
                 }
             }
             return true
         }
 
-        when (e.actionMasked) {
-            MotionEvent.ACTION_OUTSIDE -> {
-                if (expanded && !demo && cfg.outsideCollapse && !callActive && !torchActive) {
-                    if (notifActive) {
-                        dismissNotification()
-                        return false
-                    }
-                    if (sysAlertActive) {
-                        removeCallbacks(clearSysAlert)
-                        sysAlertActive = false
-                    }
-                    setExpanded(false)
-                }
-                return false
-            }
+        // 4. EXPANDED MODE: 3 Strictly Separated Non-Overlapping Zones
+        //    - Zone A (Top 0%..44%): Header / Album Art / Title -> Tap collapses; Top-right chip switches Output
+        //    - Zone B (Middle 45%..63%): Narrow Seekbar Strip -> Drag scrubs timestamp cleanly
+        //    - Zone C (Bottom 64%..100%): Transport Row -> Prev | Play/Pause | Next (or Call Mute)
+        val zoneAEnd = h * 0.44f
+        val zoneBEnd = h * 0.63f
+
+        when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                x0 = e.x; y0 = e.y; longFired = false; volDrag = false
-                removeCallbacks(collapse)
-                zone = zoneAt(e.x, e.y); pressTo(1f)
-                if (zone == Z_BODY && !notifActive && !sysAlertActive && !callActive && !torchActive) postDelayed(longPress, 650)
-                if (zone == Z_BAR) { scrub = fracAt(e.x); invalidate() }
-                if (zone == Z_VOL) { volStartY = e.y; volStartPct = volumePct }
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val dx = e.x - x0; val dy = e.y - y0
-                if (hypot(dx, dy) > dp(12f)) removeCallbacks(longPress)
-                when (zone) {
-                    Z_BAR -> { scrub = fracAt(e.x); invalidate() }
-                    Z_VOL -> {
-                        if (!volDrag && abs(dy) > dp(10f)) {
-                            volDrag = true
-                            buzz()
-                        }
-                        if (volDrag) {
-                            val deltaPct = (((volStartY - e.y) / dp(110f)) * 100f).roundToInt()
-                            val nextPct = (volStartPct + deltaPct).coerceIn(0, 100)
-                            if (nextPct != volumePct) {
-                                volumePct = nextPct
-                                onSetVolume(nextPct)
-                            }
-                            invalidate()
-                        }
-                    }
-                    else -> {
-                        val o = off()
-                        if (expanded && !lyricsDrawerOpen && duration > 0 && !notifActive && !sysAlertActive && !callActive && !navActive && !torchActive &&
-                            y0 in (o + dp(62f))..(o + dp(132f)) && abs(dx) > dp(6f) && abs(dx) > abs(dy)) {
-                            zone = Z_BAR
-                            scrub = fracAt(e.x)
-                            invalidate()
-                        } else {
-                            jellyX = (dx / dp(220f)).coerceIn(-0.065f, 0.065f)
-                            jellyY = (dy / dp(220f)).coerceIn(-0.065f, 0.065f)
-                            invalidate()
-                        }
-                    }
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                removeCallbacks(longPress); pressTo(0f)
-                val dx = e.x - x0; val dy = e.y - y0
-                val moved = hypot(dx, dy) > dp(14f)
-
-                if (otpCode.isNotEmpty() && !moved) {
-                    springJelly()
-                    buzz()
-                    val codeToCopy = otpCode
-                    removeCallbacks(clearOtp)
-                    otpCode = ""; otpApp = ""
-                    onCopyOtp(codeToCopy)
-                    invalidate()
-                    return true
-                }
-
-                if (quickDockOpen && !moved) {
-                    val slotW = max(1f, (width - dp(24f)) / 4f)
-                    val slotIdx = ((e.x - dp(12f)) / slotW).toInt().coerceIn(0, 3)
-                    springJelly()
-                    buzz()
-                    removeCallbacks(clearQuickDock)
-                    quickDockOpen = false
-                    onLaunchDockSlot(slotIdx)
-                    invalidate()
-                    return true
-                }
-
-                if (clipPocketOpen && !moved) {
-                    springJelly()
-                    buzz()
-                    removeCallbacks(clearClipPocket)
-                    clipPocketOpen = false
-                    onCopyClipPocket()
-                    invalidate()
-                    return true
-                }
-
-                if (torchActive) {
-                    springJelly()
-                    if (!moved) {
-                        buzz()
-                        onToggleTorchOff()
-                    }
-                    return true
-                }
-
-                if (sysAlertActive) {
-                    springJelly()
-                    buzz()
-                    removeCallbacks(clearSysAlert)
-                    sysAlertActive = false
-                    setExpanded(false)
-                    return true
-                }
-
-                if (callActive) {
-                    springJelly()
-                    val o = off()
-                    val count = notifActions.size
-                    val btnTop = o + dp(88f)
-                    val btnBottom = o + dp(126f)
-                    if (!moved && count > 0 && e.y in btnTop..btnBottom) {
-                        val localX = (e.x - bodyLeft() - dp(14f)).coerceAtLeast(0f)
-                        val slotW = (bodyW() - dp(28f)) / count
-                        val idx = (localX / slotW).toInt().coerceIn(0, count - 1)
-                        buzz()
-                        onNotifAction(idx)
-                    } else if (!moved) {
-                        buzz()
-                        onNotifTap()
-                    }
-                    return true
-                }
-
-                if (notifActive) {
-                    springJelly()
-                    val o = off()
-                    val count = notifActions.size
-                    val btnTop = o + dp(104f)
-                    val btnBottom = o + dp(144f)
-                    if (dy < -dp(28f) && !replyInputOpen) {
-                        buzz()
-                        dismissNotification()
-                    } else if (!moved && count > 0 && e.y in btnTop..btnBottom) {
-                        val localX = (e.x - bodyLeft() - dp(14f)).coerceAtLeast(0f)
-                        val slotW = (bodyW() - dp(28f)) / count
-                        val idx = (localX / slotW).toInt().coerceIn(0, count - 1)
-                        buzz()
-                        if (notifReplyFlags.getOrNull(idx) == true) {
-                            removeCallbacks(clearNotif)
-                            onNotifReply(idx)
-                        } else {
-                            dismissNotification()
-                            onNotifAction(idx)
-                        }
-                    } else if (!moved && !replyInputOpen) {
-                        buzz()
-                        dismissNotification()
-                        onNotifTap()
-                    }
-                    return true
-                }
-
-                if (zone == Z_VOL && volDrag) {
-                    volDrag = false
-                    springJelly()
-                    scheduleCollapse()
-                    return true
-                }
-                volDrag = false
-                springJelly()
-
-                // Built-in Focus Stopwatch tap when idle (no music playing)
-                if (!playing && !demo && title.isEmpty() && cfg.builtInTimer && !moved && !longFired) {
-                    buzz()
-                    if (localStopwatchRunning) {
-                        localStopwatchAccumMs += SystemClock.elapsedRealtime() - localStopwatchStartMs
-                        localStopwatchRunning = false
-                    } else {
-                        localStopwatchStartMs = SystemClock.elapsedRealtime()
-                        localStopwatchRunning = true
-                    }
-                    requestLayout()
-                    invalidate()
-                    return true
-                }
-
-                val o = off()
-                val localX = e.x - bodyLeft()
-                when {
-                    zone == Z_BAR && !moved && e.y >= o + dp(108f) && localX > bodyW() - dp(68f) -> {
-                        buzz()
-                        scrub = -1f
-                        val next = !cfg.remainingTime
-                        Prefs.sp(context).edit().putBoolean("remainingTime", next).apply()
-                        cfg = cfg.copy(remainingTime = next)
-                    }
-                    zone == Z_BAR && scrub >= 0f -> {
-                        val tgt = (scrub * duration).toLong(); val now = SystemClock.elapsedRealtime()
-                        onSeek(tgt); buzz()
-                        basePos = tgt; baseTime = now; seekLockUntil = now + 1500L
-                        scrub = -1f; invalidate()
-                    }
-                    zone == Z_LYRICS_BTN && !moved -> {
-                        buzz()
-                        lyricsDrawerOpen = !lyricsDrawerOpen
-                        springJelly(0f, -0.03f)
+                swipeDownX = ev.x
+                swipeDownY = ev.y
+                if ((playing || demo) && ev.y in zoneAEnd..zoneBEnd) {
+                    val barL = dp(20f)
+                    val barR = (w - dp(20f)).coerceAtLeast(barL + 1f)
+                    if (ev.x in barL..barR) {
+                        scrubbingTrack = true
+                        scrubFrac = ((ev.x - barL) / (barR - barL)).coerceIn(0f, 1f)
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         invalidate()
                     }
-                    zone == Z_PLAYER && !moved -> {
-                        buzz()
-                        springJelly(0f, -0.04f)
-                        onSwitchPlayer()
-                    }
-                    zone == Z_CTRL && !moved -> controlTap(e.x)
-                    zone == Z_ART && !moved -> { buzz(); onAction("open") }
-                    !longFired -> released(e)
                 }
-                scheduleCollapse()
+                return true
             }
-            MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(longPress); pressTo(0f); scrub = -1f; volDrag = false
-                springJelly(); scheduleCollapse()
+            MotionEvent.ACTION_UP -> {
+                val startX = swipeDownX
+                val startY = swipeDownY
+                val dx = if (startX >= 0f) ev.x - startX else 0f
+                val dy = if (startY >= 0f) ev.y - startY else 0f
+                resetTouchState()
+
+                val isTap = kotlin.math.abs(dx) < dp(14f) && kotlin.math.abs(dy) < dp(14f)
+
+                // Swipe up anywhere in Zone A collapses cleanly
+                if (dy < -dp(26f) && startY <= zoneAEnd) {
+                    expanded = false
+                    collapseCooldownUntil = now + 140L
+                    if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+                    SettleIslandService.instance?.refresh()
+                    invalidate()
+                    return true
+                }
+
+                if (!isTap) {
+                    invalidate()
+                    return true
+                }
+
+                // Zone A: Header & Album Art
+                if (ev.y <= zoneAEnd) {
+                    // Top-right Audio Output Switcher pill
+                    if ((playing || demo) && ev.x >= (w - dp(94f)) && ev.y <= dp(38f)) {
+                        SettleIslandService.instance?.cycleAudioOutput()
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        invalidate()
+                        return true
+                    }
+                    // Tapping anywhere else on header collapses cleanly without touching seekbar
+                    expanded = false
+                    collapseCooldownUntil = now + 140L
+                    if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    SettleIslandService.instance?.refresh()
+                    invalidate()
+                    return true
+                }
+
+                // Zone B: Single tap directly on Seekbar jumps to that position
+                if (ev.y <= zoneBEnd && (playing || demo)) {
+                    val barL = dp(20f)
+                    val barR = (w - dp(20f)).coerceAtLeast(barL + 1f)
+                    if (ev.x in barL..barR) {
+                        val tapFrac = ((ev.x - barL) / (barR - barL)).coerceIn(0f, 1f)
+                        SettleIslandService.instance?.seekToFraction(tapFrac)
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    invalidate()
+                    return true
+                }
+
+                // Zone C: Bottom Transport Controls (Prev | Play/Pause | Next or Call Mute)
+                val liveAct = LiveActivityHub.getPrimaryLiveActivity()
+                if (liveAct?.kind == LiveActivityHub.ActivityKind.CALL) {
+                    SettleIslandService.instance?.toggleCallMute()
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    invalidate()
+                    return true
+                }
+
+                if ((playing || demo)) {
+                    when {
+                        ev.x < w * 0.36f -> SettleIslandService.instance?.prev()
+                        ev.x <= w * 0.64f -> SettleIslandService.instance?.playPause()
+                        else -> SettleIslandService.instance?.next()
+                    }
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                } else {
+                    // When nothing is playing, tapping bottom zone also collapses cleanly
+                    expanded = false
+                    collapseCooldownUntil = now + 140L
+                    SettleIslandService.instance?.refresh()
+                }
+                invalidate()
+                return true
             }
         }
         return true
