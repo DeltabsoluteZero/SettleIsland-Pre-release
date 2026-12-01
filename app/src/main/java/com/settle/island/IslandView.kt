@@ -1788,7 +1788,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val cx = bx + r
         val cy = r
 
-        val fillCol = if (cfg.bg == "glass" || cfg.bg == "transparent") {
+        val fillCol = if (cfg.bg == "glass" || cfg.bg == "frosted" || cfg.bg == "transparent") {
             Color.argb((alpha * 0.82f).toInt(), 16, 18, 24)
         } else {
             Color.argb(alpha, 0, 0, 0)
@@ -1847,6 +1847,63 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawText(":$secsOnly", cx, cy + dp(3f), p)
             p.textAlign = Paint.Align.LEFT
         }
+        p.style = Paint.Style.FILL
+    }
+
+    
+    private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
+        val alphaBase = ((cfg.glassOpacity.coerceIn(10, 95) / 100f) * 215f).toInt()
+        // 1. Translucent smoked liquid-glass body gradient
+        p.style = Paint.Style.FILL
+        p.shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.argb((alphaBase * 0.88f).toInt(), 34, 40, 52),
+                Color.argb(alphaBase, 14, 17, 24),
+                Color.argb((alphaBase * 1.08f).toInt().coerceAtMost(240), 10, 12, 18)
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawPath(edge, p)
+        p.shader = null
+
+        // 2. Subtle accent luminescence inside the glass
+        p.shader = android.graphics.RadialGradient(
+            w * 0.5f, h * 0.15f, max(w * 0.65f, dp(40f)),
+            Color.argb(38, Color.red(acc), Color.green(acc), Color.blue(acc)),
+            Color.TRANSPARENT,
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawPath(edge, p)
+        p.shader = null
+
+        // 3. Curved upper specular light sheen (liquid glass refraction highlight)
+        val sheenH = min(h * 0.46f, dp(18f))
+        p.shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, sheenH,
+            intArrayOf(Color.argb(78, 255, 255, 255), Color.argb(14, 255, 255, 255), Color.TRANSPARENT),
+            floatArrayOf(0f, 0.65f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawRoundRect(dp(2f), dp(1.2f), w - dp(2f), sheenH, rad, rad, p)
+        p.shader = null
+
+        // 4. Fresnel glass rim stroke (bright top edge -> soft shadow bottom edge)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(1.25f)
+        p.shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.argb(155, 255, 255, 255),
+                Color.argb(42, 255, 255, 255),
+                Color.argb(85, 180, 215, 255)
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawPath(edge, p)
+        p.shader = null
         p.style = Paint.Style.FILL
     }
 
@@ -2274,6 +2331,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val ay = lerp((hc - s) / 2f, o + dp(18f), kc)
             c.save()
             edge.reset(); edge.addCircle(ax + s / 2f, ay + s / 2f, s / 2f, Path.Direction.CW); c.clipPath(edge)
+        if (cfg.bg == "glass" || cfg.bg == "frosted") drawLiquidGlassLayer(c, w, h, rad, acc)
             artLayer(c, callIcon, ax, ay, s, acc, 255)
             c.restore()
 

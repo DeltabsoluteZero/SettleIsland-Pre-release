@@ -95,7 +95,9 @@ object Prefs {
         val quickDockEnabled: Boolean = true,
         val swipeVolume: Boolean = true,
         val dockPackagesRaw: String = "|||com.android.settings",
-        val dockLabelsRaw: String = "CAM|MUSIC|WEB|GEAR"
+        val dockLabelsRaw: String = "CAM|MUSIC|WEB|GEAR",
+        val glassBlurRadius: Int = 36,
+        val glassOpacity: Int = 48
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -202,7 +204,9 @@ object Prefs {
             quickDockEnabled = s.getBoolean("quickDockEnabled", true),
             swipeVolume = s.getBoolean("swipeVolume", true),
             dockPackagesRaw = s.getString("dockPackagesRaw", "|||com.android.settings") ?: "|||com.android.settings",
-            dockLabelsRaw = s.getString("dockLabelsRaw", "CAM|MUSIC|WEB|GEAR") ?: "CAM|MUSIC|WEB|GEAR"
+            dockLabelsRaw = s.getString("dockLabelsRaw", "CAM|MUSIC|WEB|GEAR") ?: "CAM|MUSIC|WEB|GEAR",
+            glassBlurRadius = s.getInt("glassBlurRadius", 36),
+            glassOpacity = s.getInt("glassOpacity", 48)
         )
     }
 
