@@ -79,6 +79,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // STARTUP_CRASH_GUARD
+        super.onCreate(savedInstanceState)
+        try {
+
         val spInit = getSharedPreferences("island", Context.MODE_PRIVATE)
         val nightPref = spInit.getString("appNightMode", "system") ?: "system"
         val targetNight = when (nightPref) {
@@ -92,7 +96,7 @@ class MainActivity : AppCompatActivity() {
         if (spInit.getBoolean("appDynamicColors", true)) {
             DynamicColors.applyToActivityIfAvailable(this)
         }
-        super.onCreate(savedInstanceState)
+        
 
         try {
             Shizuku.addRequestPermissionResultListener(shizukuPermListener)
@@ -238,6 +242,25 @@ class MainActivity : AppCompatActivity() {
         refreshHeaderState()
         renderActiveTab()
         if (Prefs.read(this).autoScanUpdates) checkGitHubUpdates(silent = true)
+    
+        } catch (t: Throwable) {
+            if (t is ClassCastException) {
+                // Auto-clear type-mismatched SharedPreferences and recreate cleanly
+                Prefs.sp(this).edit().clear().apply()
+                recreate()
+                return
+            }
+            val tv = android.widget.TextView(this).apply {
+                text = "SettleIsland Startup Error:\n\n" + android.util.Log.getStackTraceString(t)
+                setTextColor(android.graphics.Color.WHITE)
+                setBackgroundColor(android.graphics.Color.parseColor("#111827"))
+                setPadding(40, 80, 40, 80)
+                textSize = 12f
+                setTextIsSelectable(true)
+            }
+            val sv = android.widget.ScrollView(this).apply { addView(tv) }
+            setContentView(sv)
+        }
     }
 
     override fun onResume() {
