@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -76,7 +77,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        DynamicColors.applyToActivityIfAvailable(this)
+        val spInit = getSharedPreferences("island", Context.MODE_PRIVATE)
+        val nightPref = spInit.getString("appNightMode", "system") ?: "system"
+        val targetNight = when (nightPref) {
+            "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+            "light" -> AppCompatDelegate.MODE_NIGHT_NO
+            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
+        if (AppCompatDelegate.getDefaultNightMode() != targetNight) {
+            AppCompatDelegate.setDefaultNightMode(targetNight)
+        }
+        if (spInit.getBoolean("appDynamicColors", true)) {
+            DynamicColors.applyToActivityIfAvailable(this)
+        }
         super.onCreate(savedInstanceState)
 
         try {
@@ -136,7 +149,7 @@ class MainActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 val svc = SettleIslandService.instance
-                val running = SettleIslandService.isOverlayActive
+                val running = SettleIslandService.isOverlayActive || (SettleIslandService.instance?.isViewAttached() == true)
                 val intent = Intent(this@MainActivity, SettleIslandService::class.java)
                 if (running) {
                     svc?.disableOverlay()
@@ -258,7 +271,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshHeaderState() {
-        val running = SettleIslandService.isOverlayActive
+        val running = SettleIslandService.isOverlayActive || (SettleIslandService.instance?.isViewAttached() == true)
         statusSubtitle.text = if (running) "Overlay active • Material 3" else "Overlay stopped • Tap Start to enable"
         powerButton.text = if (running) "Stop" else "Start"
     }
@@ -279,6 +292,67 @@ class MainActivity : AppCompatActivity() {
     // TAB 0: STUDIO (Presets, Surface, Album Sync Color, Fonts & Geometry)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderStudioTab(c: Prefs.Cfg) {
+        // ── DEDICATED LIQUID GLASS ON/OFF CARD ─────────────────────────────
+        val lgOn = (c.bg == "glass" || c.bg == "frosted")
+        val lgCard = addM3Card("Liquid Glass", "Crystal-clear optical refraction, behind-window blur & curved bevel")
+        addM3Switch(lgCard, "Enable Liquid Glass", "Turn translucent refractive glass on or off", lgOn) { enabled ->
+            if (enabled) {
+                put("bg", "glass")
+                if (c.glassBlurRadius < 10) put("glassBlurRadius", 50)
+                if (c.glassOpacity > 45) put("glassOpacity", 18)
+            } else {
+                put("bg", "black")
+            }
+            renderActiveTab()
+        }
+        addM3Slider(lgCard, "Behind-Window Blur", c.glassBlurRadius, 0, 64, "dp") { v ->
+            put("glassBlurRadius", v)
+            if (v > 0) put("bg", "glass")
+        }
+        addM3Slider(lgCard, "Glass Tint Opacity", c.glassOpacity, 5, 95, "%") { v ->
+            put("glassOpacity", v)
+            put("bg", "glass")
+        }
+
+        // ── APP THEME & MATERIAL YOU ON/OFF CARD ───────────────────────────
+        val spTheme = getSharedPreferences("island", Context.MODE_PRIVATE)
+        val nightPref = spTheme.getString("appNightMode", "system") ?: "system"
+        val dynEnabled = spTheme.getBoolean("appDynamicColors", true)
+        val isDarkNow = when (nightPref) {
+            "dark" -> true
+            "light" -> false
+            else -> (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+        val appThemeCard = addM3Card("App Theme & Material You", "Toggle Dark Mode and wallpaper-based Material 3 colors")
+        addM3Switch(appThemeCard, "Dark Theme", "Switch SettleIsland app between Dark and Light mode", isDarkNow) { darkOn ->
+            val modeStr = if (darkOn) "dark" else "light"
+            spTheme.edit().putString("appNightMode", modeStr).apply()
+            AppCompatDelegate.setDefaultNightMode(
+                if (darkOn) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
+            )
+            recreate()
+        }
+        addM3Switch(appThemeCard, "Material You Dynamic Colors", "Tint app surfaces from your wallpaper palette", dynEnabled) { dynOn ->
+            spTheme.edit().putBoolean("appDynamicColors", dynOn).apply()
+            recreate()
+        }
+        addSectionHeader(appThemeCard, "Theme Mode")
+        addM3ChipGroup(
+            appThemeCard,
+            listOf("Follow System" to "system", "Dark" to "dark", "Light" to "light"),
+            nightPref
+        ) { sel ->
+            spTheme.edit().putString("appNightMode", sel).apply()
+            AppCompatDelegate.setDefaultNightMode(
+                when (sel) {
+                    "dark" -> AppCompatDelegate.MODE_NIGHT_YES
+                    "light" -> AppCompatDelegate.MODE_NIGHT_NO
+                    else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                }
+            )
+            recreate()
+        }
+
         val presetCard = addM3Card("Theme Presets", "Apply curated Material 3, Album Sync & Liquid Glass profiles")
         addM3ChipGroup(
             presetCard,

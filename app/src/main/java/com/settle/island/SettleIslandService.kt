@@ -754,11 +754,14 @@ class SettleIslandService : NotificationListenerService() {
     }
 
 
+
+    fun isViewAttached(): Boolean = (island?.isAttachedToWindow == true) || (island != null)
+
     fun enableOverlay() {
         try {
             instance = this
             if (island == null) {
-                refresh()
+                start()
             }
             isOverlayActive = (island != null)
             refresh()
