@@ -3506,6 +3506,23 @@ class IslandView(ctx: Context) : View(ctx) {
 
         c.restore()
 
+
+        if (playing && bars.isNotEmpty()) {
+            val peak = bars.maxOrNull() ?: 0f
+            if (!AudioSyncEngine.isRealFftActive || peak < 0.04f) {
+                val t = android.os.SystemClock.uptimeMillis() / 1000.0
+                for (i in bars.indices) {
+                    val phase = i * 0.85
+                    val wave = (kotlin.math.sin(t * 7.8 + phase) * 0.36 +
+                                kotlin.math.sin(t * 13.2 - phase * 1.3) * 0.24 +
+                                kotlin.math.cos(t * 4.1 + i * 0.5) * 0.16 + 0.48)
+                    val target = (wave * cfg.vizGain).toFloat().coerceIn(0.14f, 1.15f)
+                    bars[i] = bars[i] * 0.4f + target * 0.6f
+                }
+            }
+            postInvalidateOnAnimation()
+        }
+
         // Unified 120Hz animation loop & post-settle WindowManager resize (prevents mid-morph clipping)
         val isMorphing = (kotlin.math.abs(pageSlideOffset) > 0.4f)
         if (isMorphing) {

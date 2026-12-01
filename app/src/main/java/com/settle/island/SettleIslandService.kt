@@ -920,11 +920,17 @@ class SettleIslandService : NotificationListenerService() {
                     val isExpNow = v.isIslandExpanded()
                     val dens = resources.displayMetrics.density
                     val screenW = resources.displayMetrics.widthPixels
+                    lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                     if (isExpNow) {
                         val targetExpW = (348f * dens).toInt().coerceAtMost(screenW - (16f * dens).toInt())
                         val targetExpH = (168f * dens).toInt()
                         if (lp.width < targetExpW) lp.width = targetExpW
                         if (lp.height < targetExpH) lp.height = targetExpH
+                    } else {
+                        val maxCompactH = (44f * dens).toInt()
+                        if (lp.height > maxCompactH) {
+                            lp.height = (36f * dens).toInt()
+                        }
                     }
                     wm.updateViewLayout(v, lp)
                 }
