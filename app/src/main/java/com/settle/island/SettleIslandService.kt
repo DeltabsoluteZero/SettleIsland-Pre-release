@@ -56,6 +56,10 @@ import android.widget.TextView
 import java.util.Locale
 
 class SettleIslandService : NotificationListenerService() {
+    companion object {
+        @Volatile var instance: SettleIslandService? = null
+    }
+
     private data class NotifActionItem(
         val title: String,
         val intent: PendingIntent,
@@ -203,7 +207,8 @@ class SettleIslandService : NotificationListenerService() {
 
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
-    override fun onDestroy() { cleanup(); super.onDestroy() }
+    override fun onDestroy() {
+        instance = null cleanup(); super.onDestroy() }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         refresh()
