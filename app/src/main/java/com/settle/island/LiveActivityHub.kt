@@ -28,6 +28,7 @@ object LiveActivityHub {
         NONE,
         TIMER,
         STOPWATCH,
+        NOTIFICATION,
         NAVIGATION,
         CALL,
         SYSTEM_ALERT
@@ -44,6 +45,8 @@ object LiveActivityHub {
         val pkg: String = ""
     )
 
+    @Volatile var notificationItem: LiveItem? = null
+    @Volatile var notificationUntilMs: Long = 0L
     @Volatile var timerItem: LiveItem? = null
     @Volatile var navItem: LiveItem? = null
     @Volatile var callItem: LiveItem? = null
@@ -72,6 +75,67 @@ object LiveActivityHub {
         "com.google.android.apps.maps",
         "com.waze"
     )
+
+
+    fun getSwipeableCards(): List<LiveItem> {
+        val now = SystemClock.uptimeMillis()
+        if (systemAlertItem != null && now >= systemAlertUntilMs) {
+            systemAlertItem = null
+        }
+        if (notificationItem != null && now >= notificationUntilMs) {
+            notificationItem = null
+        }
+        val list = ArrayList<LiveItem>(6)
+        systemAlertItem?.let { list.add(it) }
+        callItem?.let { list.add(it) }
+        notificationItem?.let { list.add(it) }
+        timerItem?.let { list.add(it) }
+        navItem?.let { list.add(it) }
+        if (NearbyDeviceScanner.hasActiveBanner()) {
+            val topDev = NearbyDeviceScanner.devices.firstOrNull()
+            if (topDev != null) {
+                val bat = if (topDev.battery >= 0) " • ${topDev.battery}%" else ""
+                list.add(
+                    LiveItem(
+                        kind = ActivityKind.SYSTEM_ALERT,
+                        title = "${topDev.name}$bat",
+                        subtitle = if (topDev.connected) "Connected (${topDev.kind})" else "Nearby • ${topDev.rssi} dBm",
+                        badge = if (topDev.connected) "CONNECTED" else "RADAR",
+                        accentHex = if (topDev.connected) "#34D399" else "#38BDF8"
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun dismissCard(item: LiveItem?) {
+        when (item?.kind) {
+            ActivityKind.SYSTEM_ALERT -> {
+                systemAlertItem = null
+                systemAlertUntilMs = 0L
+                NearbyDeviceScanner.dismissBanner()
+            }
+            ActivityKind.NOTIFICATION -> {
+                notificationItem = null
+                notificationUntilMs = 0L
+            }
+            ActivityKind.TIMER, ActivityKind.STOPWATCH -> {
+                timerItem = null
+            }
+            ActivityKind.NAVIGATION -> {
+                navItem = null
+            }
+            ActivityKind.CALL -> {
+                callItem = null
+            }
+            else -> {
+                notificationItem = null
+                systemAlertItem = null
+            }
+        }
+        SettleIslandService.instance?.refresh()
+    }
 
     fun getPrimaryLiveActivity(): LiveItem? {
         val now = SystemClock.uptimeMillis()
@@ -183,6 +247,27 @@ object LiveActivityHub {
             )
             SettleIslandService.instance?.refresh()
         }
+
+        // D. General Notification Card for Swipeable Island Carousel (skip self & media transport)
+        val isMediaStyle = n.extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
+        if (pkg != ctx.packageName && !isMediaStyle && !sbn.isOngoing && (title.isNotEmpty() || text.isNotEmpty())) {
+            val appName = try {
+                val pm = ctx.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            } catch (_: Throwable) {
+                "NOTIF"
+            }
+            notificationItem = LiveItem(
+                kind = ActivityKind.NOTIFICATION,
+                title = title.ifEmpty { appName },
+                subtitle = text.ifEmpty { sub.ifEmpty { appName } },
+                badge = appName.take(10).uppercase(),
+                accentHex = "#C084FC",
+                pkg = pkg
+            )
+            notificationUntilMs = SystemClock.uptimeMillis() + 12_000L
+            SettleIslandService.instance?.refresh()
+        }
     }
 
     fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -191,6 +276,7 @@ object LiveActivityHub {
         if (timerItem?.pkg == pkg) { timerItem = null; changed = true }
         if (navItem?.pkg == pkg) { navItem = null; changed = true }
         if (callItem?.pkg == pkg) { callItem = null; changed = true }
+        if (notificationItem?.pkg == pkg) { notificationItem = null; changed = true }
         if (changed) SettleIslandService.instance?.refresh()
     }
 
