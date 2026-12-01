@@ -203,6 +203,14 @@ class SettleIslandService : NotificationListenerService() {
 
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
+    fun setScreenRec(active: Boolean) {
+        handler.post { view?.setScreenRecording(active) }
+    }
+
+    fun setCast(active: Boolean, target: String = "") {
+        handler.post { view?.setCastSession(active, target) }
+    }
+
     fun showOtp(app: String, code: String) {
         handler.post { view?.showOtpCode(app, code) }
     }

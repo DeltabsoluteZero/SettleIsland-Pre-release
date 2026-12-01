@@ -155,6 +155,12 @@ class IslandView(ctx: Context) : View(ctx) {
     var camInUse = false; private set
     var torchActive = false; private set
 
+    // Screen Recording & Cast Live Activity
+    var screenRecActive = false; private set
+    var screenRecStartMs = 0L
+    var castActive = false; private set
+    var castTargetName = ""
+
     // Smart OTP, Live Activity (Delivery/Ride/Score), Lock-screen & Clipboard Pocket
     var otpCode = ""; private set
     var otpApp = ""; private set
@@ -677,6 +683,25 @@ class IslandView(ctx: Context) : View(ctx) {
         if (micInUse != mic || camInUse != cam) {
             micInUse = mic
             camInUse = cam
+            requestLayout()
+            invalidate()
+        }
+    }
+
+    fun setScreenRecording(active: Boolean, startWallMs: Long = System.currentTimeMillis()) {
+        if (screenRecActive != active) {
+            screenRecActive = active
+            if (active && screenRecStartMs == 0L) screenRecStartMs = startWallMs
+            if (!active) screenRecStartMs = 0L
+            requestLayout()
+            invalidate()
+        }
+    }
+
+    fun setCastSession(active: Boolean, target: String = "") {
+        if (castActive != active || castTargetName != target) {
+            castActive = active
+            castTargetName = target
             requestLayout()
             invalidate()
         }
@@ -1969,6 +1994,37 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawText(fitText(clipPocketPreview, max(0f, w - dp(28f) - cw)), dp(14f) + cw, h / 2f + dp(4f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
+            return
+        }
+
+        // Screen Recording & Cast Live Pill (compact idle indicator)
+        if ((screenRecActive || castActive) && cfg.screenRecCast && !playing && !demo && !notifActive && !callActive && !otpCode.isNotEmpty() && kc < 0.35f) {
+            applyTextShadow(true)
+            if (screenRecActive) {
+                val pulse = 0.45f + 0.55f * (0.5f + 0.5f * sin(t * 5.2f))
+                p.style = Paint.Style.FILL
+                p.color = Color.argb((pulse * 255).toInt(), 255, 69, 96)
+                c.drawCircle(dp(16f), h / 2f, dp(4.5f), p)
+
+                val elapsed = max(0L, (System.currentTimeMillis() - screenRecStartMs) / 1000L)
+                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.rgb(255, 95, 118)
+                c.drawText("REC", dp(26f), h / 2f + dp(4f), p)
+
+                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
+                p.textAlign = Paint.Align.RIGHT
+                c.drawText(fmt(elapsed * 1000L), w - dp(14f), h / 2f + dp(4f), p)
+                p.textAlign = Paint.Align.LEFT
+            } else {
+                p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.5f); p.color = acc
+                c.drawRoundRect(dp(12f), h / 2f - dp(5f), dp(24f), h / 2f + dp(5f), dp(2f), dp(2f), p)
+                p.style = Paint.Style.FILL
+                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
+                val lbl = if (castTargetName.isNotEmpty()) "CAST • $castTargetName" else "CASTING"
+                c.drawText(fitText(lbl, max(0f, w - dp(42f))), dp(30f), h / 2f + dp(4f), p)
+            }
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            postInvalidateOnAnimation()
             return
         }
 

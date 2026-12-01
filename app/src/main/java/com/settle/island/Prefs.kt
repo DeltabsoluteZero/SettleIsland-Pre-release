@@ -7,6 +7,80 @@ import org.json.JSONObject
 
 /** Shared settings: written by the Material 3 app, read live by the overlay service. */
 object Prefs {
+    val PRESETS = listOf(
+        "oled" to "Minimal OLED",
+        "neon" to "Cyber Neon",
+        "album" to "Album Ambient",
+        "glass" to "Liquid Frosted",
+        "rgb" to "Pixel RGB"
+    )
+
+    data class VipRule(val match: String, val tag: String, val colorKey: String)
+
+    fun parseVipRules(raw: String): List<VipRule> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size >= 3 && parts[0].isNotBlank()) {
+                VipRule(parts[0].trim(), parts[1].trim().ifEmpty { "VIP" }, parts[2].trim().ifEmpty { "gold" })
+            } else null
+        }
+    }
+
+    fun applyPreset(c: android.content.Context, presetKey: String) {
+        val e = sp(c).edit()
+        when (presetKey) {
+            "oled" -> {
+                e.putString("bg", "black")
+                    .putString("accent", "white")
+                    .putFloat("glow", 0.35f)
+                    .putBoolean("movingGradient", false)
+                    .putBoolean("borderBeam", false)
+                    .putString("notifParticles", "off")
+                    .putBoolean("waveProgress", false)
+            }
+            "neon" -> {
+                e.putString("bg", "neon")
+                    .putString("accent", "violet")
+                    .putFloat("glow", 1.0f)
+                    .putBoolean("movingGradient", true)
+                    .putBoolean("borderBeam", true)
+                    .putString("notifParticles", "sparks")
+                    .putString("sparkColor", "violet")
+                    .putBoolean("waveProgress", true)
+            }
+            "album" -> {
+                e.putString("bg", "art")
+                    .putString("accent", "art")
+                    .putFloat("glow", 0.85f)
+                    .putBoolean("movingGradient", false)
+                    .putBoolean("borderBeam", false)
+                    .putString("notifParticles", "sparks")
+                    .putString("sparkColor", "accent")
+                    .putBoolean("waveProgress", true)
+            }
+            "glass" -> {
+                e.putString("bg", "glass")
+                    .putString("accent", "sky")
+                    .putFloat("glow", 0.70f)
+                    .putBoolean("movingGradient", false)
+                    .putBoolean("borderBeam", true)
+                    .putString("notifParticles", "stars")
+                    .putBoolean("waveProgress", true)
+            }
+            "rgb" -> {
+                e.putString("bg", "black")
+                    .putString("accent", "crimson")
+                    .putFloat("glow", 1.0f)
+                    .putBoolean("movingGradient", true)
+                    .putBoolean("borderBeam", true)
+                    .putString("notifParticles", "pixel_boom")
+                    .putBoolean("waveProgress", true)
+            }
+        }
+        e.apply()
+    }
+
     val SPARK_COLORS = listOf(
         "accent" to "Theme Accent",
         "gold" to "Gold",
@@ -68,7 +142,9 @@ object Prefs {
         val liveDeliveries: Boolean = true,
         val hideLandscape: Boolean = true,
         val lockDimMode: Boolean = true,
-        val clipboardPocket: Boolean = true
+        val clipboardPocket: Boolean = true,
+        val screenRecCast: Boolean = true,
+        val vipRulesRaw: String = ""
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -168,7 +244,9 @@ object Prefs {
             liveDeliveries = sp.getBoolean("liveDeliveries", true),
             hideLandscape = sp.getBoolean("hideLandscape", true),
             lockDimMode = sp.getBoolean("lockDimMode", true),
-            clipboardPocket = sp.getBoolean("clipboardPocket", true)
+            clipboardPocket = sp.getBoolean("clipboardPocket", true),
+            screenRecCast = sp.getBoolean("screenRecCast", true),
+            vipRulesRaw = sp.getString("vipRulesRaw", "") ?: ""
         )
     }
 
