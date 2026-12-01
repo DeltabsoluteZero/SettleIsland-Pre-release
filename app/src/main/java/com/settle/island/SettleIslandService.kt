@@ -203,28 +203,6 @@ class SettleIslandService : NotificationListenerService() {
 
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
-    }
-    }
-    }
-    }
-
-
-    fun showOtp(app: String, code: String) {
-        h.post { island?.showOtpCode(app, code) }
-    }
-
-    fun updateLiveActivity(t: String, sub: String, badge: String) {
-        h.post { island?.setLiveActivity(t, sub, badge) }
-    }
-
-    fun setScreenRec(active: Boolean) {
-        h.post { island?.setScreenRecording(active) }
-    }
-
-    fun setCast(active: Boolean, target: String = "") {
-        h.post { island?.setCastSession(active, target) }
-    }
-
     override fun onDestroy() { cleanup(); super.onDestroy() }
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -950,5 +928,21 @@ class SettleIslandService : NotificationListenerService() {
             replyBar = null
             replyInput = null
         }
+    }
+
+    fun showOtp(app: String, code: String) {
+        h.post { island?.showOtpCode(app, code) }
+    }
+
+    fun updateLiveActivity(t: String, sub: String, badge: String) {
+        h.post { island?.setLiveActivity(t, sub, badge) }
+    }
+
+    fun setScreenRec(active: Boolean) {
+        h.post { island?.setScreenRecording(active) }
+    }
+
+    fun setCast(active: Boolean, target: String = "") {
+        h.post { island?.setCastSession(active, target) }
     }
 }
