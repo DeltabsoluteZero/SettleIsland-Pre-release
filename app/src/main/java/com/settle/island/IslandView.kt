@@ -1265,6 +1265,21 @@ class IslandView(ctx: Context) : View(ctx) {
     private var scrubFrac = -1f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        // Smarter Music Output Switcher & Active Call Mute button hitboxes in expanded mode
+        if (expanded && !cfg.dragMode && e.actionMasked == MotionEvent.ACTION_UP) {
+            val liveAct = LiveActivityHub.getPrimaryLiveActivity()
+            if (liveAct?.kind == LiveActivityHub.ActivityKind.CALL && e.y in (height * 0.55f)..height.toFloat()) {
+                SettleIslandService.instance?.toggleCallMute()
+                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                return true
+            }
+            if (playing && e.x > (width - dp(92f)) && e.y in dp(10f)..dp(36f)) {
+                SettleIslandService.instance?.cycleAudioOutput()
+                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                return true
+            }
+        }
+
         // Unified gesture coordinator (prevents touch lockups, Play/Pause blocking, and bounce re-open)
         val nowTouch = android.os.SystemClock.uptimeMillis()
         if (e.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -1333,7 +1348,12 @@ class IslandView(ctx: Context) : View(ctx) {
                         swipeDownX = -1f
                         swipeDownY = -1f
                         if (kotlin.math.abs(dx) > dp(36f) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
-                            activePillPage = (activePillPage + 1) % 2
+                            val dir = if (dx < 0f) 1 else -1
+                            if (playing && LiveActivityHub.activeSessions.size > 1) {
+                                SettleIslandService.instance?.switchMediaSession(dir)
+                            } else {
+                                activePillPage = (activePillPage + 1) % 2
+                            }
                             pageSlideOffset = if (dx < 0f) -dp(22f) else dp(22f)
                             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                             invalidate()

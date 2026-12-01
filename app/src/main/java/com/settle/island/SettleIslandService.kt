@@ -209,6 +209,7 @@ class SettleIslandService : NotificationListenerService() {
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
+        try { unregisterReceiver(sysEventsReceiver) } catch (_: Throwable) {}
         AudioSyncEngine.stop()
         NearbyDeviceScanner.stopScan()
         instance = null
@@ -787,10 +788,65 @@ class SettleIslandService : NotificationListenerService() {
         island?.updateLyricLine(line)
     }
 
+
+    private val sysEventsReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            val act = intent?.action ?: return
+            when (act) {
+                android.content.Intent.ACTION_BATTERY_CHANGED -> LiveActivityHub.onBatteryChanged(intent)
+                android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    @Suppress("DEPRECATION")
+                    val dev = intent.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                    LiveActivityHub.onBluetoothConnected(this@SettleIslandService, dev)
+                }
+                android.content.Intent.ACTION_SCREEN_OFF,
+                android.content.Intent.ACTION_USER_PRESENT,
+                android.content.Intent.ACTION_CONFIGURATION_CHANGED -> refresh()
+            }
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: android.content.Intent?) {
+        super.onTaskRemoved(rootIntent)
+        try {
+            val restartIntent = android.content.Intent(applicationContext, SettleIslandService::class.java)
+            val pi = android.app.PendingIntent.getService(
+                applicationContext, 991, restartIntent,
+                android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val am = getSystemService(android.content.Context.ALARM_SERVICE) as? android.app.AlarmManager
+            am?.set(
+                android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                android.os.SystemClock.elapsedRealtime() + 800L,
+                pi
+            )
+        } catch (_: Throwable) {}
+    }
+
+    fun switchMediaSession(delta: Int = 1) {
+        LiveActivityHub.cycleMediaSession(this, delta)
+        refresh()
+    }
+
+    fun cycleAudioOutput() {
+        val label = LiveActivityHub.cycleAudioOutput(this)
+        android.widget.Toast.makeText(this, "Audio Output: $label", android.widget.Toast.LENGTH_SHORT).show()
+        refresh()
+    }
+
+    fun toggleCallMute() {
+        LiveActivityHub.toggleCallMute(this)
+        refresh()
+    }
+
     fun refresh() {
         val latestCfg = Prefs.read(this)
         island?.let { v ->
             isOverlayActive = true
+            LiveActivityHub.refreshMediaSessions(this)
+            LiveActivityHub.refreshOutputLabel(this)
+            val hideNow = LiveActivityHub.shouldHideIsland(this, latestCfg)
+            v.visibility = if (hideNow) android.view.View.GONE else android.view.View.VISIBLE
             v.applyConfig(latestCfg)
             try {
                 val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager

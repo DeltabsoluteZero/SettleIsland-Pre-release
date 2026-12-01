@@ -185,6 +185,8 @@ class MainActivity : AppCompatActivity() {
         val testChips = ChipGroup(this).apply { isSingleLine = true }
         val triggers = listOf(
             "Scan Nearby" to "scan",
+            "Test Timer" to "timer",
+            "Test Nav" to "nav",
             "Test Boom" to "boom",
             "Test OTP" to "otp",
             "Test Live App" to "live",
@@ -753,6 +755,29 @@ class MainActivity : AppCompatActivity() {
         readerCard.addView(btnRow)
 
         val mediaCard = addM3Card("Media, Hardware Pills & Smart Tools", "Album art, audio device badge, system pills & smart utilities")
+        val outputRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        val switchSessionBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Switch Media App"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                SettleIslandService.instance?.switchMediaSession(1)
+                val activeName = LiveActivityHub.getActiveSessionTitle(this@MainActivity).ifEmpty { "Single media session" }
+                toast("Active session: $activeName")
+            }
+        }
+        val switchOutBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Switch Audio Output"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                SettleIslandService.instance?.cycleAudioOutput()
+            }
+        }
+        outputRow.addView(switchSessionBtn)
+        outputRow.addView(switchOutBtn)
+        mediaCard.addView(outputRow)
         addM3Switch(mediaCard, "Show Album Art", "Display album cover thumbnail and background art", c.showAlbumArt) { put("showAlbumArt", it) }
         addM3Switch(mediaCard, "Spinning Album Disc", "Rotate album cover slowly while music plays", c.spinArt) { put("spinArt", it) }
         addM3Switch(mediaCard, "Show Remaining Track Time", "Display countdown (-1:24) instead of total track length", c.remainingTime) { put("remainingTime", it) }
@@ -1122,6 +1147,29 @@ class MainActivity : AppCompatActivity() {
         addM3Switch(behaviorCard, "OLED Burn-In Pixel Shift", "Subtly shift idle pill position to protect screen", c.burnInShift) { put("burnInShift", it) }
         addM3Switch(behaviorCard, "Auto-Dim at Night", "Lower island brightness late at night", c.autoDimNight) { put("autoDimNight", it) }
 
+        val oemCard = addM3Card(
+            "OEM Battery & Performance Safeguards",
+            "Prevent HyperOS, One UI, or ColorOS from killing SettleIsland in the background"
+        )
+        val oemRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val autostartBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "OEM Autostart"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                openOemBatterySettings()
+            }
+        }
+        val usageStatsBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "App Blacklist Access"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
+        }
+        oemRow.addView(autostartBtn)
+        oemRow.addView(usageStatsBtn)
+        oemCard.addView(oemRow)
+
         val backupCard = addM3Card("Config Backup & Restore", "Export or import all settings via JSON clipboard")
         val bRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val exportBtn = MaterialButton(this).apply {
@@ -1174,6 +1222,32 @@ class MainActivity : AppCompatActivity() {
     // NATIVE MATERIAL 3 COMPONENT BUILDERS & DIALOGS
     // ═══════════════════════════════════════════════════════════════════════
     private fun runTestTrigger(code: String) {
+        if (code == "timer") {
+            LiveActivityHub.timerItem = LiveActivityHub.LiveItem(
+                kind = LiveActivityHub.ActivityKind.TIMER,
+                title = "Kitchen Timer",
+                subtitle = "5m countdown active",
+                badge = "TIMER",
+                accentHex = "#FBBF24",
+                targetTimeMs = System.currentTimeMillis() + 5 * 60_000L,
+                isCountdown = true
+            )
+            syncOverlay()
+            toast("Started 5m Live Timer pill")
+            return
+        }
+        if (code == "nav") {
+            LiveActivityHub.navItem = LiveActivityHub.LiveItem(
+                kind = LiveActivityHub.ActivityKind.NAVIGATION,
+                title = "↱ 250m • Turn right",
+                subtitle = "Sukhumvit Rd • 6 min ETA",
+                badge = "NAV",
+                accentHex = "#34D399"
+            )
+            syncOverlay()
+            toast("Started Google Maps Navigation pill")
+            return
+        }
         if (code == "scan") {
             if (!NearbyDeviceScanner.hasScanPermission(this)) {
                 requestNearbyPermissions()
@@ -1549,6 +1623,26 @@ class MainActivity : AppCompatActivity() {
         put("y", dp(6).toFloat())
         renderActiveTab()
         toast("Centered at top status bar (no cutout inset reported)")
+    }
+
+
+    private fun openOemBatterySettings() {
+        val candidates = listOf(
+            Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            Intent().setClassName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"),
+            Intent().setClassName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            Intent().setClassName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        )
+        for (intent in candidates) {
+            try {
+                if (packageManager.resolveActivity(intent, 0) != null) {
+                    startActivity(intent)
+                    return
+                }
+            } catch (_: Throwable) {}
+        }
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 
     private fun resolveAttrColor(attr: Int): Int {
