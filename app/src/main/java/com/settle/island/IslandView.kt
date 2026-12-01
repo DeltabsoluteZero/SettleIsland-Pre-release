@@ -63,7 +63,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun wC() = dp(if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw)
     private fun hC() = dp(cfg.shape.ch)
     private fun wE() = min(dp(364f), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
-    private fun hE() = if (notifActive) dp(104f) + off() else dp(196f) + off()
+    private fun hE() = if (notifActive) dp(118f) + off() else dp(196f) + off()
     private fun bodyW() = min(lerp(wC(), wE(), k), width.toFloat())
     private fun bodyH() = min(lerp(hC(), hE(), k), height.toFloat())
     private fun bodyLeft() = (width - bodyW()) / 2f
@@ -504,6 +504,12 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     // ---- drawing helpers ------------------------------------------------------------------------
+    private fun fitText(s: String, maxW: Float): String {
+        if (maxW <= 0f || s.isEmpty()) return ""
+        val n = p.breakText(s, true, maxW, null)
+        return if (n >= s.length) s else s.take(max(0, n - 1)) + "…"
+    }
+
     private fun applyTextShadow(enable: Boolean) {
         if (enable && cfg.bg == "transparent") {
             p.setShadowLayer(dp(3f), 0f, dp(1f), Color.argb(200, 0, 0, 0))
@@ -579,14 +585,12 @@ class IslandView(ctx: Context) : View(ctx) {
         p.strokeWidth = dp(1.3f)
         when (kind) {
             "bt", "wired", "usb" -> {
-                // Headphone arc + earcups
                 c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r * 0.8f), 180f, 180f, false, p)
                 p.style = Paint.Style.FILL
                 c.drawRoundRect(cx - r - dp(1f), cy - dp(0.5f), cx - r + dp(2.4f), cy + r * 0.85f, dp(1.2f), dp(1.2f), p)
                 c.drawRoundRect(cx + r - dp(2.4f), cy - dp(0.5f), cx + r + dp(1f), cy + r * 0.85f, dp(1.2f), dp(1.2f), p)
             }
             else -> {
-                // Speaker cone + wave
                 p.style = Paint.Style.FILL
                 icon.reset()
                 icon.moveTo(cx - r * 0.8f, cy - r * 0.35f)
@@ -686,11 +690,11 @@ class IslandView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
         c.save(); c.clipPath(clip)
 
-        // ---- NOTIFICATION BANNER MODE -------------------------------------------------------
+        // ---- NOTIFICATION BANNER MODE (2-line wrapped body) ---------------------------------
         if (notifActive) {
-            val s = lerp(dp(22f), dp(46f), kc)
+            val s = lerp(dp(22f), dp(48f), kc)
             val ax = dp(14f)
-            val ay = lerp((hc - s) / 2f, o + (h - o - s) / 2f, kc)
+            val ay = lerp((hc - s) / 2f, o + dp(18f), kc)
             c.save()
             edge.reset(); edge.addRoundRect(ax, ay, ax + s, ay + s, dp(12f), dp(12f), Path.Direction.CW); c.clipPath(edge)
             artLayer(c, notifIcon, ax, ay, s, acc, 255)
@@ -699,20 +703,32 @@ class IslandView(ctx: Context) : View(ctx) {
             val tx = ax + s + dp(10f)
             val maxW = max(0f, w - tx - dp(16f))
             applyTextShadow(true)
-            p.typeface = boldTypeface; p.textSize = dp(11f)
+            p.typeface = boldTypeface; p.textSize = dp(10.5f)
             p.color = acc
-            c.drawText(notifApp.uppercase(), tx, ay + dp(12f), p)
+            c.drawText(fitText(notifApp.uppercase(), maxW), tx, ay + dp(11f), p)
 
             p.typeface = boldTypeface; p.textSize = dp(14.5f)
             p.color = Color.WHITE
-            val n1 = p.breakText(notifTitle, true, maxW, null)
-            c.drawText(if (n1 >= notifTitle.length) notifTitle else notifTitle.take(max(0, n1 - 1)) + "…", tx, ay + dp(28f), p)
+            c.drawText(fitText(notifTitle, maxW), tx, ay + dp(28f), p)
 
-            if (notifText.isNotBlank()) {
+            if (notifText.isNotBlank() && maxW > dp(12f)) {
                 p.typeface = baseTypeface; p.textSize = dp(12.5f)
-                p.color = Color.argb(215, 255, 255, 255)
-                val n2 = p.breakText(notifText, true, maxW, null)
-                c.drawText(if (n2 >= notifText.length) notifText else notifText.take(max(0, n2 - 1)) + "…", tx, ay + dp(44f), p)
+                p.color = Color.argb(220, 255, 255, 255)
+                val cleanBody = notifText.replace('\n', ' ')
+                var brk1 = p.breakText(cleanBody, true, maxW, null)
+                if (brk1 < cleanBody.length) {
+                    val lastSpace = cleanBody.lastIndexOf(' ', brk1)
+                    if (lastSpace > brk1 / 2) brk1 = lastSpace + 1
+                }
+                val line1 = cleanBody.substring(0, brk1).trimEnd()
+                c.drawText(line1, tx, ay + dp(45f), p)
+
+                if (brk1 < cleanBody.length) {
+                    val rest = cleanBody.substring(brk1).trimStart()
+                    if (rest.isNotEmpty()) {
+                        c.drawText(fitText(rest, maxW), tx, ay + dp(61f), p)
+                    }
+                }
             }
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -737,27 +753,41 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(12.5f)
             p.color = if (currentFps >= 55) Color.rgb(80, 235, 160) else Color.rgb(255, 180, 70)
-            c.drawText("$currentFps FPS", ax + s + dp(10f), h / 2f + dp(4.5f), p)
+            val fpsStr = "$currentFps FPS"
+            val fpsX = ax + s + dp(8f)
+            c.drawText(fpsStr, fpsX, h / 2f + dp(4.5f), p)
+            val fpsW = p.measureText(fpsStr)
+
             p.typeface = baseTypeface; p.textSize = dp(11f)
             p.color = Color.argb(210, 255, 255, 255)
-            p.textAlign = Paint.Align.RIGHT
-            c.drawText(deviceName.take(10), w - dp(12f), h / 2f + dp(4f), p)
-            p.textAlign = Paint.Align.LEFT
+            val availDev = max(0f, w - (fpsX + fpsW + dp(10f)) - dp(12f))
+            if (availDev > dp(16f)) {
+                p.textAlign = Paint.Align.RIGHT
+                c.drawText(fitText(deviceName, availDev), w - dp(12f), h / 2f + dp(4f), p)
+                p.textAlign = Paint.Align.LEFT
+            }
             applyTextShadow(false)
             c.restore(); c.restore()
             return
         }
 
-        // ---- TITLE (MARQUEE) + ARTIST + DEVICE/FPS BADGE ------------------------------------
+        // ---- TITLE (MARQUEE WITH FONTMETRICS) + ARTIST + DEVICE/FPS BADGE --------------------
         val tx = ax + s + dp(10f)
-        val fpsCompactReserve = if (cfg.showFpsPill && kc < 0.25f) dp(44f) else 0f
-        val vizSpace = (if (!cfg.showVizCompact && kc < 0.25f) dp(14f) else lerp(dp(40f), dp(48f), kc)) + fpsCompactReserve
+        applyTextShadow(true)
+
+        var fpsTagW = 0f
+        val fpsTag = "${currentFps}fps"
+        if (cfg.showFpsPill && kc < 0.35f) {
+            p.typeface = boldTypeface; p.textSize = dp(10.5f)
+            fpsTagW = p.measureText(fpsTag) + dp(8f)
+        }
+
+        val vizSpace = (if (!cfg.showVizCompact && kc < 0.25f) dp(14f) else lerp(dp(40f), dp(48f), kc)) + fpsTagW
         val maxW = max(0f, w - tx - vizSpace)
         val displayTitle = title.ifEmpty { "SettleIsland" }
         val ta = if (sh.text) 255 else (ss(.3f, .8f, kc) * 255).toInt()
         var marqueeActive = false
 
-        applyTextShadow(true)
         if (ta > 4 && maxW > dp(12f)) {
             p.color = Color.argb(ta, 255, 255, 255); p.typeface = boldTypeface; p.textSize = lerp(dp(12.5f), dp(16.5f), kc)
             val ty = lerp(h / 2 + dp(4.5f), ay + dp(22f), kc)
@@ -769,8 +799,9 @@ class IslandView(ctx: Context) : View(ctx) {
                 val gapW = dp(32f)
                 val span = tw + gapW
                 val shift = (t * dp(26f)) % span
+                val fm = p.fontMetrics
                 c.save()
-                c.clipRect(tx, ty - dp(20f), tx + maxW, ty + dp(8f))
+                c.clipRect(tx, ty + fm.ascent - dp(4f), tx + maxW, ty + fm.descent + dp(4f))
                 c.drawText(displayTitle, tx - shift, ty, p)
                 c.drawText(displayTitle, tx - shift + span, ty, p)
                 c.restore()
@@ -783,7 +814,8 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(10.5f)
             p.color = Color.argb(fa, 80, 235, 160)
             p.textAlign = Paint.Align.RIGHT
-            c.drawText("${currentFps}fps", w - dp(38f), hc / 2f + dp(3.8f), p)
+            val rightAnchor = if (cfg.showVizCompact) w - dp(38f) else w - dp(14f)
+            c.drawText(fpsTag, rightAnchor, hc / 2f + dp(3.8f), p)
             p.textAlign = Paint.Align.LEFT
         }
 
@@ -791,32 +823,40 @@ class IslandView(ctx: Context) : View(ctx) {
         if (aa > .01f && maxW > dp(12f)) {
             p.typeface = baseTypeface; p.textSize = dp(13.5f); p.color = Color.argb((aa * 200).toInt(), 255, 255, 255)
             val showArtist = artist.ifEmpty { "Ready" }
-            val n = p.breakText(showArtist, true, maxW, null)
-            val fitArtist = if (n >= showArtist.length) showArtist else showArtist.take(max(0, n - 1)) + "…"
-            c.drawText(fitArtist, tx, ay + dp(40f), p)
+            c.drawText(fitText(showArtist, maxW), tx, ay + dp(40f), p)
 
-            // Listening device + FPS + battery status line
+            // Auto-fitting Listening Device + FPS + Battery status line
             if (cfg.showDeviceBadge || cfg.showFpsPill || cfg.showBattery) {
                 val badgeY = ay + dp(58f)
-                var bx = tx
+                val rightLimit = w - dp(16f)
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
+
+                val batTxt = if (cfg.showBattery) "${if (charging) "⚡" else ""}$batteryPct%" else ""
+                val batW = if (batTxt.isNotEmpty()) p.measureText(batTxt) + dp(8f) else 0f
+
+                val fpsTxt = if (cfg.showFpsPill) "$currentFps FPS" else ""
+                val fpsW = if (fpsTxt.isNotEmpty()) p.measureText(fpsTxt) + dp(8f) else 0f
+
+                var bx = tx
                 if (cfg.showDeviceBadge) {
+                    val volSuffix = " • $volumePct%"
+                    val fixedDevW = dp(13f) + p.measureText(volSuffix) + dp(8f)
+                    val availForName = max(0f, rightLimit - bx - batW - fpsW - fixedDevW)
                     p.color = Color.argb((aa * 240).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
                     drawDeviceIcon(c, bx + dp(5f), badgeY - dp(3.5f), dp(4.5f), deviceKind)
                     bx += dp(13f)
-                    val devLabel = "${deviceName.take(16)} • $volumePct%"
+                    val fittedDev = if (availForName > dp(16f)) fitText(deviceName, availForName) else deviceName.take(6)
+                    val devLabel = "$fittedDev$volSuffix"
                     c.drawText(devLabel, bx, badgeY, p)
                     bx += p.measureText(devLabel) + dp(8f)
                 }
-                if (cfg.showFpsPill) {
+                if (cfg.showFpsPill && bx + fpsW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 80, 235, 160)
-                    val fpsTxt = "$currentFps FPS"
                     c.drawText(fpsTxt, bx, badgeY, p)
-                    bx += p.measureText(fpsTxt) + dp(8f)
+                    bx += fpsW
                 }
-                if (cfg.showBattery) {
+                if (cfg.showBattery && bx + batW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 185).toInt(), 255, 255, 255)
-                    val batTxt = "${if (charging) "⚡" else ""}$batteryPct%"
                     c.drawText(batTxt, bx, badgeY, p)
                 }
             }
@@ -855,7 +895,6 @@ class IslandView(ctx: Context) : View(ctx) {
             val al = (cg * 255).toInt()
             val cy = o + dp(148f) + (1f - cg) * dp(12f); val cx = w / 2; val q = dp(8f)
 
-            // Subtle circular touch targets for Prev / Next
             p.style = Paint.Style.FILL
             p.color = Color.argb((al * 0.12f).toInt(), 255, 255, 255)
             c.drawCircle(cx - dp(72f), cy, dp(18f), p)

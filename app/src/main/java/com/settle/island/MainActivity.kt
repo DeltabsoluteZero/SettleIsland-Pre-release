@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.io.FileOutputStream
@@ -154,7 +155,7 @@ class MainActivity : ComponentActivity() {
         val notif = b
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle("New Message • Alex")
-            .setContentText("Yo! SettleIsland notification banner is working live.")
+            .setContentText("Yo! SettleIsland notification banner wraps cleanly across two lines without cutting text.")
             .build()
         nm.notify(9091, notif)
     }
@@ -212,7 +213,7 @@ class MainActivity : ComponentActivity() {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Reset all settings to defaults")
+                        Text("Reset all settings to defaults", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     Spacer(Modifier.height(24.dp))
                 }
@@ -232,7 +233,7 @@ class MainActivity : ComponentActivity() {
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
                             if (enabled) "Dynamic Island Active" else "Dynamic Island Paused",
                             style = MaterialTheme.typography.titleMedium,
@@ -254,13 +255,13 @@ class MainActivity : ComponentActivity() {
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (preview) "Hide preview" else "Live preview")
+                        Text(if (preview) "Hide preview" else "Live preview", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                     OutlinedButton(
                         onClick = { sendTestNotification() },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Test notification")
+                        Text("Test alert", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -272,7 +273,7 @@ class MainActivity : ComponentActivity() {
         val res = updateResult
         Section("App Updates") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
                         when {
                             res?.hasUpdate == true -> "Update available: ${res.latestVersion}"
@@ -285,14 +286,14 @@ class MainActivity : ComponentActivity() {
                         updateError ?: res?.notes ?: "Scans DeltabsoluteZero/SettleIsland-Pre-release for new builds",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (updateError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3
+                        maxLines = 6
                     )
                 }
                 FilledTonalButton(
                     onClick = { scanUpdates(silent = false) },
                     enabled = !scanningUpdate && !downloadingUpdate
                 ) {
-                    Text(if (scanningUpdate) "Scanning..." else "Scan update")
+                    Text(if (scanningUpdate) "Scanning..." else "Scan update", maxLines = 1, softWrap = false)
                 }
             }
             if (downloadingUpdate) {
@@ -309,14 +310,14 @@ class MainActivity : ComponentActivity() {
                             onClick = { installApkUpdate(res.apkDownloadUrl, res.latestSha) },
                             enabled = !downloadingUpdate
                         ) {
-                            Text("Download & Install APK")
+                            Text("Download & Install APK", maxLines = 1, softWrap = false)
                         }
                     }
                     OutlinedButton(onClick = {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(res.htmlUrl)))
                         UpdateChecker.markInstalled(this@MainActivity, res.latestSha)
                     }) {
-                        Text(if (res.apkDownloadUrl != null) "View release" else "Open GitHub build")
+                        Text(if (res.apkDownloadUrl != null) "View release" else "Open GitHub build", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -407,12 +408,14 @@ class MainActivity : ComponentActivity() {
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { openFontPicker() }) {
-                    Text("Import .ttf / .otf file")
+                    Text("Import .ttf / .otf", maxLines = 1, softWrap = false)
                 }
                 Text(
                     if (customName.isNotEmpty()) customName else "No custom file loaded",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -455,8 +458,12 @@ class MainActivity : ComponentActivity() {
         Section("Cutout & Position") {
             Chips(Prefs.Shape.values().map { it.key to it.label }, shape) { setShape(it); setGap(Prefs.Shape.of(it).gap) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { detect(setShape, setX, setY, setGap, size) }) { Text("Auto-detect cutout") }
-                OutlinedButton(onClick = { setX(0f); setY(8f); setSize(100f); setGap(sh.gap) }) { Text("Center") }
+                FilledTonalButton(onClick = { detect(setShape, setX, setY, setGap, size) }) {
+                    Text("Auto-detect cutout", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(onClick = { setX(0f); setY(8f); setSize(100f); setGap(sh.gap) }) {
+                    Text("Center", maxLines = 1, softWrap = false)
+                }
             }
             SwitchRow("Preview island", "Keep demo card open while adjusting sliders", preview) {
                 preview = it; sp.edit().putBoolean("preview", it).apply()
@@ -540,14 +547,14 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 @Composable
 private fun StatusRow(label: String, ok: Boolean, action: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
             Text(label)
             Text(
                 if (ok) "Granted" else "Needed", style = MaterialTheme.typography.bodySmall,
                 color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
             )
         }
-        if (!ok) FilledTonalButton(onClick = onClick) { Text(action) }
+        if (!ok) FilledTonalButton(onClick = onClick) { Text(action, maxLines = 1, softWrap = false) }
     }
 }
 
@@ -576,7 +583,7 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
 @Composable
 private fun Chips(options: List<Pair<String, String>>, selected: String, set: (String) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (k, l) -> FilterChip(selected = selected == k, onClick = { set(k) }, label = { Text(l) }) }
+        options.forEach { (k, l) -> FilterChip(selected = selected == k, onClick = { set(k) }, label = { Text(l, maxLines = 1, softWrap = false) }) }
     }
 }
 
@@ -597,7 +604,7 @@ private fun AccentChips(selected: String, set: (String) -> Unit) {
             FilterChip(
                 selected = selected == k,
                 onClick = { set(k) },
-                label = { Text(label) },
+                label = { Text(label, maxLines = 1, softWrap = false) },
                 leadingIcon = if (swatch != null) {
                     {
                         Box(

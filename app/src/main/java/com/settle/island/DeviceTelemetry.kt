@@ -3,12 +3,16 @@ package com.settle.island
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
+import kotlin.math.abs
+import kotlin.math.max
 
-/** Detects current listening/audio output device, volume, and battery status. */
+/** Detects audio output device, volume, battery, ringer mode, and dual-color cover art palette. */
 object DeviceTelemetry {
     data class AudioRoute(
         val name: String,
@@ -24,7 +28,6 @@ object DeviceTelemetry {
 
         val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
 
-        // Priority: Bluetooth -> USB -> Wired -> Speaker
         val bt = outputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
@@ -67,5 +70,35 @@ object DeviceTelemetry {
         val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt() else 100
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         return pct to charging
+    }
+
+    fun ringerInfo(ctx: Context): Pair<String, String> {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        return when (am.ringerMode) {
+            AudioManager.RINGER_MODE_SILENT -> "Silent Mode" to "silent"
+            AudioManager.RINGER_MODE_VIBRATE -> "Vibrate Mode" to "vibrate"
+            else -> "Ring Mode" to "ring"
+        }
+    }
+
+    /** Extracts a vibrant primary and secondary color pair from 5 regions of album art. */
+    fun extractDualColors(bmp: Bitmap): Pair<Int, Int> {
+        val small = Bitmap.createScaledBitmap(bmp, 8, 8, true)
+        val pts = arrayOf(1 to 1, 6 to 1, 1 to 6, 6 to 6, 4 to 4)
+        val hsv = FloatArray(3)
+        val candidates = pts.map { (x, y) ->
+            val px = small.getPixel(x, y)
+            Color.colorToHSV(px, hsv)
+            hsv[1] = max(hsv[1], 0.52f)
+            hsv[2] = max(hsv[2], 0.82f)
+            Color.HSVToColor(hsv) to hsv[0]
+        }
+        val c1 = candidates.first().first
+        val h1 = candidates.first().second
+        val c2 = candidates.maxByOrNull { (_, h) ->
+            val diff = abs(h - h1)
+            if (diff > 180f) 360f - diff else diff
+        }?.first ?: c1
+        return c1 to c2
     }
 }
