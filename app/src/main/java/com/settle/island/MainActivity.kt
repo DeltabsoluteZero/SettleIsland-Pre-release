@@ -1,12 +1,16 @@
 package com.settle.island
 
 import android.Manifest
+import android.app.Activity
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -23,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -31,17 +37,127 @@ class MainActivity : ComponentActivity() {
     private var resetTick by mutableStateOf(0)
     private var preview by mutableStateOf(false)
 
+    // Update scanner state
+    private var scanningUpdate by mutableStateOf(false)
+    private var downloadingUpdate by mutableStateOf(false)
+    private var downloadPct by mutableStateOf(0)
+    private var updateResult by mutableStateOf<UpdateChecker.UpdateResult?>(null)
+    private var updateError by mutableStateOf<String?>(null)
+
+    private companion object {
+        const val REQ_FONT_FILE = 401
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         enableEdgeToEdge()
         sp = Prefs.sp(this)
         sp.edit().putBoolean("preview", false).apply()
+        if (sp.getBoolean("autoScanUpdates", true)) {
+            scanUpdates(silent = true)
+        }
         setContent { App() }
     }
 
     override fun onStart() { super.onStart(); sp.edit().putBoolean("preview", preview).apply() }
     override fun onStop() { super.onStop(); sp.edit().putBoolean("preview", false).apply() }
     override fun onResume() { super.onResume(); tick++ }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_FONT_FILE && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            importFontFile(uri)
+        }
+    }
+
+    private fun importFontFile(uri: Uri) {
+        try {
+            var fileName = "custom_font.ttf"
+            contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) {
+                    fileName = cursor.getString(idx) ?: fileName
+                }
+            }
+            val dest = File(filesDir, "custom_font.ttf")
+            contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output -> input.copyTo(output) }
+            }
+            sp.edit()
+                .putString("font", "custom")
+                .putString("customFontName", fileName)
+                .putLong("customFontRev", System.currentTimeMillis())
+                .apply()
+            resetTick++
+            Toast.makeText(this, "Imported font: $fileName", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Failed to load font: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun scanUpdates(silent: Boolean = false) {
+        if (scanningUpdate) return
+        scanningUpdate = true
+        updateError = null
+        Thread {
+            try {
+                val res = UpdateChecker.scan(this)
+                runOnUiThread {
+                    scanningUpdate = false
+                    updateResult = res
+                    if (!silent && !res.hasUpdate) {
+                        Toast.makeText(this, "You're up to date (${res.latestVersion})", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    scanningUpdate = false
+                    updateError = e.message ?: "Network error"
+                    if (!silent) Toast.makeText(this, "Update scan failed", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun installApkUpdate(url: String, sha: String) {
+        if (downloadingUpdate) return
+        downloadingUpdate = true
+        downloadPct = 0
+        Thread {
+            try {
+                UpdateChecker.downloadAndInstallApk(this, url) { pct ->
+                    runOnUiThread { downloadPct = pct }
+                }
+                UpdateChecker.markInstalled(this, sha)
+                runOnUiThread {
+                    downloadingUpdate = false
+                    Toast.makeText(this, "Installer opened", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    downloadingUpdate = false
+                    Toast.makeText(this, "Download failed: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun sendTestNotification() {
+        val nm = getSystemService(NotificationManager::class.java)
+        val chId = "settle_island_test"
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel(chId, "Test Alerts", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(this, chId) else android.app.Notification.Builder(this)
+        val notif = b
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("New Message • Alex")
+            .setContentText("Yo! SettleIsland notification banner is working live.")
+            .build()
+        nm.notify(9091, notif)
+    }
 
     // ---- preference-backed Compose state -------------------------------------------------
     @Composable private fun bool(k: String, d: Boolean): Pair<Boolean, (Boolean) -> Unit> {
@@ -80,9 +196,12 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     HeroCard()
+                    UpdateCard()
                     SetupCard()
-                    StyleCard()
                     LookCard()
+                    FontCard()
+                    TelemetryAndNotifCard()
+                    StyleCard()
                     BehaviorCard()
                     GestureCard()
                     OutlinedButton(
@@ -103,6 +222,10 @@ class MainActivity : ComponentActivity() {
 
     @Composable private fun HeroCard() {
         val (enabled, setEnabled) = bool("enabled", true)
+        val t = tick
+        val route = remember(t) { DeviceTelemetry.currentRoute(this) }
+        val bat = remember(t) { DeviceTelemetry.batteryInfo(this) }
+
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             shape = MaterialTheme.shapes.extraLarge
@@ -116,9 +239,9 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         Text(
-                            "Live media pill with spring physics & gestures",
+                            "Output: ${route.name} (${route.volumePct}%) • Battery ${bat.first}%",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                         )
                     }
                     Switch(checked = enabled, onCheckedChange = setEnabled)
@@ -133,8 +256,71 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Text(if (preview) "Hide preview" else "Live preview")
                     }
+                    OutlinedButton(
+                        onClick = { sendTestNotification() },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Test notification")
+                    }
                 }
             }
+        }
+    }
+
+    @Composable private fun UpdateCard() {
+        val (autoScan, setAutoScan) = bool("autoScanUpdates", true)
+        val res = updateResult
+        Section("App Updates") {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        when {
+                            res?.hasUpdate == true -> "Update available: ${res.latestVersion}"
+                            res != null -> "Up to date (${res.latestVersion})"
+                            else -> "GitHub OTA Scanner"
+                        },
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Text(
+                        updateError ?: res?.notes ?: "Scans DeltabsoluteZero/SettleIsland-Pre-release for new builds",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (updateError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3
+                    )
+                }
+                FilledTonalButton(
+                    onClick = { scanUpdates(silent = false) },
+                    enabled = !scanningUpdate && !downloadingUpdate
+                ) {
+                    Text(if (scanningUpdate) "Scanning..." else "Scan update")
+                }
+            }
+            if (downloadingUpdate) {
+                LinearProgressIndicator(
+                    progress = { downloadPct / 100f },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Downloading APK... $downloadPct%", style = MaterialTheme.typography.bodySmall)
+            }
+            if (res != null && res.hasUpdate) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (res.apkDownloadUrl != null) {
+                        Button(
+                            onClick = { installApkUpdate(res.apkDownloadUrl, res.latestSha) },
+                            enabled = !downloadingUpdate
+                        ) {
+                            Text("Download & Install APK")
+                        }
+                    }
+                    OutlinedButton(onClick = {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(res.htmlUrl)))
+                        UpdateChecker.markInstalled(this@MainActivity, res.latestSha)
+                    }) {
+                        Text(if (res.apkDownloadUrl != null) "View release" else "Open GitHub build")
+                    }
+                }
+            }
+            SwitchRow("Auto-scan on startup", "Check for new updates when opening SettleIsland", autoScan, setAutoScan)
         }
     }
 
@@ -143,13 +329,21 @@ class MainActivity : ComponentActivity() {
         val ov = remember(t) { Settings.canDrawOverlays(this) }
         val nl = remember(t) { Settings.Secure.getString(contentResolver, "enabled_notification_listeners")?.contains(packageName) == true }
         val au = remember(t) { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+        val bt = remember(t) {
+            if (Build.VERSION.SDK_INT >= 31) checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+            else true
+        }
         Section("Permissions") {
-            if (ov && nl) Text("All required permissions granted. Play music in any app to see the island.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             StatusRow("Display over other apps", ov, "Allow") {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             }
-            StatusRow("Notification access (reads current song)", nl, "Allow") {
+            StatusRow("Notification access (media & alerts)", nl, "Allow") {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+            StatusRow("Bluetooth device names (optional)", bt, "Allow") {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
+                }
             }
             StatusRow("Microphone beat sync (optional)", au, "Allow") {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
@@ -157,41 +351,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    @Composable private fun StyleCard() {
-        val (shape, setShape) = str("shape", "float")
-        val (x, setX) = flt("x", 0f)
-        val (y, setY) = flt("y", 8f)
-        val (size, setSize) = flt("size", 100f)
-        val (gap, setGap) = flt("gap", 30f)
-        val sh = Prefs.Shape.of(shape)
-        Section("Cutout & Position") {
-            Text("Match your front camera cutout, then fine-tune with the sliders.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            Chips(Prefs.Shape.values().map { it.key to it.label }, shape) { setShape(it); setGap(Prefs.Shape.of(it).gap) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { detect(setShape, setX, setY, setGap, size) }) { Text("Auto-detect cutout") }
-                OutlinedButton(onClick = { setX(0f); setY(8f); setSize(100f); setGap(sh.gap) }) { Text("Center") }
-            }
-            SwitchRow("Preview island", "Keep demo card open while adjusting sliders", preview) {
-                preview = it; sp.edit().putBoolean("preview", it).apply()
-            }
-            SliderRow("Horizontal offset", x, -200f..200f, "dp", setX)
-            if (!sh.attached) SliderRow("Top margin", y, 0f..80f, "dp", setY)
-            if (sh.gap > 0f) SliderRow("Camera gap width", gap, 10f..140f, "dp", setGap)
-            SliderRow("Island scale", size, 70f..140f, "%", setSize)
-        }
-    }
-
     @Composable private fun LookCard() {
         val (viz, setViz) = str("viz", "bars")
         val (accent, setAccent) = str("accent", "art")
-        val (bg, setBg) = str("bg", "glass")
+        val (bg, setBg) = str("bg", "transparent")
         val (glow, setGlow) = flt("glow", 100f)
         val (spinArt, setSpinArt) = bool("spinArt", false)
         val (showVizCompact, setShowVizCompact) = bool("showVizCompact", true)
-        Section("Look & Style") {
+        Section("Look & Transparency") {
             Text("Surface style", style = MaterialTheme.typography.labelLarge)
             Chips(
-                listOf("glass" to "Liquid Glass", "black" to "Pure black", "tint" to "Tinted", "neon" to "Neon"),
+                listOf(
+                    "transparent" to "Transparent",
+                    "glass" to "Liquid Glass",
+                    "black" to "Pure black",
+                    "tint" to "Tinted",
+                    "neon" to "Neon"
+                ),
                 bg, setBg
             )
             Text("Visualizer", style = MaterialTheme.typography.labelLarge)
@@ -204,6 +380,91 @@ class MainActivity : ComponentActivity() {
             SliderRow("Border glow intensity", glow, 0f..150f, "%", setGlow)
             SwitchRow("Spinning vinyl art", "Rotates album cover like a disc while playing", spinArt, setSpinArt)
             SwitchRow("Compact visualizer", "Show mini equalizer when island is collapsed", showVizCompact, setShowVizCompact)
+        }
+    }
+
+    @Composable private fun FontCard() {
+        val (font, setFont) = str("font", "default")
+        val customName = remember(resetTick) { sp.getString("customFontName", "") ?: "" }
+        Section("Typography & Custom Font") {
+            Text("Built-in fonts", style = MaterialTheme.typography.labelLarge)
+            Chips(
+                listOf(
+                    "default" to "System",
+                    "mono" to "Monospace",
+                    "serif" to "Serif",
+                    "light" to "Light",
+                    "condensed" to "Condensed",
+                    "custom" to "Custom File"
+                ),
+                font
+            ) { chosen ->
+                if (chosen == "custom" && !File(filesDir, "custom_font.ttf").exists()) {
+                    openFontPicker()
+                } else {
+                    setFont(chosen)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { openFontPicker() }) {
+                    Text("Import .ttf / .otf file")
+                }
+                Text(
+                    if (customName.isNotEmpty()) customName else "No custom file loaded",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun openFontPicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(intent, REQ_FONT_FILE)
+    }
+
+    @Composable private fun TelemetryAndNotifCard() {
+        val (showDeviceBadge, setShowDeviceBadge) = bool("showDeviceBadge", true)
+        val (showFpsPill, setShowFpsPill) = bool("showFpsPill", false)
+        val (showBattery, setShowBattery) = bool("showBattery", true)
+        val (notifEnabled, setNotifEnabled) = bool("notifEnabled", true)
+        val (notifDuration, setNotifDuration) = flt("notifDuration", 4f)
+        Section("Device Info, FPS & Notifications") {
+            SwitchRow("Listening device badge", "Show Bluetooth/Headphones/Speaker & volume in island", showDeviceBadge, setShowDeviceBadge)
+            SwitchRow("Live FPS tracker", "Show real-time screen FPS in island (even when idle)", showFpsPill, setShowFpsPill)
+            SwitchRow("Battery percentage", "Display battery % next to audio output", showBattery, setShowBattery)
+            SwitchRow("Incoming notifications", "Pop open a banner when new messages arrive", notifEnabled, setNotifEnabled)
+            if (notifEnabled) {
+                SliderRow("Notification duration", notifDuration, 2f..10f, "s", setNotifDuration)
+            }
+        }
+    }
+
+    @Composable private fun StyleCard() {
+        val (shape, setShape) = str("shape", "float")
+        val (x, setX) = flt("x", 0f)
+        val (y, setY) = flt("y", 8f)
+        val (size, setSize) = flt("size", 100f)
+        val (gap, setGap) = flt("gap", 30f)
+        val sh = Prefs.Shape.of(shape)
+        Section("Cutout & Position") {
+            Chips(Prefs.Shape.values().map { it.key to it.label }, shape) { setShape(it); setGap(Prefs.Shape.of(it).gap) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { detect(setShape, setX, setY, setGap, size) }) { Text("Auto-detect cutout") }
+                OutlinedButton(onClick = { setX(0f); setY(8f); setSize(100f); setGap(sh.gap) }) { Text("Center") }
+            }
+            SwitchRow("Preview island", "Keep demo card open while adjusting sliders", preview) {
+                preview = it; sp.edit().putBoolean("preview", it).apply()
+            }
+            SliderRow("Horizontal offset", x, -200f..200f, "dp", setX)
+            if (!sh.attached) SliderRow("Top margin", y, 0f..80f, "dp", setY)
+            if (sh.gap > 0f) SliderRow("Camera gap width", gap, 10f..140f, "dp", setGap)
+            SliderRow("Island scale", size, 70f..140f, "%", setSize)
         }
     }
 
@@ -233,7 +494,8 @@ class MainActivity : ComponentActivity() {
             Text(
                 "• Tap pill: expand or collapse\n" +
                 "• Swipe left / right: next or previous track\n" +
-                "• Swipe down / up: expand or collapse\n" +
+                "• Swipe down / up: expand or collapse (or dismiss notification)\n" +
+                "• Tap notification banner: open that app directly\n" +
                 "• Tap album art or long-press: open music app\n" +
                 "• Tap right timestamp: toggle remaining / total time",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

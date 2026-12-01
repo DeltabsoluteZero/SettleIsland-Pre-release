@@ -9,10 +9,10 @@ object Prefs {
 
     /** cw/ch = compact size (dp). gap = empty space left for the camera. cr = compact corner radius (dp). */
     enum class Shape(val key: String, val label: String, val cw: Float, val ch: Float, val gap: Float, val cr: Float, val attached: Boolean, val text: Boolean) {
-        FLOAT("float", "Floating pill", 200f, 36f, 0f, 18f, false, true),
-        PUNCH("punch", "Punch-hole", 140f, 34f, 30f, 17f, false, false),
-        NOTCH("notch", "Notch", 200f, 30f, 96f, 12f, true, false),
-        DROP("drop", "Waterdrop", 150f, 30f, 40f, 15f, true, false);
+        FLOAT("float", "Floating pill", 206f, 36f, 0f, 18f, false, true),
+        PUNCH("punch", "Punch-hole", 144f, 34f, 30f, 17f, false, false),
+        NOTCH("notch", "Notch", 204f, 30f, 96f, 12f, true, false),
+        DROP("drop", "Waterdrop", 154f, 30f, 40f, 15f, true, false);
 
         companion object { fun of(k: String) = values().firstOrNull { it.key == k } ?: FLOAT }
     }
@@ -20,10 +20,14 @@ object Prefs {
     data class Cfg(
         val shape: Shape, val x: Float, val y: Float, val scale: Float, val gap: Float,
         val accent: String, val bg: String, val viz: String,
+        val font: String, val customFontName: String, val customFontRev: Long,
         val glow: Float, val spinArt: Boolean, val showVizCompact: Boolean,
+        val showDeviceBadge: Boolean, val showFpsPill: Boolean, val showBattery: Boolean,
+        val notifEnabled: Boolean, val notifDuration: Int,
         val peek: Boolean, val collapse: Int, val haptics: Boolean,
         val showPaused: Boolean, val hideAfter: Int, val hideLandscape: Boolean,
         val outsideCollapse: Boolean, val remainingTime: Boolean,
+        val autoScanUpdates: Boolean,
         val enabled: Boolean, val preview: Boolean
     )
 
@@ -37,11 +41,19 @@ object Prefs {
             scale = s.getFloat("size", 100f) / 100f,
             gap = s.getFloat("gap", shape.gap),
             accent = s.getString("accent", "art") ?: "art",
-            bg = s.getString("bg", "glass") ?: "glass",
+            bg = s.getString("bg", "transparent") ?: "transparent",
             viz = s.getString("viz", "bars") ?: "bars",
+            font = s.getString("font", "default") ?: "default",
+            customFontName = s.getString("customFontName", "") ?: "",
+            customFontRev = s.getLong("customFontRev", 0L),
             glow = s.getFloat("glow", 100f) / 100f,
             spinArt = s.getBoolean("spinArt", false),
             showVizCompact = s.getBoolean("showVizCompact", true),
+            showDeviceBadge = s.getBoolean("showDeviceBadge", true),
+            showFpsPill = s.getBoolean("showFpsPill", false),
+            showBattery = s.getBoolean("showBattery", true),
+            notifEnabled = s.getBoolean("notifEnabled", true),
+            notifDuration = s.getFloat("notifDuration", 4f).toInt(),
             peek = s.getBoolean("peek", true),
             collapse = s.getFloat("collapse", 4f).toInt(),
             haptics = s.getBoolean("haptics", true),
@@ -50,13 +62,19 @@ object Prefs {
             hideLandscape = s.getBoolean("hideLandscape", true),
             outsideCollapse = s.getBoolean("outsideCollapse", true),
             remainingTime = s.getBoolean("remainingTime", false),
+            autoScanUpdates = s.getBoolean("autoScanUpdates", true),
             enabled = s.getBoolean("enabled", true),
             preview = s.getBoolean("preview", false)
         )
     }
 
     fun reset(c: Context) {
-        val keepPreview = sp(c).getBoolean("preview", false)
-        sp(c).edit().clear().putBoolean("preview", keepPreview).apply()
+        val s = sp(c)
+        val keepPreview = s.getBoolean("preview", false)
+        val keepSha = s.getString("installed_sha", "") ?: ""
+        s.edit().clear()
+            .putBoolean("preview", keepPreview)
+            .putString("installed_sha", keepSha)
+            .apply()
     }
 }

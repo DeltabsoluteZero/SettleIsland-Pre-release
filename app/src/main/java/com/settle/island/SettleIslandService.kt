@@ -1,13 +1,23 @@
 package com.settle.island
 
 import android.Manifest
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.audiofx.Visualizer
 import android.media.session.MediaController
@@ -19,6 +29,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -29,6 +40,7 @@ class SettleIslandService : NotificationListenerService() {
     private val h = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
     private lateinit var msm: MediaSessionManager
+    private lateinit var am: AudioManager
     private lateinit var cn: ComponentName
     private lateinit var lp: LP
     private lateinit var cfg: Prefs.Cfg
@@ -37,6 +49,7 @@ class SettleIslandService : NotificationListenerService() {
     private var viz: Visualizer? = null
     private var vizTried = false
     private var pausedHide = false
+    private var lastNotifIntent: PendingIntent? = null
 
     private val cb = object : MediaController.Callback() {
         override fun onMetadataChanged(m: MediaMetadata?) = meta(m)
@@ -46,8 +59,24 @@ class SettleIslandService : NotificationListenerService() {
     private val sessionsCb = MediaSessionManager.OnActiveSessionsChangedListener { pick(it) }
     private val spl = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> applyCfg() }
     private val hideRun = Runnable { pausedHide = true; refresh() }
+
+    private val audioCb = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = pushTelemetry()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = pushTelemetry()
+    }
+
+    private val sysReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = pushTelemetry()
+    }
+
     private val loop = object : Runnable {
-        override fun run() { start(); startViz(); h.postDelayed(this, 3000) }
+        override fun run() {
+            start()
+            startViz()
+            pushTelemetry()
+            refresh()
+            h.postDelayed(this, 3000)
+        }
     }
 
     override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
@@ -58,20 +87,80 @@ class SettleIslandService : NotificationListenerService() {
         refresh()
     }
 
-    private fun sendMediaKey(c: MediaController, code: Int) {
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn == null || !::cfg.isInitialized || !cfg.enabled || !cfg.notifEnabled) return
+        if (sbn.packageName == packageName || sbn.packageName == "android" || sbn.packageName == "com.android.systemui") return
+        val n = sbn.notification ?: return
+        if ((n.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+        if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return
+
+        val extras = n.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+        val text = (if (!bigText.isNullOrEmpty()) bigText else extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()) ?: ""
+        if (title.isEmpty() && text.isEmpty()) return
+
+        val appName = try {
+            val ai = packageManager.getApplicationInfo(sbn.packageName, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        } catch (_: Exception) {
+            sbn.packageName.substringAfterLast('.')
+        }
+
+        val appIcon = try {
+            drawableToBitmap(packageManager.getApplicationIcon(sbn.packageName))
+        } catch (_: Exception) {
+            null
+        }
+
+        lastNotifIntent = n.contentIntent
+        h.post {
+            island?.showNotification(appName, title, text, appIcon)
+            refresh()
+        }
+    }
+
+    private fun drawableToBitmap(d: Drawable): Bitmap {
+        val w = 72; val h = 72
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        d.setBounds(0, 0, w, h)
+        d.draw(c)
+        return bmp
+    }
+
+    private fun dispatchMediaControl(c: MediaController?, code: Int) {
         val now = SystemClock.uptimeMillis()
-        c.dispatchMediaButtonEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
-        c.dispatchMediaButtonEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
+        val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0)
+        val up = KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0)
+        if (c != null) {
+            try {
+                c.dispatchMediaButtonEvent(down)
+                c.dispatchMediaButtonEvent(up)
+            } catch (_: Exception) {}
+        }
+        try {
+            am.dispatchMediaKeyEvent(down)
+            am.dispatchMediaKeyEvent(up)
+        } catch (_: Exception) {}
     }
 
     private fun start() {
         if (island != null || !Settings.canDrawOverlays(this)) return
         wm = getSystemService(WindowManager::class.java)
         msm = getSystemService(MediaSessionManager::class.java)
+        am = getSystemService(AudioManager::class.java)
         cn = ComponentName(this, SettleIslandService::class.java)
         cfg = Prefs.read(this)
         val v = IslandView(this).apply {
             visibility = View.GONE
+            onNotifTap = {
+                try {
+                    lastNotifIntent?.send()
+                } catch (_: Exception) {}
+                refresh()
+            }
             onAction = { a ->
                 val c = ctl
                 if (a == "open") {
@@ -82,27 +171,34 @@ class SettleIslandService : NotificationListenerService() {
                             ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                             ?.let { startActivity(it) }
                     } catch (_: Exception) {}
-                } else if (c != null) {
-                    val t = c.transportControls
-                    val actions = c.playbackState?.actions ?: 0L
-                    val isPlaying = c.playbackState?.state == PlaybackState.STATE_PLAYING ||
-                        c.playbackState?.state == PlaybackState.STATE_BUFFERING
+                } else {
+                    val t = c?.transportControls
+                    val isPlaying = c?.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                        c?.playbackState?.state == PlaybackState.STATE_BUFFERING
                     when (a) {
-                        "prev" -> if ((actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L) t.skipToPrevious()
-                                  else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                        "next" -> if ((actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L) t.skipToNext()
-                                  else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_NEXT)
-                        else -> if (isPlaying) {
-                            if ((actions and PlaybackState.ACTION_PAUSE) != 0L) t.pause()
-                            else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_PAUSE)
-                        } else {
-                            if ((actions and PlaybackState.ACTION_PLAY) != 0L) t.play()
-                            else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_PLAY)
+                        "prev" -> {
+                            try { t?.skipToPrevious() } catch (_: Exception) {}
+                            dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                        }
+                        "next" -> {
+                            try { t?.skipToNext() } catch (_: Exception) {}
+                            dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_NEXT)
+                        }
+                        else -> {
+                            if (isPlaying) {
+                                try { t?.pause() } catch (_: Exception) {}
+                                dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                            } else {
+                                try { t?.play() } catch (_: Exception) {}
+                                dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                            }
                         }
                     }
                 }
             }
-            onSeek = { ctl?.transportControls?.seekTo(it) }
+            onSeek = { pos ->
+                try { ctl?.transportControls?.seekTo(pos) } catch (_: Exception) {}
+            }
         }
         lp = LP(
             LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_APPLICATION_OVERLAY,
@@ -118,9 +214,23 @@ class SettleIslandService : NotificationListenerService() {
         v.cfg = cfg
         Prefs.sp(this).registerOnSharedPreferenceChangeListener(spl)
         msm.addOnActiveSessionsChangedListener(sessionsCb, cn)
+        am.registerAudioDeviceCallback(audioCb, h)
+        try {
+            registerReceiver(sysReceiver, IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+            })
+        } catch (_: Exception) {}
         pick(msm.getActiveSessions(cn))
+        pushTelemetry()
         refresh()
         if (cfg.preview) v.setDemo(true)
+    }
+
+    private fun pushTelemetry() {
+        val v = island ?: return
+        if (!::am.isInitialized) return
+        v.setDeviceTelemetry(DeviceTelemetry.currentRoute(this), DeviceTelemetry.batteryInfo(this))
     }
 
     private fun place() {
@@ -148,7 +258,8 @@ class SettleIslandService : NotificationListenerService() {
         val playing = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
             ctl?.playbackState?.state == PlaybackState.STATE_BUFFERING
         val allowedOrientation = !cfg.hideLandscape || !isLandscape || cfg.preview
-        val show = cfg.enabled && allowedOrientation && (cfg.preview || (ctl != null && !pausedHide && (playing || cfg.showPaused)))
+        val hasMedia = ctl != null && !pausedHide && (playing || cfg.showPaused)
+        val show = cfg.enabled && allowedOrientation && (cfg.preview || v.notifActive || cfg.showFpsPill || hasMedia)
         v.visibility = if (show) View.VISIBLE else View.GONE
     }
 
@@ -157,6 +268,7 @@ class SettleIslandService : NotificationListenerService() {
         val s = l ?: msm.getActiveSessions(cn)
         val n = s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_BUFFERING }
+            ?: s.firstOrNull { it.sessionToken == ctl?.sessionToken && !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty() }
             ?: s.firstOrNull { !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty() }
             ?: s.firstOrNull()
         if (n?.sessionToken == ctl?.sessionToken) return
@@ -183,10 +295,10 @@ class SettleIslandService : NotificationListenerService() {
     private fun state(s: PlaybackState?) {
         if (!cfg.preview) island?.setPlayback(s)
         h.removeCallbacks(hideRun)
-        if (s?.state == PlaybackState.STATE_PLAYING || s?.state == PlaybackState.STATE_BUFFERING) pausedHide = false
-        else {
-            if (cfg.hideAfter > 0) h.postDelayed(hideRun, cfg.hideAfter * 1000L)
-            pick()
+        if (s?.state == PlaybackState.STATE_PLAYING || s?.state == PlaybackState.STATE_BUFFERING) {
+            pausedHide = false
+        } else if (cfg.hideAfter > 0) {
+            h.postDelayed(hideRun, cfg.hideAfter * 1000L)
         }
         refresh()
     }
@@ -204,7 +316,7 @@ class SettleIslandService : NotificationListenerService() {
                 }, Visualizer.getMaxCaptureRate() / 2, false, true)
                 enabled = true
             }
-        } catch (_: Exception) { /* falls back to the built-in animated visuals */ }
+        } catch (_: Exception) {}
     }
 
     private fun cleanup() {
@@ -215,6 +327,8 @@ class SettleIslandService : NotificationListenerService() {
         if (island != null) {
             try { Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(spl) } catch (_: Exception) {}
             try { msm.removeOnActiveSessionsChangedListener(sessionsCb) } catch (_: Exception) {}
+            try { am.unregisterAudioDeviceCallback(audioCb) } catch (_: Exception) {}
+            try { unregisterReceiver(sysReceiver) } catch (_: Exception) {}
             try { wm.removeView(island) } catch (_: Exception) {}
             island = null
         }
