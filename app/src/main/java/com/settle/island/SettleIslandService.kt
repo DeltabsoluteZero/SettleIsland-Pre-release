@@ -897,42 +897,23 @@ class SettleIslandService : NotificationListenerService() {
             v.visibility = if (hideNow) android.view.View.GONE else android.view.View.VISIBLE
             v.applyConfig(latestCfg)
             try {
-                val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager
-                val lp = v.layoutParams as? android.view.WindowManager.LayoutParams
-                if (wm != null && lp != null) {
-                    lp.format = android.graphics.PixelFormat.TRANSLUCENT
+                val rvNow = rootView
+                if (rvNow != null && ::wm.isInitialized && ::lp.isInitialized) {
+                    lp.format = PixelFormat.TRANSLUCENT
                     lp.dimAmount = 0f
+                    lp.flags = lp.flags and LP.FLAG_NOT_TOUCHABLE.inv()
                     val isGlass = (latestCfg.bg == "glass" || latestCfg.bg == "frosted")
                     val blurPx = if (isGlass && latestCfg.glassBlurRadius > 0) {
                         (latestCfg.glassBlurRadius * resources.displayMetrics.density).toInt().coerceIn(1, 150)
                     } else 0
                     if (blurPx > 0) {
-                        lp.flags = lp.flags or android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                        if (android.os.Build.VERSION.SDK_INT >= 31) {
-                            lp.blurBehindRadius = blurPx
-                        }
+                        lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
+                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = blurPx
                     } else {
-                        lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-                        if (android.os.Build.VERSION.SDK_INT >= 31) {
-                            lp.blurBehindRadius = 0
-                        }
+                        lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
+                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
                     }
-                    val isExpNow = v.isIslandExpanded()
-                    val dens = resources.displayMetrics.density
-                    val screenW = resources.displayMetrics.widthPixels
-                    lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                    if (isExpNow) {
-                        val targetExpW = (348f * dens).toInt().coerceAtMost(screenW - (16f * dens).toInt())
-                        val targetExpH = (168f * dens).toInt()
-                        if (lp.width < targetExpW) lp.width = targetExpW
-                        if (lp.height < targetExpH) lp.height = targetExpH
-                    } else {
-                        val maxCompactH = (44f * dens).toInt()
-                        if (lp.height > maxCompactH) {
-                            lp.height = (36f * dens).toInt()
-                        }
-                    }
-                    wm.updateViewLayout(v, lp)
+                    wm.updateViewLayout(rvNow, lp)
                 }
             } catch (_: Throwable) {}
         }

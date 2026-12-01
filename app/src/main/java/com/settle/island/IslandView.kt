@@ -1300,7 +1300,6 @@ class IslandView(ctx: Context) : View(ctx) {
             return false
         }
 
-        // 1. Drag-to-position mode when enabled in Studio
         if (cfg.dragMode) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1328,7 +1327,6 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // 2. Active seekbar scrubbing (releases cleanly on finger lift)
         if (scrubbingTrack) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
@@ -1348,7 +1346,6 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // 3. COMPACT PILL: Tap expands, Left/Right swipes cards, Up dismisses card
         if (!expanded) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1384,7 +1381,6 @@ class IslandView(ctx: Context) : View(ctx) {
                     val dy = if (startY >= 0f) ev.y - startY else 0f
                     resetTouchState()
 
-                    // A. Swipe up dismisses active notification / clock / alert card
                     if (dy < -dp(24f) && abs(dy) > abs(dx) * 1.25f) {
                         val cards = LiveActivityHub.getSwipeableCards()
                         if (cards.isNotEmpty()) {
@@ -1398,7 +1394,6 @@ class IslandView(ctx: Context) : View(ctx) {
                         }
                     }
 
-                    // B. Swipe left/right switches Music <-> Notifications <-> Clock <-> Nav
                     val totalSlots = (if (playing) LiveActivityHub.activeSessions.size.coerceAtLeast(1) else 0) +
                         LiveActivityHub.getSwipeableCards().size
                     if (abs(dx) > dp(26f) && abs(dx) > abs(dy) * 1.25f && totalSlots > 1) {
@@ -1416,7 +1411,6 @@ class IslandView(ctx: Context) : View(ctx) {
                         return true
                     }
 
-                    // C. Tap expands the island immediately
                     carouselAnimX = carouselDragX
                     carouselDragX = 0f
                     dismissDragY = 0f
@@ -1434,7 +1428,6 @@ class IslandView(ctx: Context) : View(ctx) {
             return true
         }
 
-        // 4. EXPANDED ISLAND: 3 Non-Overlapping Zones aligned to native layout
         val o = off()
         val seekTop = o + dp(68f)
         val ctrlTop = o + dp(128f)
@@ -1460,7 +1453,6 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 val isTap = abs(dx) < dp(14f) && abs(dy) < dp(14f)
 
-                // Swipe up on header collapses cleanly
                 if (dy < -dp(26f) && startY < seekTop) {
                     expanded = false
                     collapseCooldownUntil = now + 140L
@@ -1476,7 +1468,6 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
-                // Zone 1: Top Header (y < seekTop) -> Top-right switches output/session; elsewhere collapses
                 if (ev.y < seekTop) {
                     if ((playing || demo) && ev.x >= bodyLeft() + bodyW() - dp(88f) && ev.y <= o + dp(44f)) {
                         SettleIslandService.instance?.cycleAudioOutput()
@@ -1494,7 +1485,6 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
-                // Zone 2: Middle Seekbar Strip (seekTop..ctrlTop) -> Single-tap seeks position
                 if (ev.y < ctrlTop && (playing || demo)) {
                     SettleIslandService.instance?.seekToFraction(fracAt(ev.x))
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -1502,7 +1492,6 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
-                // Zone 3: Bottom Transport Controls (y >= ctrlTop) -> Prev | Play/Pause | Next
                 if (callActive) {
                     SettleIslandService.instance?.toggleCallMute()
                     invalidate()
@@ -3392,159 +3381,6 @@ class IslandView(ctx: Context) : View(ctx) {
         c.restore() // end burn-in translate
         if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     
-        val clipPath = buildIslandShapePath(width.toFloat(), height.toFloat())
-        c.save()
-        c.clipPath(clipPath)
-
-        // Liquid Glass translucent refraction, blur diffusion & specular edge pass
-        if (isLiquidGlassActive()) {
-            val pillW = width.toFloat()
-            val pillH = height.toFloat()
-            val sp = context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE)
-            val opacityPct = sp.getInt("glassOpacity", cfg.glassOpacity).coerceIn(8, 95)
-            val blurDp = when {
-                sp.contains("glassBlurRadius") -> sp.getInt("glassBlurRadius", cfg.glassBlurRadius)
-                sp.contains("blurRadius") -> sp.getInt("blurRadius", cfg.glassBlurRadius)
-                sp.contains("glassBlur") -> sp.getInt("glassBlur", cfg.glassBlurRadius)
-                sp.contains("blur") -> sp.getInt("blur", cfg.glassBlurRadius)
-                else -> cfg.glassBlurRadius
-            }.coerceIn(0, 60)
-            val blurFactor = (blurDp / 40f).coerceIn(0f, 1.25f)
-            val accCol = resolveAccentColor()
-            val shapePath = buildIslandShapePath(pillW, pillH)
-
-            val topFrostAlpha = ((opacityPct * 0.85f) + (blurFactor * 78f)).toInt().coerceIn(18, 210)
-            val midTintAlpha = ((opacityPct * 1.35f) + (blurFactor * 55f)).toInt().coerceIn(22, 225)
-            val botFrostAlpha = ((opacityPct * 1.15f) + (blurFactor * 68f)).toInt().coerceIn(24, 220)
-
-            val glassShader = android.graphics.LinearGradient(
-                0f, 0f, 0f, pillH,
-                intArrayOf(
-                    android.graphics.Color.argb(topFrostAlpha, 235, 244, 255),
-                    android.graphics.Color.argb(
-                        midTintAlpha,
-                        (14 + blurFactor * 26).toInt().coerceAtMost(90),
-                        (20 + blurFactor * 30).toInt().coerceAtMost(95),
-                        (32 + blurFactor * 38).toInt().coerceAtMost(115)
-                    ),
-                    android.graphics.Color.argb(
-                        botFrostAlpha,
-                        (android.graphics.Color.red(accCol) / 5 + blurFactor * 22).toInt().coerceAtMost(110),
-                        (android.graphics.Color.green(accCol) / 5 + blurFactor * 24).toInt().coerceAtMost(115),
-                        (android.graphics.Color.blue(accCol) / 4 + blurFactor * 30).toInt().coerceAtMost(130)
-                    )
-                ),
-                floatArrayOf(0f, 0.48f, 1f),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            val savedMode = p.xfermode
-            p.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC)
-            p.style = Paint.Style.FILL
-            p.shader = glassShader
-            c.drawPath(shapePath, p)
-            p.shader = null
-            p.xfermode = savedMode
-
-            if (blurDp > 0) {
-                val oldMask = p.maskFilter
-                p.maskFilter = android.graphics.BlurMaskFilter(
-                    dp((blurDp * 0.45f).coerceIn(2f, 22f)),
-                    android.graphics.BlurMaskFilter.Blur.NORMAL
-                )
-                p.color = android.graphics.Color.argb((blurFactor * 64f).toInt().coerceIn(10, 95), 255, 255, 255)
-                c.drawPath(shapePath, p)
-                p.maskFilter = oldMask
-            }
-
-            val rimShader = android.graphics.LinearGradient(
-                0f, 0f, pillW, pillH,
-                intArrayOf(
-                    android.graphics.Color.argb(185, 255, 255, 255),
-                    android.graphics.Color.argb(110, android.graphics.Color.red(accCol), android.graphics.Color.green(accCol), android.graphics.Color.blue(accCol)),
-                    android.graphics.Color.argb(145, 255, 255, 255)
-                ),
-                null,
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = dp(1.1f + blurFactor * 0.65f)
-            p.shader = rimShader
-            c.drawPath(shapePath, p)
-            p.shader = null
-            p.style = Paint.Style.FILL
-        }
-
-        // 1. Expanded 3D Dual-Orb Stage when visualizer is set to 3D Orbs
-        if (expanded && playing && cfg.viz.equals("orbs", ignoreCase = true)) {
-            draw3dOrbsVisualizer(c, width * 0.5f, height * 0.43f, width * 0.48f, dp(32f), resolveAccentColor())
-        }
-
-        // 2. Synced Lyric Ticker Ribbon in expanded player when lyrics are detected
-        if (expanded && playing && liveLyricLine.isNotEmpty()) {
-            p.style = Paint.Style.FILL
-            p.color = Color.argb(215, 224, 242, 254)
-            p.textSize = dp(10.5f)
-            p.textAlign = Paint.Align.CENTER
-            val trimmed = if (liveLyricLine.length > 38) liveLyricLine.take(36) + "…" else liveLyricLine
-            c.drawText("♪ $trimmed", width * 0.5f, height * 0.36f, p)
-            p.textAlign = Paint.Align.LEFT
-        }
-
-        // 3. Nearby Device Radar Overlay on Island when scanning or device detected nearby
-        if (NearbyDeviceScanner.hasActiveBanner() && (activePillPage == 1 || !playing)) {
-            val topDev = NearbyDeviceScanner.devices.firstOrNull()
-            if (topDev != null) {
-                val padX = dp(12f)
-                val pillTop = if (expanded) height - dp(38f) else dp(4f)
-                val pillBot = if (expanded) height - dp(8f) else height - dp(4f)
-                p.style = Paint.Style.FILL
-                p.color = Color.argb(215, 12, 20, 36)
-                c.drawRoundRect(padX, pillTop, width - padX, pillBot, dp(16f), dp(16f), p)
-
-                // Radar dot
-                p.color = if (topDev.connected) Color.parseColor("#34D399") else Color.parseColor("#38BDF8")
-                c.drawCircle(padX + dp(12f), (pillTop + pillBot) * 0.5f, dp(4f), p)
-
-                // Device Name + Battery + Signal
-                p.color = Color.WHITE
-                p.textSize = dp(11f)
-                p.textAlign = Paint.Align.LEFT
-                val batStr = if (topDev.battery >= 0) " • ${topDev.battery}%" else ""
-                val statusStr = if (topDev.connected) "Connected" else "${topDev.rssi}dBm"
-                val label = "${topDev.name}$batStr ($statusStr)"
-                c.drawText(label.take(30), padX + dp(22f), (pillTop + pillBot) * 0.5f + dp(4f), p)
-            }
-        }
-
-        // 4. Multi-Pill Activity Page Dots when both Media and Nearby Radar/Live Activity are active
-        val multiCount = (if (playing) 1 else 0) + (if (NearbyDeviceScanner.hasActiveBanner()) 1 else 0)
-        if (multiCount > 1 && !expanded) {
-            val dotY = height - dp(3.5f)
-            val midX = width * 0.5f
-            for (idx in 0 until multiCount) {
-                p.color = if (idx == (activePillPage % multiCount)) Color.WHITE else Color.argb(95, 255, 255, 255)
-                c.drawCircle(midX + (idx - 0.5f) * dp(7f), dotY, dp(1.7f), p)
-            }
-        }
-
-        c.restore()
-
-
-        if (playing && bars.isNotEmpty()) {
-            val peak = bars.maxOrNull() ?: 0f
-            if (!AudioSyncEngine.isRealFftActive || peak < 0.04f) {
-                val t = android.os.SystemClock.uptimeMillis() / 1000.0
-                for (i in bars.indices) {
-                    val phase = i * 0.85
-                    val wave = (kotlin.math.sin(t * 7.8 + phase) * 0.36 +
-                                kotlin.math.sin(t * 13.2 - phase * 1.3) * 0.24 +
-                                kotlin.math.cos(t * 4.1 + i * 0.5) * 0.16 + 0.48)
-                    val target = (wave * cfg.vizGain).toFloat().coerceIn(0.14f, 1.15f)
-                    bars[i] = bars[i] * 0.4f + target * 0.6f
-                }
-            }
-            postInvalidateOnAnimation()
-        }
 
         // Unified 120Hz animation loop & post-settle WindowManager resize (prevents mid-morph clipping)
         val isMorphing = (kotlin.math.abs(pageSlideOffset) > 0.4f)
