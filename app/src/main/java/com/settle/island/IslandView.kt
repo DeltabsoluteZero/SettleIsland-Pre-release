@@ -102,7 +102,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun wC(): Float {
-        val fpsExtra = if ((cfg.showFpsPill && !playing) && !hasGap()) 34f else 0f
+        val fpsExtra = if (((cfg.showFpsPill && !expanded && !playing) && !playing) && !hasGap()) 34f else 0f
         val netExtra = if ((cfg.showNetSpeed && !playing) && !hasGap()) 44f else 0f
         val base = if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw + fpsExtra + netExtra
         return min(dp(base), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
@@ -348,7 +348,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun updateFpsLoop() {
-        val want = isAttachedToWindow && ((cfg.showFpsPill && !playing) || expanded)
+        val want = isAttachedToWindow && (((cfg.showFpsPill && !expanded && !playing) && !playing) || expanded)
         if (want && !fpsRunning) {
             fpsRunning = true
             fpsFrames = 0
@@ -1263,6 +1263,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private var scrubbingTrack = false
     private var collapseCooldownUntil = 0L
+    private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -1297,46 +1298,10 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // 2. Waveform track scrubbing (strictly confined above the bottom 48dp Play/Pause/Prev/Next row)
-        if (expanded && (playing || demo) && !cfg.dragMode) {
-            val barL = dp(20f)
-            val barR = width - dp(20f)
-            val barTop = height * 0.44f
-            val barBot = minOf(height * 0.58f, height - dp(50f))
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (barBot > barTop && e.y in barTop..barBot && e.x in barL..barR && barR > barL) {
-                        scrubbingTrack = true
-                        scrubFrac = ((e.x - barL) / (barR - barL)).coerceIn(0f, 1f)
-                        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                        invalidate()
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (scrubbingTrack && barR > barL) {
-                        scrubFrac = ((e.x - barL) / (barR - barL)).coerceIn(0f, 1f)
-                        invalidate()
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (scrubbingTrack) {
-                        val finalFrac = scrubFrac
-                        scrubbingTrack = false
-                        scrubFrac = -1f
-                        if (finalFrac >= 0f) {
-                            SettleIslandService.instance?.seekToFraction(finalFrac)
-                        }
-                        invalidate()
-                        return true
-                    }
-                }
-            }
-        }
+        
 
         // 3. Horizontal multi-pill swipe (when not dragging island position or scrubbing track)
-        if (!cfg.dragMode && !scrubbingTrack) {
+        if (!cfg.dragMode) {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     swipeDownX = e.x
@@ -2191,12 +2156,26 @@ class IslandView(ctx: Context) : View(ctx) {
         val smoothK = (1f - kotlin.math.exp(-22f * springDt)).coerceIn(0.08f, 0.65f)
         if (playing) {
             AudioSyncEngine.ensureRunning(context)
-            if (AudioSyncEngine.isRealFftActive && bars.isNotEmpty()) {
-                val src = AudioSyncEngine.levels
-                for (i in bars.indices) {
-                    val srcIdx = (i * src.size) / bars.size
-                    bars[i] = src[srcIdx.coerceIn(0, src.size - 1)]
+            if (bars.isNotEmpty()) {
+                if (AudioSyncEngine.isRealFftActive) {
+                    val src = AudioSyncEngine.levels
+                    for (i in bars.indices) {
+                        val srcIdx = (i * src.size) / bars.size
+                        bars[i] = src[srcIdx.coerceIn(0, src.size - 1)]
+                    }
+                } else {
+                    // Smooth multi-band rhythm synthesis when Mic FFT permission is off/blocked
+                    val t = android.os.SystemClock.uptimeMillis() / 1000.0
+                    for (i in bars.indices) {
+                        val phase = i * 0.72
+                        val beat = (kotlin.math.sin(t * 7.4 + phase) * 0.34 +
+                                    kotlin.math.sin(t * 12.1 - phase * 1.4) * 0.24 +
+                                    kotlin.math.cos(t * 3.8 + i * 0.4) * 0.18 + 0.46)
+                        val target = (beat * cfg.vizGain).toFloat().coerceIn(0.12f, 1.15f)
+                        bars[i] = bars[i] * 0.45f + target * 0.55f
+                    }
                 }
+                postInvalidateOnAnimation()
             }
         }
         if (kotlin.math.abs(pageSlideOffset) > 0.5f) {
@@ -2994,14 +2973,14 @@ class IslandView(ctx: Context) : View(ctx) {
 
             p.typeface = baseTypeface; p.textSize = dp(11.5f)
             p.color = Color.argb(215, 255, 255, 255)
-            val rightKeep = if ((cfg.showFpsPill && !playing)) dp(48f) else dp(12f)
+            val rightKeep = if (((cfg.showFpsPill && !expanded && !playing) && !playing)) dp(48f) else dp(12f)
             val availLbl = max(0f, w - (contentStartX + tw0 + dp(10f)) - rightKeep)
             if (availLbl > dp(16f)) {
                 p.textAlign = Paint.Align.RIGHT
                 c.drawText(fitText(timerLabel, availLbl), w - rightKeep, h / 2f + dp(4.2f), p)
                 p.textAlign = Paint.Align.LEFT
             }
-            if ((cfg.showFpsPill && !playing)) {
+            if (((cfg.showFpsPill && !expanded && !playing) && !playing)) {
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
                 p.color = Color.rgb(80, 235, 160)
                 p.textAlign = Paint.Align.RIGHT
@@ -3015,11 +2994,11 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
         // ---- COMPACT TELEMETRY PILL (FPS / NET SPEED when idle) -----------------------------
-        val idleTelemetryMode = ((cfg.showFpsPill && !playing) || (cfg.showNetSpeed && !playing)) && !playing && !demo && title.isEmpty() && kc < 0.35f
+        val idleTelemetryMode = (((cfg.showFpsPill && !expanded && !playing) && !playing) || (cfg.showNetSpeed && !playing)) && !playing && !demo && title.isEmpty() && kc < 0.35f
         if (idleTelemetryMode) {
             applyTextShadow(true)
             var curX = contentStartX
-            if ((cfg.showFpsPill && !playing)) {
+            if (((cfg.showFpsPill && !expanded && !playing) && !playing)) {
                 p.typeface = boldTypeface; p.textSize = dp(12f)
                 p.color = if (currentFps >= 55) Color.rgb(80, 235, 160) else Color.rgb(255, 180, 70)
                 val fpsStr = "$currentFps FPS"
@@ -3054,7 +3033,7 @@ class IslandView(ctx: Context) : View(ctx) {
         var compactTagW = 0f
         val compactTag = buildString {
             if ((cfg.showNetSpeed && !playing) && kc < 0.35f) append("↓$netSpeedLabel ")
-            if ((cfg.showFpsPill && !playing) && kc < 0.35f) append("${currentFps}fps")
+            if (((cfg.showFpsPill && !expanded && !playing) && !playing) && kc < 0.35f) append("${currentFps}fps")
         }.trim()
         if (compactTag.isNotEmpty() && kc < 0.35f) {
             p.typeface = boldTypeface; p.textSize = dp(10f)
@@ -3151,7 +3130,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val showArtist = if (hasActiveTimer) "${timerLabel}: ${timerDisplay()}" else artist.ifEmpty { "Ready" }
             c.drawText(fitText(showArtist, maxW), tx, ay + dp(40f), p)
 
-            if (cfg.showDeviceBadge || (cfg.showFpsPill && !playing) || cfg.showBattery || (cfg.showNetSpeed && !playing)) {
+            if (cfg.showDeviceBadge || ((cfg.showFpsPill && !expanded && !playing) && !playing) || cfg.showBattery || (cfg.showNetSpeed && !playing)) {
                 val badgeY = ay + dp(58f)
                 val rightLimit = w - dp(16f)
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
@@ -3160,7 +3139,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 val boltW = if (cfg.showBattery && charging) dp(8f) else 0f
                 val batW = if (batTxt.isNotEmpty()) boltW + p.measureText(batTxt) + dp(8f) else 0f
 
-                val fpsTxt = if ((cfg.showFpsPill && !playing)) "$currentFps FPS" else ""
+                val fpsTxt = if (((cfg.showFpsPill && !expanded && !playing) && !playing)) "$currentFps FPS" else ""
                 val fpsW = if (fpsTxt.isNotEmpty()) p.measureText(fpsTxt) + dp(8f) else 0f
 
                 val netTxt = if ((cfg.showNetSpeed && !playing)) "↓$netSpeedLabel" else ""
@@ -3187,7 +3166,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     c.drawText(netTxt, bx, badgeY, p)
                     bx += netW
                 }
-                if ((cfg.showFpsPill && !playing) && bx + fpsW - dp(8f) <= rightLimit) {
+                if (((cfg.showFpsPill && !expanded && !playing) && !playing) && bx + fpsW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 80, 235, 160)
                     c.drawText(fpsTxt, bx, badgeY, p)
                     bx += fpsW
