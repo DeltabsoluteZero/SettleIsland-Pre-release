@@ -62,7 +62,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun hasGap() = cfg.shape.gap > 0f
     private fun off() = if (hasGap()) dp(30f) else 0f
     private fun wC(): Float {
-        val fpsExtra = if (cfg.showFpsPill && !hasGap()) 40f else 0f
+        val fpsExtra = if (cfg.showFpsPill && !hasGap()) 34f else 0f
         val base = if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw + fpsExtra
         return min(dp(base), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
     }
@@ -82,7 +82,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var art: Bitmap? = null; private var prevArt: Bitmap? = null; private var artT = 1f
     private var artAccent = Color.rgb(124, 92, 255)
     private var playerAppName = ""; private var playerAppIcon: Bitmap? = null
-    private var playing = false; private var optimisticUntil = 0L
+    private var playing = false; private var optimisticUntil = 0L; private var seekLockUntil = 0L
     private var duration = 0L; private var demo = false; private var demoIdx = 0
     private var basePos = 0L; private var baseTime = 0L; private var speed = 1f
 
@@ -340,8 +340,11 @@ class IslandView(ctx: Context) : View(ctx) {
             playing = nextPlaying
             if (was != playing) popButton()
         }
-        basePos = s.position; speed = if (s.playbackSpeed > 0f) s.playbackSpeed else 1f
-        baseTime = if (s.lastPositionUpdateTime > 0) s.lastPositionUpdateTime else now
+        if (now >= seekLockUntil) {
+            basePos = s.position
+            baseTime = if (s.lastPositionUpdateTime > 0) s.lastPositionUpdateTime else now
+        }
+        speed = if (s.playbackSpeed > 0f) s.playbackSpeed else 1f
         invalidate()
     }
 
@@ -469,9 +472,9 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off()
         val localX = x - bodyLeft()
         return when {
-            y >= o + dp(112f) -> Z_CTRL
-            y in (o + dp(100f))..(o + dp(112f)) && localX > bodyW() - dp(76f) && duration > 0 -> Z_TIME
-            y in (o + dp(78f))..(o + dp(112f)) && duration > 0 -> Z_BAR
+            y >= o + dp(116f) -> Z_CTRL
+            y in (o + dp(104f))..(o + dp(116f)) && localX > bodyW() - dp(76f) && duration > 0 -> Z_TIME
+            y in (o + dp(74f))..(o + dp(116f)) && duration > 0 -> Z_BAR
             y in (o + dp(12f))..(o + dp(82f)) && localX in dp(12f)..dp(84f) -> Z_ART
             else -> Z_BODY
         }
@@ -548,10 +551,10 @@ class IslandView(ctx: Context) : View(ctx) {
                     zone == Z_BAR && scrub >= 0f -> {
                         val tgt = (scrub * duration).toLong(); val now = SystemClock.elapsedRealtime()
                         onSeek(tgt); buzz()
-                        basePos = tgt; baseTime = now
+                        basePos = tgt; baseTime = now; seekLockUntil = now + 700L
                         scrub = -1f; invalidate()
                     }
-                    zone == Z_CTRL -> controlTap(e.x)
+                    zone == Z_CTRL && !moved -> controlTap(e.x)
                     zone == Z_ART && !moved -> { buzz(); onAction("open") }
                     zone == Z_TIME && !moved -> {
                         buzz()
@@ -745,7 +748,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val nowMs = SystemClock.elapsedRealtime()
         val dt = if (lastFrameMs == 0L) 0f else ((nowMs - lastFrameMs) / 1000f).coerceIn(0f, 0.1f)
         lastFrameMs = nowMs
-        val t = nowMs / 1000f
+        val t = (nowMs % 3_600_000L) / 1000f
 
         if (playing && cfg.spinArt && !notifActive && !sysAlertActive) {
             artAngle = (artAngle + dt * 36f) % 360f
@@ -1021,7 +1024,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 marqueeActive = true
                 val gapW = dp(32f)
                 val span = tw + gapW
-                val shift = (t * dp(26f)) % span
+                val shift = (t * dp(28f)) % span
                 val fm = p.fontMetrics
                 c.save()
                 c.clipRect(tx, ty + fm.ascent - dp(4f), tx + maxW, ty + fm.descent + dp(4f))

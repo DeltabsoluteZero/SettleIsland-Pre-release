@@ -9,7 +9,7 @@ object Prefs {
 
     /** cw/ch = compact size (dp). gap = empty space left for the camera. cr = compact corner radius (dp). */
     enum class Shape(val key: String, val label: String, val cw: Float, val ch: Float, val gap: Float, val cr: Float, val attached: Boolean, val text: Boolean) {
-        FLOAT("float", "Floating pill", 224f, 36f, 0f, 18f, false, true),
+        FLOAT("float", "Floating pill", 208f, 36f, 0f, 18f, false, true),
         PUNCH("punch", "Punch-hole", 144f, 34f, 30f, 17f, false, false),
         NOTCH("notch", "Notch", 204f, 30f, 96f, 12f, true, false),
         DROP("drop", "Waterdrop", 154f, 30f, 40f, 15f, true, false);

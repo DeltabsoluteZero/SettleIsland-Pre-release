@@ -293,7 +293,7 @@ class SettleIslandService : NotificationListenerService() {
                     }
                 }
             }
-            onSeek = { pos ->
+            onSeek = { pos -> if (ctl == null) pick();
                 try { ctl?.transportControls?.seekTo(pos) } catch (_: Exception) {}
             }
         }
