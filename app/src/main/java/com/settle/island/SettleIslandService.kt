@@ -782,6 +782,35 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun refresh() {
+        val latestCfg = Prefs.read(this)
+        island?.let { v ->
+            v.applyConfig(latestCfg)
+            try {
+                val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager
+                val lp = v.layoutParams as? android.view.WindowManager.LayoutParams
+                if (wm != null && lp != null) {
+                    lp.format = android.graphics.PixelFormat.TRANSLUCENT
+                    lp.dimAmount = 0f
+                    val isGlass = (latestCfg.bg == "glass" || latestCfg.bg == "frosted")
+                    val blurPx = if (isGlass && latestCfg.glassBlurRadius > 0) {
+                        (latestCfg.glassBlurRadius * resources.displayMetrics.density).toInt().coerceIn(1, 150)
+                    } else 0
+                    if (blurPx > 0) {
+                        lp.flags = lp.flags or android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                        if (android.os.Build.VERSION.SDK_INT >= 31) {
+                            lp.blurBehindRadius = blurPx
+                        }
+                    } else {
+                        lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                        if (android.os.Build.VERSION.SDK_INT >= 31) {
+                            lp.blurBehindRadius = 0
+                        }
+                    }
+                    wm.updateViewLayout(v, lp)
+                }
+            } catch (_: Throwable) {}
+        }
+
         val v = island ?: return
         val rv = rootView ?: return
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE

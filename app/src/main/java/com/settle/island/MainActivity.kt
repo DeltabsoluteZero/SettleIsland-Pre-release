@@ -1072,9 +1072,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncOverlay() {
         try {
-            SettleIslandService.instance?.refresh()
-            val intent = Intent(this, SettleIslandService::class.java)
-            if (SettleIslandService.instance != null) {
+            val svc = SettleIslandService.instance
+            if (svc != null) {
+                svc.refresh()
+            } else if (Settings.canDrawOverlays(this)) {
+                val intent = Intent(this, SettleIslandService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
             }
         } catch (_: Throwable) {}

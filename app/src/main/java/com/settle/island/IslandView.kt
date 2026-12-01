@@ -2068,6 +2068,39 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     }
 
+    private var cachedFontKey = ""
+    private var cachedTypeface: android.graphics.Typeface = android.graphics.Typeface.SANS_SERIF
+
+    private fun resolveActiveTypeface(): android.graphics.Typeface {
+        val key = "${cfg.font}|${cfg.customFontRev}"
+        if (key == cachedFontKey) return cachedTypeface
+        cachedFontKey = key
+        cachedTypeface = when (cfg.font.lowercase()) {
+            "mono", "monospace" -> android.graphics.Typeface.MONOSPACE
+            "serif" -> android.graphics.Typeface.SERIF
+            "rounded" -> android.graphics.Typeface.create("sans-serif-rounded", android.graphics.Typeface.NORMAL)
+            "custom" -> {
+                try {
+                    val f = java.io.File(context.filesDir, "custom_font.ttf")
+                    if (f.exists() && f.length() > 0L) android.graphics.Typeface.createFromFile(f)
+                    else android.graphics.Typeface.SANS_SERIF
+                } catch (_: Throwable) {
+                    android.graphics.Typeface.SANS_SERIF
+                }
+            }
+            else -> android.graphics.Typeface.SANS_SERIF
+        }
+        return cachedTypeface
+    }
+
+    fun applyConfig(newCfg: Prefs.Cfg) {
+        cfg = newCfg
+        cachedFontKey = ""
+        p.typeface = resolveActiveTypeface()
+        requestLayout()
+        invalidate()
+    }
+
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
         val t = (cfg.glassOpacity.coerceIn(5, 90) / 100f)
         val veilTop = (22 + t * 85f).toInt().coerceIn(18, 120)
