@@ -260,7 +260,8 @@ class IslandView(ctx: Context) : View(ctx) {
     private var boldTypeface: Typeface = Typeface.DEFAULT_BOLD
 
     // Animation, jelly morph, double-tap ripple & touch state
-    private var k = 0f; private var expanded = false; collapseCooldownUntil = android.os.SystemClock.uptimeMillis() + 850L; if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+    private var k = 0f
+    private var expanded = false
     private var lastSpringFrameMs = 0L
     private var pageSlideOffset = 0f
     private var swipeDownY = -1f
