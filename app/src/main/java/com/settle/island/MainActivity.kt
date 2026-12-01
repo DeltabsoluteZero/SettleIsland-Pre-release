@@ -259,8 +259,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 "frosted" -> {
                     put("bg", "glass")
-                    put("glassBlurRadius", 44)
-                    put("glassOpacity", 42)
+                    put("glassBlurRadius", 52)
+                    put("glassOpacity", 16)
                     put("movingGradient", false)
                     put("borderBeam", true)
                 }

@@ -1917,55 +1917,70 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         p.style = Paint.Style.FILL
     }
-
-    
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
-        val alphaBase = ((cfg.glassOpacity.coerceIn(10, 95) / 100f) * 215f).toInt()
-        // 1. Translucent smoked liquid-glass body gradient
+        val t = (cfg.glassOpacity.coerceIn(5, 90) / 100f)
+        val veilTop = (18 + t * 95f).toInt().coerceIn(14, 130)
+        val veilMid = (10 + t * 75f).toInt().coerceIn(8, 110)
+        val veilBot = (16 + t * 88f).toInt().coerceIn(12, 125)
+
+        // 1. Crystal-clear optical glass veil (lets vibrant background colors bleed through)
         p.style = Paint.Style.FILL
         p.shader = android.graphics.LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(
-                Color.argb((alphaBase * 0.88f).toInt(), 34, 40, 52),
-                Color.argb(alphaBase, 14, 17, 24),
-                Color.argb((alphaBase * 1.08f).toInt().coerceAtMost(240), 10, 12, 18)
+                Color.argb(veilTop, 255, 255, 255),
+                Color.argb(veilMid, 235, 246, 255),
+                Color.argb(veilBot, 215, 235, 255)
             ),
-            floatArrayOf(0f, 0.55f, 1f),
+            floatArrayOf(0f, 0.52f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawPath(edge, p)
         p.shader = null
 
-        // 2. Subtle accent luminescence inside the glass
-        p.shader = android.graphics.RadialGradient(
-            w * 0.5f, h * 0.15f, max(w * 0.65f, dp(40f)),
-            Color.argb(38, Color.red(acc), Color.green(acc), Color.blue(acc)),
-            Color.TRANSPARENT,
+        // 2. Thick curved glass bevel / lens refraction wall around the rounded caps
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(5.5f)
+        p.maskFilter = android.graphics.BlurMaskFilter(dp(2.0f), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        p.shader = android.graphics.LinearGradient(
+            0f, 0f, w * 0.85f, h,
+            intArrayOf(
+                Color.argb(125, 255, 255, 255),
+                Color.argb(18, 255, 255, 255),
+                Color.argb(85, 4, 14, 38)
+            ),
+            floatArrayOf(0f, 0.48f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawPath(edge, p)
+        p.maskFilter = null
         p.shader = null
 
-        // 3. Curved upper specular light sheen (liquid glass refraction highlight)
-        val sheenH = min(h * 0.46f, dp(18f))
+        // 3. Upper caustic light sheen
+        val sheenH = min(h * 0.42f, dp(16f))
+        p.style = Paint.Style.FILL
         p.shader = android.graphics.LinearGradient(
             0f, 0f, 0f, sheenH,
-            intArrayOf(Color.argb(78, 255, 255, 255), Color.argb(14, 255, 255, 255), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.65f, 1f),
+            intArrayOf(
+                Color.argb(72, 255, 255, 255),
+                Color.argb(14, 255, 255, 255),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.6f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
-        c.drawRoundRect(dp(2f), dp(1.2f), w - dp(2f), sheenH, rad, rad, p)
+        c.drawRoundRect(dp(2f), dp(1f), w - dp(2f), sheenH, rad, rad, p)
         p.shader = null
 
-        // 4. Fresnel glass rim stroke (bright top edge -> soft shadow bottom edge)
+        // 4. Razor-sharp outer Fresnel specular rim
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(1.25f)
+        p.strokeWidth = dp(1.15f)
         p.shader = android.graphics.LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(
-                Color.argb(155, 255, 255, 255),
-                Color.argb(42, 255, 255, 255),
-                Color.argb(85, 180, 215, 255)
+                Color.argb(215, 255, 255, 255),
+                Color.argb(75, 235, 248, 255),
+                Color.argb(155, 210, 235, 255)
             ),
             floatArrayOf(0f, 0.5f, 1f),
             android.graphics.Shader.TileMode.CLAMP
