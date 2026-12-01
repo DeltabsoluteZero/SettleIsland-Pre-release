@@ -2273,6 +2273,35 @@ class IslandView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
     }
 
+    private fun parseFlexibleColor(raw: String?, fallback: Int): Int {
+        val s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return fallback
+        if (s.startsWith("#")) {
+            return try { android.graphics.Color.parseColor(s) } catch (_: Throwable) { fallback }
+        }
+        s.toIntOrNull()?.let { return it }
+        return when (s.lowercase()) {
+            "cyan", "sky", "blue", "default" -> android.graphics.Color.parseColor("#38BDF8")
+            "indigo" -> android.graphics.Color.parseColor("#818CF8")
+            "violet", "purple", "lavender" -> android.graphics.Color.parseColor("#C084FC")
+            "emerald", "green", "mint", "teal" -> android.graphics.Color.parseColor("#34D399")
+            "rose", "pink", "magenta" -> android.graphics.Color.parseColor("#FB7185")
+            "red", "crimson" -> android.graphics.Color.parseColor("#EF4444")
+            "amber", "gold", "yellow", "orange" -> android.graphics.Color.parseColor("#FBBF24")
+            "white", "silver", "glass" -> android.graphics.Color.WHITE
+            "black", "amoled", "dark" -> android.graphics.Color.parseColor("#0B0F19")
+            else -> fallback
+        }
+    }
+
+    private fun isLiquidGlassActive(): Boolean {
+        val sp = context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE)
+        return sp.getBoolean("liquidGlass", false) ||
+            cfg.bg.equals("glass", ignoreCase = true) ||
+            cfg.bg.equals("frosted", ignoreCase = true)
+    }
+
+
     override fun onDraw(c: Canvas) {
         val sh = cfg.shape; val w = bodyW(); val h = bodyH()
         if (w <= 0f || h <= 0f) return
