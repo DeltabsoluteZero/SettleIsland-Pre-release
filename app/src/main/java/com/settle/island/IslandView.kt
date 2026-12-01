@@ -30,10 +30,21 @@ private class SpringInterp(private val zeta: Float = .72f, private val w0: Float
 class IslandView(ctx: Context) : View(ctx) {
     var onAction: (String) -> Unit = {}
     var onSeek: (Long) -> Unit = {}
+    var onWindowResize: () -> Unit = {}
     var cfg: Prefs.Cfg = Prefs.read(ctx)
-        set(v) { field = v; requestLayout(); invalidate() }
+        set(v) { field = v; requestLayout(); onWindowResize(); invalidate() }
 
-    private companion object { const val Z_BODY = 0; const val Z_BAR = 1; const val Z_CTRL = 2 }
+    private companion object {
+        const val Z_BODY = 0
+        const val Z_BAR = 1
+        const val Z_CTRL = 2
+
+        val DEMO_TRACKS = listOf(
+            Triple("Preview Song", "SettleIsland", 215_000L),
+            Triple("Midnight Synth", "Demo Track 2", 168_000L),
+            Triple("Neon Horizon", "Demo Track 3", 252_000L)
+        )
+    }
 
     private val d: Float get() = resources.displayMetrics.density * cfg.scale
     private fun dp(v: Float) = v * d
@@ -42,15 +53,15 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun wC() = dp(if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw)
     private fun hC() = dp(cfg.shape.ch)
     private fun wE() = min(dp(360f), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
-    private fun hE() = dp(172f) + off()
-    private fun bodyW() = min(lerp(wC(), wE(), k), width.toFloat())
-    private fun bodyH() = min(lerp(hC(), hE(), k), height.toFloat())
+    private fun hE() = dp(188f) + off()
+    private fun bodyW() = lerp(wC(), wE(), k)
+    private fun bodyH() = lerp(hC(), hE(), k)
     private fun bodyLeft() = (width - bodyW()) / 2f
 
     private var title = ""; private var artist = ""
     private var art: Bitmap? = null; private var prevArt: Bitmap? = null; private var artT = 1f
     private var artAccent = Color.rgb(124, 92, 255)
-    private var playing = false; private var duration = 0L; private var demo = false
+    private var playing = false; private var duration = 0L; private var demo = false; private var demoIdx = 0
     private var basePos = 0L; private var baseTime = 0L; private var speed = 1f
     private var k = 0f; private var expanded = false; private var big = false
     private var press = 0f; private var pop = 1f; private var scrub = -1f
@@ -60,7 +71,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private val bars = FloatArray(4); private var bass = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
     private val clip = Path(); private val edge = Path(); private val icon = Path()
-    private val collapse = Runnable { setExpanded(false) }
+    private val collapse = Runnable { if (!demo) setExpanded(false) }
     private var x0 = 0f; private var y0 = 0f; private var longFired = false; private var zone = Z_BODY
     private val longPress = Runnable { longFired = true; buzz(); onAction("open") }
 
@@ -74,9 +85,10 @@ class IslandView(ctx: Context) : View(ctx) {
     }
     private fun pos(): Long {
         val now = SystemClock.elapsedRealtime()
-        if (demo) return (now - baseTime) % duration
         val v = if (playing) basePos + ((now - baseTime) * speed).toLong() else basePos
-        return if (duration > 0) v.coerceIn(0, duration) else max(v, 0)
+        return if (duration > 0) {
+            if (demo && playing) v % duration else v.coerceIn(0, duration)
+        } else max(v, 0)
     }
 
     // ---- data from the service --------------------------------------------------------------
@@ -105,21 +117,34 @@ class IslandView(ctx: Context) : View(ctx) {
         if (s == null) return
         demo = false
         val was = playing
-        playing = s.state == PlaybackState.STATE_PLAYING
-        basePos = s.position; speed = s.playbackSpeed
+        playing = s.state == PlaybackState.STATE_PLAYING || s.state == PlaybackState.STATE_BUFFERING
+        basePos = s.position; speed = if (s.playbackSpeed > 0f) s.playbackSpeed else 1f
         baseTime = if (s.lastPositionUpdateTime > 0) s.lastPositionUpdateTime else SystemClock.elapsedRealtime()
         if (was != playing) popButton()
         invalidate()
     }
 
-    /** Demo mode so the island can be lined up with the camera without playing music. */
+    /** Interactive demo mode so the island can be lined up and all controls tested without music playing. */
     fun setDemo(on: Boolean) {
         demo = on
         if (on) {
-            title = "Preview Song"; artist = "SettleIsland"; art = null; playing = true
-            duration = 215000; baseTime = SystemClock.elapsedRealtime(); speed = 1f
-            peek()
+            demoIdx = 0
+            loadDemoTrack(0)
+            removeCallbacks(collapse)
+            setExpanded(true)
+        } else {
+            removeCallbacks(collapse)
         }
+        invalidate()
+    }
+
+    private fun loadDemoTrack(idx: Int) {
+        val (t, a, dur) = DEMO_TRACKS[idx]
+        title = t; artist = a; art = null; duration = dur
+        playing = true; basePos = 0L; baseTime = SystemClock.elapsedRealtime(); speed = 1f
+        val demoAccents = intArrayOf(Color.rgb(124, 92, 255), Color.rgb(61, 220, 151), Color.rgb(77, 171, 247))
+        artAccent = demoAccents[idx % demoAccents.size]
+        popButton()
         invalidate()
     }
 
@@ -138,21 +163,34 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun setExpanded(e: Boolean) {
         if (expanded == e) return
         expanded = e; anim?.cancel()
-        if (e) { big = true; requestLayout() }   // grow the window once, then animate inside it
+        if (e) {
+            big = true
+            requestLayout()
+            onWindowResize()
+        }
         anim = ValueAnimator.ofFloat(k, if (e) 1f else 0f).apply {
             duration = 650; interpolator = SpringInterp()
             addUpdateListener { k = it.animatedValue as Float; invalidate() }
             addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
                 override fun onAnimationCancel(a: Animator) { cancelled = true }
-                override fun onAnimationEnd(a: Animator) { if (!cancelled && !expanded) { big = false; requestLayout() } }
+                override fun onAnimationEnd(a: Animator) {
+                    if (!cancelled && !expanded) {
+                        big = false
+                        requestLayout()
+                        onWindowResize()
+                    }
+                }
             })
             start()
         }
     }
 
     private fun peek() { setExpanded(true); removeCallbacks(collapse); postDelayed(collapse, cfg.collapse * 1000L) }
-    private fun scheduleCollapse() { removeCallbacks(collapse); if (expanded) postDelayed(collapse, cfg.collapse * 1000L) }
+    private fun scheduleCollapse() {
+        removeCallbacks(collapse)
+        if (expanded && !demo) postDelayed(collapse, cfg.collapse * 1000L)
+    }
 
     private fun pressTo(v: Float) {
         pressAnim?.cancel()
@@ -171,8 +209,8 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        if (big) setMeasuredDimension((wE() + dp(14f)).roundToInt(), (hE() + dp(10f)).roundToInt())
-        else setMeasuredDimension((wC() + dp(8f)).roundToInt(), (hC() + dp(4f)).roundToInt())
+        if (big) setMeasuredDimension((wE() + dp(16f)).roundToInt(), (hE() + dp(16f)).roundToInt())
+        else setMeasuredDimension((wC() + dp(8f)).roundToInt(), (hC() + dp(6f)).roundToInt())
     }
 
     // ---- touch: zones, scrubbing, swipes, long-press -------------------------------------------
@@ -180,8 +218,8 @@ class IslandView(ctx: Context) : View(ctx) {
         if (!expanded) return Z_BODY
         val o = off()
         return when {
-            y > o + dp(120f) -> Z_CTRL
-            abs(y - (o + dp(98f))) < dp(22f) && duration > 0 -> Z_BAR
+            y >= o + dp(116f) -> Z_CTRL
+            y in (o + dp(80f))..(o + dp(116f)) && duration > 0 -> Z_BAR
             else -> Z_BODY
         }
     }
@@ -189,7 +227,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_OUTSIDE -> { if (expanded) setExpanded(false); return false }
+            MotionEvent.ACTION_OUTSIDE -> { if (expanded && !demo) setExpanded(false); return false }
             MotionEvent.ACTION_DOWN -> {
                 x0 = e.x; y0 = e.y; longFired = false; removeCallbacks(collapse)
                 zone = zoneAt(e.y); pressTo(1f)
@@ -206,7 +244,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     zone == Z_BAR && scrub >= 0f -> {
                         val tgt = (scrub * duration).toLong(); val now = SystemClock.elapsedRealtime()
                         onSeek(tgt); buzz()
-                        if (demo) baseTime = now - tgt else { basePos = tgt; baseTime = now }
+                        basePos = tgt; baseTime = now
                         scrub = -1f; invalidate()
                     }
                     zone == Z_CTRL -> controlTap(e.x)
@@ -219,21 +257,55 @@ class IslandView(ctx: Context) : View(ctx) {
         return true
     }
 
+    private fun triggerAction(act: String) {
+        if (demo) {
+            val now = SystemClock.elapsedRealtime()
+            when (act) {
+                "toggle" -> {
+                    if (playing) {
+                        basePos = pos()
+                        playing = false
+                    } else {
+                        baseTime = now
+                        playing = true
+                    }
+                    popButton()
+                    invalidate()
+                }
+                "next" -> {
+                    demoIdx = (demoIdx + 1) % DEMO_TRACKS.size
+                    loadDemoTrack(demoIdx)
+                }
+                "prev" -> {
+                    if (pos() > 3000L) {
+                        basePos = 0L; baseTime = now; popButton(); invalidate()
+                    } else {
+                        demoIdx = (demoIdx - 1 + DEMO_TRACKS.size) % DEMO_TRACKS.size
+                        loadDemoTrack(demoIdx)
+                    }
+                }
+                "open" -> onAction("open")
+            }
+            return
+        }
+        onAction(act)
+    }
+
     /** The control row never misses: the nearest of prev / play / next always gets the tap. */
     private fun controlTap(x: Float) {
         buzz()
         val rel = (x - bodyLeft()) - bodyW() / 2
         when {
-            abs(rel) <= dp(38f) -> { onAction("toggle"); popButton() }
-            rel < 0 -> onAction("prev")
-            else -> onAction("next")
+            abs(rel) <= dp(42f) -> { triggerAction("toggle"); popButton() }
+            rel < 0 -> triggerAction("prev")
+            else -> triggerAction("next")
         }
     }
 
     private fun released(e: MotionEvent) {
         val dx = e.x - x0; val dy = e.y - y0
         when {
-            abs(dx) > dp(48f) && abs(dx) > abs(dy) -> { buzz(); onAction(if (dx < 0) "next" else "prev") }
+            abs(dx) > dp(48f) && abs(dx) > abs(dy) -> { buzz(); triggerAction(if (dx < 0) "next" else "prev") }
             dy > dp(36f) && !expanded -> setExpanded(true)
             dy < -dp(36f) && expanded -> setExpanded(false)
             !expanded -> setExpanded(true)
@@ -329,7 +401,7 @@ class IslandView(ctx: Context) : View(ctx) {
         else artLayer(c, art, ax, ay, s, acc, 255)
         c.restore()
 
-        // title + artist (the title glides between compact and expanded; compact title only on the floating pill)
+        // title + artist
         val tx = ax + s + dp(10f); val maxW = w - tx - lerp(dp(40f), dp(48f), kc)
         val ta = if (sh.text) 255 else (ss(.3f, .8f, kc) * 255).toInt()
         if (ta > 4) {
@@ -366,10 +438,10 @@ class IslandView(ctx: Context) : View(ctx) {
         val cg = ss(.5f, 1f, kc)
         if (cg > .01f) {
             val al = (cg * 255).toInt()
-            val cy = o + dp(142f) + (1f - cg) * dp(12f); val cx = w / 2; val q = dp(8f)
+            val cy = o + dp(144f) + (1f - cg) * dp(12f); val cx = w / 2; val q = dp(8f)
             p.color = Color.argb(al, 255, 255, 255)
-            tri(c, cx - dp(70f) + dp(4f), cy, dp(7f), -1); c.drawRect(cx - dp(70f) - dp(8f), cy - dp(8f), cx - dp(70f) - dp(5f), cy + dp(8f), p)
-            tri(c, cx + dp(70f) - dp(4f), cy, dp(7f), 1); c.drawRect(cx + dp(70f) + dp(5f), cy - dp(8f), cx + dp(70f) + dp(8f), cy + dp(8f), p)
+            tri(c, cx - dp(72f) + dp(4f), cy, dp(7f), -1); c.drawRect(cx - dp(72f) - dp(8f), cy - dp(8f), cx - dp(72f) - dp(5f), cy + dp(8f), p)
+            tri(c, cx + dp(72f) - dp(4f), cy, dp(7f), 1); c.drawRect(cx + dp(72f) + dp(5f), cy - dp(8f), cx + dp(72f) + dp(8f), cy + dp(8f), p)
             c.save(); val bs = (.82f + .18f * pop) * (1f - .06f * press); c.scale(bs, bs, cx, cy)
             c.drawCircle(cx, cy, dp(22f), p)
             p.color = Color.argb(al, 0, 0, 0)
@@ -380,6 +452,6 @@ class IslandView(ctx: Context) : View(ctx) {
             c.restore()
         }
         c.restore(); c.restore()
-        if (playing || demo || bars.any { it > .08f }) postInvalidateOnAnimation()
+        if (playing || bars.any { it > .08f }) postInvalidateOnAnimation()
     }
 }

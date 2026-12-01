@@ -2,6 +2,7 @@ package com.settle.island
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -14,9 +15,11 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams as LP
@@ -50,6 +53,12 @@ class SettleIslandService : NotificationListenerService() {
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() { cleanup(); super.onDestroy() }
 
+    private fun sendMediaKey(c: MediaController, code: Int) {
+        val now = SystemClock.uptimeMillis()
+        c.dispatchMediaButtonEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0))
+        c.dispatchMediaButtonEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
+    }
+
     private fun start() {
         if (island != null || !Settings.canDrawOverlays(this)) return
         wm = getSystemService(WindowManager::class.java)
@@ -58,13 +67,37 @@ class SettleIslandService : NotificationListenerService() {
         cfg = Prefs.read(this)
         val v = IslandView(this).apply {
             visibility = View.GONE
+            onWindowResize = {
+                try { if (isAttachedToWindow) wm.updateViewLayout(this, lp) } catch (_: Exception) {}
+            }
             onAction = { a ->
-                val t = ctl?.transportControls
-                when (a) {
-                    "prev" -> t?.skipToPrevious()
-                    "next" -> t?.skipToNext()
-                    "open" -> try { ctl?.sessionActivity?.send() } catch (_: Exception) {}
-                    else -> if (ctl?.playbackState?.state == PlaybackState.STATE_PLAYING) t?.pause() else t?.play()
+                val c = ctl
+                if (a == "open") {
+                    try {
+                        val pi = c?.sessionActivity
+                        if (pi != null) pi.send()
+                        else packageManager.getLaunchIntentForPackage(c?.packageName ?: packageName)
+                            ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                            ?.let { startActivity(it) }
+                    } catch (_: Exception) {}
+                } else if (c != null) {
+                    val t = c.transportControls
+                    val actions = c.playbackState?.actions ?: 0L
+                    val isPlaying = c.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                        c.playbackState?.state == PlaybackState.STATE_BUFFERING
+                    when (a) {
+                        "prev" -> if ((actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L) t.skipToPrevious()
+                                  else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                        "next" -> if ((actions and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L) t.skipToNext()
+                                  else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_NEXT)
+                        else -> if (isPlaying) {
+                            if ((actions and PlaybackState.ACTION_PAUSE) != 0L) t.pause()
+                            else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                        } else {
+                            if ((actions and PlaybackState.ACTION_PLAY) != 0L) t.play()
+                            else sendMediaKey(c, KeyEvent.KEYCODE_MEDIA_PLAY)
+                        }
+                    }
                 }
             }
             onSeek = { ctl?.transportControls?.seekTo(it) }
@@ -84,8 +117,8 @@ class SettleIslandService : NotificationListenerService() {
         Prefs.sp(this).registerOnSharedPreferenceChangeListener(spl)
         msm.addOnActiveSessionsChangedListener(sessionsCb, cn)
         pick(msm.getActiveSessions(cn))
-        if (cfg.preview) v.setDemo(true)
         refresh()
+        if (cfg.preview) v.setDemo(true)
     }
 
     private fun place() {
@@ -100,16 +133,17 @@ class SettleIslandService : NotificationListenerService() {
         cfg = Prefs.read(this)
         v.cfg = cfg
         place()
+        refresh()
         try { wm.updateViewLayout(v, lp) } catch (_: Exception) {}
         if (cfg.preview != old.preview) {
             if (cfg.preview) v.setDemo(true) else { v.setDemo(false); meta(ctl?.metadata); state(ctl?.playbackState) }
         }
-        refresh()
     }
 
     private fun refresh() {
         val v = island ?: return
-        val playing = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING
+        val playing = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
+            ctl?.playbackState?.state == PlaybackState.STATE_BUFFERING
         val show = cfg.enabled && (cfg.preview || (ctl != null && !pausedHide && (playing || cfg.showPaused)))
         v.visibility = if (show) View.VISIBLE else View.GONE
     }
@@ -117,7 +151,10 @@ class SettleIslandService : NotificationListenerService() {
     private fun pick(l: List<MediaController>? = null) {
         if (island == null) return
         val s = l ?: msm.getActiveSessions(cn)
-        val n = s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: s.firstOrNull()
+        val n = s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_BUFFERING }
+            ?: s.firstOrNull { !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty() }
+            ?: s.firstOrNull()
         if (n?.sessionToken == ctl?.sessionToken) return
         ctl?.unregisterCallback(cb)
         ctl = n
@@ -142,7 +179,7 @@ class SettleIslandService : NotificationListenerService() {
     private fun state(s: PlaybackState?) {
         if (!cfg.preview) island?.setPlayback(s)
         h.removeCallbacks(hideRun)
-        if (s?.state == PlaybackState.STATE_PLAYING) pausedHide = false
+        if (s?.state == PlaybackState.STATE_PLAYING || s?.state == PlaybackState.STATE_BUFFERING) pausedHide = false
         else {
             if (cfg.hideAfter > 0) h.postDelayed(hideRun, cfg.hideAfter * 1000L)
             pick()
