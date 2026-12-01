@@ -130,7 +130,7 @@ class SettleIslandService : NotificationListenerService() {
         return bmp
     }
 
-    private fun dispatchMediaControl(c: MediaController?, code: Int) {
+    private fun sendExplicitKey(c: MediaController?, code: Int) {
         val now = SystemClock.uptimeMillis()
         val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0)
         val up = KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0)
@@ -138,6 +138,7 @@ class SettleIslandService : NotificationListenerService() {
             try {
                 c.dispatchMediaButtonEvent(down)
                 c.dispatchMediaButtonEvent(up)
+                return
             } catch (_: Exception) {}
         }
         try {
@@ -162,6 +163,7 @@ class SettleIslandService : NotificationListenerService() {
                 refresh()
             }
             onAction = { a ->
+                if (ctl == null) pick()
                 val c = ctl
                 if (a == "open") {
                     try {
@@ -176,22 +178,26 @@ class SettleIslandService : NotificationListenerService() {
                     val isPlaying = c?.playbackState?.state == PlaybackState.STATE_PLAYING ||
                         c?.playbackState?.state == PlaybackState.STATE_BUFFERING
                     when (a) {
-                        "prev" -> {
-                            try { t?.skipToPrevious() } catch (_: Exception) {}
-                            dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                        "prev" -> if (t != null) {
+                            try { t.skipToPrevious() } catch (_: Exception) { sendExplicitKey(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
+                        } else {
+                            sendExplicitKey(null, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                         }
-                        "next" -> {
-                            try { t?.skipToNext() } catch (_: Exception) {}
-                            dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_NEXT)
+                        "next" -> if (t != null) {
+                            try { t.skipToNext() } catch (_: Exception) { sendExplicitKey(c, KeyEvent.KEYCODE_MEDIA_NEXT) }
+                        } else {
+                            sendExplicitKey(null, KeyEvent.KEYCODE_MEDIA_NEXT)
                         }
-                        else -> {
-                            if (isPlaying) {
-                                try { t?.pause() } catch (_: Exception) {}
-                                dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                            } else {
-                                try { t?.play() } catch (_: Exception) {}
-                                dispatchMediaControl(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                        else -> if (isPlaying) {
+                            if (t != null) {
+                                try { t.pause() } catch (_: Exception) {}
                             }
+                            sendExplicitKey(c, KeyEvent.KEYCODE_MEDIA_PAUSE)
+                        } else {
+                            if (t != null) {
+                                try { t.play() } catch (_: Exception) {}
+                            }
+                            sendExplicitKey(c, KeyEvent.KEYCODE_MEDIA_PLAY)
                         }
                     }
                 }
