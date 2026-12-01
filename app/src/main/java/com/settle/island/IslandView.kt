@@ -415,15 +415,23 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     }
 
-    private fun colorForKey(key: String): Int = when (key) {
-        "violet" -> 0xFF7C5CFF.toInt()
-        "mint" -> 0xFF3DDC97.toInt()
-        "coral" -> 0xFFFF6B6B.toInt()
-        "sky" -> 0xFF4DABF7.toInt()
-        "gold" -> 0xFFFFD43B.toInt()
-        "crimson" -> 0xFFFF4D6D.toInt()
-        "white" -> Color.WHITE
-        else -> artAccent
+    private fun colorForKey(key: String): Int {
+        val s = key.trim()
+        if (s.startsWith("#")) {
+            return try { Color.parseColor(s) } catch (_: Throwable) { Color.parseColor("#38BDF8") }
+        }
+        s.toIntOrNull()?.let { return it }
+        return when (s.lowercase()) {
+            "cyan", "sky", "blue", "default" -> Color.parseColor("#38BDF8")
+            "indigo" -> Color.parseColor("#818CF8")
+            "violet", "purple", "lavender" -> Color.parseColor("#C084FC")
+            "emerald", "green", "mint", "teal" -> Color.parseColor("#34D399")
+            "rose", "pink", "magenta" -> Color.parseColor("#FB7185")
+            "red", "crimson" -> Color.parseColor("#EF4444")
+            "amber", "gold", "yellow", "orange" -> Color.parseColor("#FBBF24")
+            "white", "silver", "glass" -> Color.WHITE
+            else -> Color.parseColor("#38BDF8")
+        }
     }
 
     private fun accents(): Pair<Int, Int> {
@@ -1274,18 +1282,16 @@ class IslandView(ctx: Context) : View(ctx) {
     private var scrubFrac = -1f
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        val now = android.os.SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
         val w = width.toFloat()
         val h = height.toFloat()
 
-        // Reset all transient gesture & seekbar states immediately on finger lift/cancel
         fun resetTouchState() {
             scrubbingTrack = false
             scrubFrac = -1f
             swipeDownX = -1f
             swipeDownY = -1f
             isSwipingCarousel = false
-            scrubbingTrack = false; scrubFrac = -1f
         }
 
         if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -1294,15 +1300,7 @@ class IslandView(ctx: Context) : View(ctx) {
             return false
         }
 
-        // 0. Reject ghost touches outside the actual drawn pill bounds
-        val padMargin = dp(4f)
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            if (ev.x < -padMargin || ev.x > w + padMargin || ev.y < -padMargin || ev.y > h + padMargin) {
-                return false
-            }
-        }
-
-        // 1. Drag-to-Position Mode (moves the island X/Y offset when enabled in Studio)
+        // 1. Drag-to-position mode when enabled in Studio
         if (cfg.dragMode) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1316,10 +1314,9 @@ class IslandView(ctx: Context) : View(ctx) {
                         val dy = ev.rawY - swipeDownY
                         swipeDownX = ev.rawX
                         swipeDownY = ev.rawY
-                        val sp = context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE)
-                        val nx = (sp.getFloat("x", cfg.x) + dx).coerceIn(-350f, 350f)
-                        val ny = (sp.getFloat("y", cfg.y) + dy).coerceIn(0f, 400f)
-                        sp.edit().putFloat("x", nx).putFloat("y", ny).apply()
+                        val nx = (cfg.x + dx).coerceIn(-350f, 350f)
+                        val ny = (cfg.y + dy).coerceIn(0f, 400f)
+                        Prefs.sp(context).edit().putFloat("x", nx).putFloat("y", ny).apply()
                         SettleIslandService.instance?.refresh()
                     }
                     return true
@@ -1331,13 +1328,11 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // 2. Active Seekbar Scrubbing (locked exclusively to the narrow seekbar strip)
+        // 2. Active seekbar scrubbing (releases cleanly on finger lift)
         if (scrubbingTrack) {
-            val barL = dp(20f)
-            val barR = (w - dp(20f)).coerceAtLeast(barL + 1f)
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
-                    scrubFrac = ((ev.x - barL) / (barR - barL)).coerceIn(0f, 1f)
+                    scrubFrac = fracAt(ev.x)
                     invalidate()
                     return true
                 }
@@ -1353,7 +1348,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // 3. COMPACT MODE: Tap to expand, Swipe Left/Right to switch cards, Swipe Up to dismiss
+        // 3. COMPACT PILL: Tap expands, Left/Right swipes cards, Up dismisses card
         if (!expanded) {
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -1366,11 +1361,11 @@ class IslandView(ctx: Context) : View(ctx) {
                     if (swipeDownX >= 0f) {
                         val dx = ev.x - swipeDownX
                         val dy = ev.y - swipeDownY
-                        if (!isSwipingCarousel && (kotlin.math.abs(dx) > dp(10f) || dy < -dp(12f))) {
+                        if (!isSwipingCarousel && (abs(dx) > dp(10f) || dy < -dp(12f))) {
                             isSwipingCarousel = true
                         }
                         if (isSwipingCarousel) {
-                            if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+                            if (abs(dx) >= abs(dy)) {
                                 carouselDragX = (dx * 0.78f).coerceIn(-w * 0.65f, w * 0.65f)
                                 dismissDragY = 0f
                             } else if (dy < 0f) {
@@ -1389,8 +1384,8 @@ class IslandView(ctx: Context) : View(ctx) {
                     val dy = if (startY >= 0f) ev.y - startY else 0f
                     resetTouchState()
 
-                    // A. Swipe up dismisses Notification / Clock / Alert card
-                    if (dy < -dp(24f) && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.25f) {
+                    // A. Swipe up dismisses active notification / clock / alert card
+                    if (dy < -dp(24f) && abs(dy) > abs(dx) * 1.25f) {
                         val cards = LiveActivityHub.getSwipeableCards()
                         if (cards.isNotEmpty()) {
                             val idx = if (playing) (activePillPage - 1).coerceAtLeast(0) else activePillPage
@@ -1403,10 +1398,10 @@ class IslandView(ctx: Context) : View(ctx) {
                         }
                     }
 
-                    // B. Swipe left/right cycles Music <-> Notifications <-> Clock <-> Nav
+                    // B. Swipe left/right switches Music <-> Notifications <-> Clock <-> Nav
                     val totalSlots = (if (playing) LiveActivityHub.activeSessions.size.coerceAtLeast(1) else 0) +
                         LiveActivityHub.getSwipeableCards().size
-                    if (kotlin.math.abs(dx) > dp(26f) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f && totalSlots > 1) {
+                    if (abs(dx) > dp(26f) && abs(dx) > abs(dy) * 1.25f && totalSlots > 1) {
                         val dir = if (dx < 0f) 1 else -1
                         if (playing && LiveActivityHub.activeSessions.size > 1 && activePillPage == 0) {
                             SettleIslandService.instance?.switchMediaSession(dir)
@@ -1421,42 +1416,38 @@ class IslandView(ctx: Context) : View(ctx) {
                         return true
                     }
 
-                    // C. Clean tap expands the island (respects 120ms anti-bounce cooldown)
+                    // C. Tap expands the island immediately
                     carouselAnimX = carouselDragX
                     carouselDragX = 0f
                     dismissDragY = 0f
-                    if (kotlin.math.abs(dx) < dp(12f) && kotlin.math.abs(dy) < dp(12f) && now >= collapseCooldownUntil) {
+                    if (abs(dx) < dp(14f) && abs(dy) < dp(14f) && now >= collapseCooldownUntil) {
                         expanded = true
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        requestLayout()
+                        postInvalidateOnAnimation()
                         SettleIslandService.instance?.refresh()
                     }
-                    postInvalidateOnAnimation()
+                    invalidate()
                     return true
                 }
             }
             return true
         }
 
-        // 4. EXPANDED MODE: 3 Strictly Separated Non-Overlapping Zones
-        //    - Zone A (Top 0%..44%): Header / Album Art / Title -> Tap collapses; Top-right chip switches Output
-        //    - Zone B (Middle 45%..63%): Narrow Seekbar Strip -> Drag scrubs timestamp cleanly
-        //    - Zone C (Bottom 64%..100%): Transport Row -> Prev | Play/Pause | Next (or Call Mute)
-        val zoneAEnd = h * 0.44f
-        val zoneBEnd = h * 0.63f
+        // 4. EXPANDED ISLAND: 3 Non-Overlapping Zones aligned to native layout
+        val o = off()
+        val seekTop = o + dp(68f)
+        val ctrlTop = o + dp(128f)
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 swipeDownX = ev.x
                 swipeDownY = ev.y
-                if ((playing || demo) && ev.y in zoneAEnd..zoneBEnd) {
-                    val barL = dp(20f)
-                    val barR = (w - dp(20f)).coerceAtLeast(barL + 1f)
-                    if (ev.x in barL..barR) {
-                        scrubbingTrack = true
-                        scrubFrac = ((ev.x - barL) / (barR - barL)).coerceIn(0f, 1f)
-                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                        invalidate()
-                    }
+                if ((playing || demo) && ev.y in seekTop..ctrlTop) {
+                    scrubbingTrack = true
+                    scrubFrac = fracAt(ev.x)
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    invalidate()
                 }
                 return true
             }
@@ -1467,15 +1458,16 @@ class IslandView(ctx: Context) : View(ctx) {
                 val dy = if (startY >= 0f) ev.y - startY else 0f
                 resetTouchState()
 
-                val isTap = kotlin.math.abs(dx) < dp(14f) && kotlin.math.abs(dy) < dp(14f)
+                val isTap = abs(dx) < dp(14f) && abs(dy) < dp(14f)
 
-                // Swipe up anywhere in Zone A collapses cleanly
-                if (dy < -dp(26f) && startY <= zoneAEnd) {
+                // Swipe up on header collapses cleanly
+                if (dy < -dp(26f) && startY < seekTop) {
                     expanded = false
                     collapseCooldownUntil = now + 140L
-                    if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+                    if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
+                    requestLayout()
+                    postInvalidateOnAnimation()
                     SettleIslandService.instance?.refresh()
-                    invalidate()
                     return true
                 }
 
@@ -1484,58 +1476,51 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
-                // Zone A: Header & Album Art
-                if (ev.y <= zoneAEnd) {
-                    // Top-right Audio Output Switcher pill
-                    if ((playing || demo) && ev.x >= (w - dp(94f)) && ev.y <= dp(38f)) {
+                // Zone 1: Top Header (y < seekTop) -> Top-right switches output/session; elsewhere collapses
+                if (ev.y < seekTop) {
+                    if ((playing || demo) && ev.x >= bodyLeft() + bodyW() - dp(88f) && ev.y <= o + dp(44f)) {
                         SettleIslandService.instance?.cycleAudioOutput()
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                         invalidate()
                         return true
                     }
-                    // Tapping anywhere else on header collapses cleanly without touching seekbar
                     expanded = false
                     collapseCooldownUntil = now + 140L
-                    if (cfg.preview) context.getSharedPreferences("island", android.content.Context.MODE_PRIVATE).edit().putBoolean("preview", false).apply()
+                    if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    requestLayout()
+                    postInvalidateOnAnimation()
                     SettleIslandService.instance?.refresh()
+                    return true
+                }
+
+                // Zone 2: Middle Seekbar Strip (seekTop..ctrlTop) -> Single-tap seeks position
+                if (ev.y < ctrlTop && (playing || demo)) {
+                    SettleIslandService.instance?.seekToFraction(fracAt(ev.x))
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     invalidate()
                     return true
                 }
 
-                // Zone B: Single tap directly on Seekbar jumps to that position
-                if (ev.y <= zoneBEnd && (playing || demo)) {
-                    val barL = dp(20f)
-                    val barR = (w - dp(20f)).coerceAtLeast(barL + 1f)
-                    if (ev.x in barL..barR) {
-                        val tapFrac = ((ev.x - barL) / (barR - barL)).coerceIn(0f, 1f)
-                        SettleIslandService.instance?.seekToFraction(tapFrac)
-                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                    }
-                    invalidate()
-                    return true
-                }
-
-                // Zone C: Bottom Transport Controls (Prev | Play/Pause | Next or Call Mute)
-                val liveAct = LiveActivityHub.getPrimaryLiveActivity()
-                if (liveAct?.kind == LiveActivityHub.ActivityKind.CALL) {
+                // Zone 3: Bottom Transport Controls (y >= ctrlTop) -> Prev | Play/Pause | Next
+                if (callActive) {
                     SettleIslandService.instance?.toggleCallMute()
-                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     invalidate()
                     return true
                 }
-
-                if ((playing || demo)) {
+                if (playing || demo) {
+                    val localX = ev.x - bodyLeft()
                     when {
-                        ev.x < w * 0.36f -> SettleIslandService.instance?.mediaPrev()
-                        ev.x <= w * 0.64f -> SettleIslandService.instance?.mediaPlayPause()
+                        localX < bodyW() * 0.36f -> SettleIslandService.instance?.mediaPrev()
+                        localX <= bodyW() * 0.64f -> SettleIslandService.instance?.mediaPlayPause()
                         else -> SettleIslandService.instance?.mediaNext()
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                 } else {
-                    // When nothing is playing, tapping bottom zone also collapses cleanly
                     expanded = false
                     collapseCooldownUntil = now + 140L
+                    requestLayout()
+                    postInvalidateOnAnimation()
                     SettleIslandService.instance?.refresh()
                 }
                 invalidate()
@@ -2368,12 +2353,50 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.color = Color.rgb((Color.red(acc) * .22f * dim).toInt(), (Color.green(acc) * .22f * dim).toInt(), (Color.blue(acc) * .22f * dim).toInt())
                 c.drawPath(clip, p)
             }
-            "glass" -> {
-                p.color = Color.argb(176, 16, 18, 24)
-                c.drawPath(clip, p)
-                p.shader = LinearGradient(0f, 0f, 0f, h, Color.argb(52, 255, 255, 255), Color.argb(6, 255, 255, 255), Shader.TileMode.CLAMP)
+            "glass", "frosted" -> {
+                val opFrac = (cfg.glassOpacity.coerceIn(5, 95) / 100f)
+                val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
+                val topAlpha = ((24f + opFrac * 115f + blurFrac * 58f) * dim).toInt().coerceIn(18, 225)
+                val midAlpha = ((14f + opFrac * 95f + blurFrac * 48f) * dim).toInt().coerceIn(12, 215)
+                val botAlpha = ((22f + opFrac * 110f + blurFrac * 54f) * dim).toInt().coerceIn(16, 220)
+
+                p.shader = LinearGradient(
+                    0f, 0f, 0f, h,
+                    intArrayOf(
+                        Color.argb(topAlpha, 232, 244, 255),
+                        Color.argb(
+                            midAlpha,
+                            (18 + blurFrac * 24).toInt().coerceAtMost(85),
+                            (24 + blurFrac * 28).toInt().coerceAtMost(95),
+                            (38 + blurFrac * 36).toInt().coerceAtMost(115)
+                        ),
+                        Color.argb(
+                            botAlpha,
+                            (Color.red(acc) / 6 + blurFrac * 20).toInt().coerceAtMost(105),
+                            (Color.green(acc) / 6 + blurFrac * 22).toInt().coerceAtMost(110),
+                            (Color.blue(acc) / 5 + blurFrac * 28).toInt().coerceAtMost(125)
+                        )
+                    ),
+                    floatArrayOf(0f, 0.48f, 1f),
+                    Shader.TileMode.CLAMP
+                )
                 c.drawPath(clip, p)
                 p.shader = null
+
+                // Frosted inner diffusion glow scaled directly by the Blur slider
+                if (cfg.glassBlurRadius > 0) {
+                    val oldMask = p.maskFilter
+                    p.maskFilter = android.graphics.BlurMaskFilter(
+                        dp((cfg.glassBlurRadius * 0.42f).coerceIn(2f, 24f)),
+                        android.graphics.BlurMaskFilter.Blur.NORMAL
+                    )
+                    p.color = Color.argb((blurFrac * 72f * dim).toInt().coerceIn(10, 110), 255, 255, 255)
+                    c.drawPath(clip, p)
+                    p.maskFilter = oldMask
+                }
+
+                // Specular top caustic sheen & outer Fresnel glass rim along the active shape path
+                drawLiquidGlassLayer(c, w, h, rad, acc)
             }
             "neon" -> {
                 p.color = Color.rgb(6, 6, 10)
