@@ -16,9 +16,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.MediaMetadata
 import android.media.audiofx.Visualizer
 import android.media.session.MediaController
@@ -48,13 +50,13 @@ class SettleIslandService : NotificationListenerService() {
     private var island: IslandView? = null
     private var ctl: MediaController? = null
     private var viz: Visualizer? = null
-    private var vizTried = false
+    private var vizSessionId = -1
+    private var lastVizAttemptMs = 0L
     private var pausedHide = false
     private var lastNotifIntent: PendingIntent? = null
     private var lastNotifActions: List<PendingIntent> = emptyList()
     private var activeTimerKey: String? = null
     private var lastRingerMode = -1
-    private var wasCharging = false
 
     private val cb = object : MediaController.Callback() {
         override fun onMetadataChanged(m: MediaMetadata?) = meta(m)
@@ -66,8 +68,25 @@ class SettleIslandService : NotificationListenerService() {
     private val hideRun = Runnable { pausedHide = true; refresh() }
 
     private val audioCb = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = pushTelemetry()
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = pushTelemetry()
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            pushTelemetry()
+            rebindViz()
+        }
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            pushTelemetry()
+            rebindViz()
+        }
+    }
+
+    private val playbackCb = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            val sid = extractMediaSessionId(configs)
+            if (sid > 0 && sid != vizSessionId) {
+                rebindViz(sid)
+            } else if (viz == null && configs?.any { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA } == true) {
+                ensureViz(sid)
+            }
+        }
     }
 
     private val sysReceiver = object : BroadcastReceiver() {
@@ -77,7 +96,6 @@ class SettleIslandService : NotificationListenerService() {
             when (intent?.action) {
                 Intent.ACTION_POWER_CONNECTED -> {
                     val (pct, _) = DeviceTelemetry.batteryInfo(this@SettleIslandService)
-                    wasCharging = true
                     island?.showSystemAlert("Charging", "$pct% Battery", Color.rgb(61, 220, 151), "bolt")
                     refresh()
                 }
@@ -106,10 +124,10 @@ class SettleIslandService : NotificationListenerService() {
     private val loop = object : Runnable {
         override fun run() {
             start()
-            startViz()
+            ensureViz()
             pushTelemetry()
             refresh()
-            h.postDelayed(this, 3000)
+            h.postDelayed(this, 2500)
         }
     }
 
@@ -294,6 +312,7 @@ class SettleIslandService : NotificationListenerService() {
         Prefs.sp(this).registerOnSharedPreferenceChangeListener(spl)
         msm.addOnActiveSessionsChangedListener(sessionsCb, cn)
         am.registerAudioDeviceCallback(audioCb, h)
+        am.registerAudioPlaybackCallback(playbackCb, h)
         try {
             registerReceiver(sysReceiver, IntentFilter().apply {
                 addAction(Intent.ACTION_BATTERY_CHANGED)
@@ -360,6 +379,7 @@ class SettleIslandService : NotificationListenerService() {
         pausedHide = false
         if (n == null) {
             island?.setPlayerMeta("", null)
+            releaseViz()
             refresh()
             return
         }
@@ -396,37 +416,94 @@ class SettleIslandService : NotificationListenerService() {
         h.removeCallbacks(hideRun)
         if (s?.state == PlaybackState.STATE_PLAYING || s?.state == PlaybackState.STATE_BUFFERING) {
             pausedHide = false
-        } else if (cfg.hideAfter > 0) {
-            h.postDelayed(hideRun, cfg.hideAfter * 1000L)
+            ensureViz()
+        } else {
+            releaseViz()
+            if (cfg.hideAfter > 0) {
+                h.postDelayed(hideRun, cfg.hideAfter * 1000L)
+            }
         }
         refresh()
     }
 
-    private fun startViz() {
-        if (viz != null || vizTried || island == null) return
+    private fun extractMediaSessionId(configs: List<AudioPlaybackConfiguration>? = null): Int {
+        if (!::am.isInitialized) return -1
+        val list = configs ?: try { am.activePlaybackConfigurations } catch (_: Exception) { null } ?: return -1
+        val mediaCfg = list.firstOrNull {
+            it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA || it.audioAttributes.usage == AudioAttributes.USAGE_GAME
+        } ?: list.firstOrNull() ?: return -1
+        return try {
+            (mediaCfg.javaClass.getMethod("getAudioSessionId").invoke(mediaCfg) as? Int) ?: -1
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    private fun rebindViz(preferredSession: Int = -1) {
+        releaseViz()
+        lastVizAttemptMs = 0L
+        ensureViz(preferredSession)
+    }
+
+    private fun releaseViz() {
+        try { viz?.enabled = false } catch (_: Exception) {}
+        try { viz?.release() } catch (_: Exception) {}
+        viz = null
+        vizSessionId = -1
+    }
+
+    private fun ensureViz(preferredSession: Int = -1) {
+        if (island == null || !::am.isInitialized) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-        vizTried = true
-        try {
-            viz = Visualizer(0).apply {
-                captureSize = Visualizer.getCaptureSizeRange()[0]
-                setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
-                    override fun onWaveFormDataCapture(v: Visualizer?, w: ByteArray?, r: Int) {}
-                    override fun onFftDataCapture(v: Visualizer?, f: ByteArray?, r: Int) { f?.let { island?.feed(it) } }
-                }, Visualizer.getMaxCaptureRate() / 2, false, true)
-                enabled = true
-            }
-        } catch (_: Exception) {}
+
+        val isPlaying = ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
+            ctl?.playbackState?.state == PlaybackState.STATE_BUFFERING ||
+            am.isMusicActive
+        if (!isPlaying) {
+            if (viz != null) releaseViz()
+            return
+        }
+
+        if (viz != null) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastVizAttemptMs < 1500L) return
+        lastVizAttemptMs = now
+
+        val detectedSession = if (preferredSession > 0) preferredSession else extractMediaSessionId()
+        val candidates = if (detectedSession > 0) intArrayOf(detectedSession, 0) else intArrayOf(0)
+
+        for (sid in candidates) {
+            try {
+                val v = Visualizer(sid).apply {
+                    val range = Visualizer.getCaptureSizeRange()
+                    captureSize = 512.coerceIn(range[0], range[1])
+                    try {
+                        scalingMode = Visualizer.SCALING_MODE_NORMALIZED
+                    } catch (_: Exception) {}
+                    setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                        override fun onWaveFormDataCapture(v: Visualizer?, w: ByteArray?, r: Int) {}
+                        override fun onFftDataCapture(v: Visualizer?, f: ByteArray?, r: Int) {
+                            f?.let { island?.feed(it) }
+                        }
+                    }, Visualizer.getMaxCaptureRate(), false, true)
+                    enabled = true
+                }
+                viz = v
+                vizSessionId = sid
+                return
+            } catch (_: Exception) {}
+        }
     }
 
     private fun cleanup() {
         h.removeCallbacks(loop); h.removeCallbacks(hideRun)
-        try { viz?.release() } catch (_: Exception) {}
-        viz = null; vizTried = false
+        releaseViz()
         ctl?.unregisterCallback(cb); ctl = null
         if (island != null) {
             try { Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(spl) } catch (_: Exception) {}
             try { msm.removeOnActiveSessionsChangedListener(sessionsCb) } catch (_: Exception) {}
             try { am.unregisterAudioDeviceCallback(audioCb) } catch (_: Exception) {}
+            try { am.unregisterAudioPlaybackCallback(playbackCb) } catch (_: Exception) {}
             try { unregisterReceiver(sysReceiver) } catch (_: Exception) {}
             try { wm.removeView(island) } catch (_: Exception) {}
             island = null

@@ -134,6 +134,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var artAnim: ValueAnimator? = null; private var popAnim: ValueAnimator? = null
     @Volatile private var ext: FloatArray? = null
     @Volatile private var extTime = 0L
+    private val agcPeak = FloatArray(4) { 28f }
     private val bars = FloatArray(4); private var bass = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
     private val clip = Path(); private val edge = Path(); private val icon = Path()
@@ -372,18 +373,40 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
-    /** FFT bytes from android.media.audiofx.Visualizer -> 4 bands (ignores silent/blocked OEM buffers). */
+    /** Real-time FFT capture with adaptive frequency bands and Automatic Gain Control (AGC). */
     fun feed(f: ByteArray) {
         val n = f.size / 2
-        val bands = arrayOf(1..2, 3..6, 7..14, 15..40)
-        val out = FloatArray(4) { b ->
-            var s = 0f; var c = 0
-            for (i in bands[b]) if (i < n) { s += hypot(f[2 * i].toFloat(), f[2 * i + 1].toFloat()); c++ }
-            if (c == 0) 0f else (s / c / 60f).coerceIn(0f, 1f)
+        if (n < 8) return
+        val b0End = max(1, n / 48)
+        val b1End = max(b0End + 1, n / 14)
+        val b2End = max(b1End + 1, n / 3)
+        val b3End = max(b2End + 1, (n * 3) / 4)
+        val ranges = arrayOf(1..b0End, (b0End + 1)..b1End, (b1End + 1)..b2End, (b2End + 1)..b3End)
+
+        val out = FloatArray(4)
+        var anySignal = false
+        for (b in 0..3) {
+            var peak = 0f
+            var sum = 0f
+            var c = 0
+            for (i in ranges[b]) {
+                if (i < n) {
+                    val mag = hypot(f[2 * i].toFloat(), f[2 * i + 1].toFloat())
+                    if (mag > peak) peak = mag
+                    sum += mag
+                    c++
+                }
+            }
+            val raw = if (c == 0) 0f else (peak * 0.65f + (sum / c) * 0.35f)
+            if (raw > 1.2f) anySignal = true
+            agcPeak[b] = max(raw, max(16f, agcPeak[b] * 0.992f))
+            val norm = ((raw / agcPeak[b]) * cfg.vizGain).coerceIn(0f, 1f)
+            out[b] = norm.pow(0.78f)
         }
-        if ((out.maxOrNull() ?: 0f) > 0.02f) {
+        if (anySignal) {
             ext = out
             extTime = SystemClock.elapsedRealtime()
+            postInvalidateOnAnimation()
         }
     }
 
@@ -669,11 +692,11 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             "dots" -> for (i in 0..3) c.drawCircle(cx - vw / 2 + vw * (i + .5f) / 4, cy, dp(2f) + bars[i] * dp(4f), p)
             "ring" -> {
-                val r = dp(4f) + bass * (mh * 0.38f)
+                val r = dp(4f) + bass * (mh * 0.42f)
                 p.style = Paint.Style.STROKE; p.strokeWidth = dp(2.2f)
                 c.drawCircle(cx, cy, r, p)
                 p.style = Paint.Style.FILL
-                c.drawCircle(cx, cy, dp(2.4f) + bars[2] * dp(2.2f), p)
+                c.drawCircle(cx, cy, dp(2.4f) + bars[2] * dp(2.4f), p)
             }
             else -> {
                 val bw = dp(3.5f); val g = dp(2.5f); val bx0 = cx - (4 * bw + 3 * g) / 2
@@ -730,15 +753,19 @@ class IslandView(ctx: Context) : View(ctx) {
             artAngle = 0f
         }
 
-        val liveExt = if (nowMs - extTime < 400L) ext else null
+        val liveExt = if (nowMs - extTime < 450L) ext else null
+        val attack = if (liveExt != null) 0.72f else 0.55f
+        val release = if (liveExt != null) 0.24f else 0.16f
         for (i in 0..3) {
-            val sim = if (playing) .28f + .62f * (.5f + .5f * sin(t * (3.4f + i * 1.8f) + i * 1.9f)) * (.65f + .35f * cos(t * 2.1f - i)) else .06f
+            val beatPulse = (0.5f + 0.5f * sin(t * 7.8f + i * 1.15f)).pow(2.2f)
+            val sim = if (playing) (0.14f + 0.76f * beatPulse * cfg.vizGain).coerceIn(0.06f, 1f) else 0.06f
             val target = liveExt?.get(i) ?: sim
-            bars[i] += (target - bars[i]) * (if (target > bars[i]) .55f else .14f)
+            bars[i] += (target - bars[i]) * (if (target > bars[i]) attack else release)
         }
-        bass += ((bars[0] + bars[1]) / 2 - bass) * .3f
+        val rawBass = max(bars[0], (bars[0] + bars[1]) * 0.55f)
+        bass += (rawBass - bass) * (if (rawBass > bass) 0.65f else 0.22f)
 
-        val sc = (1f - .035f * press) * (1f + bass * .012f)
+        val sc = (1f - .035f * press) * (1f + bass * .014f)
         c.save(); c.scale(sc, sc, width / 2f, 0f); c.translate(bodyLeft(), 0f)
 
         // body background
@@ -1017,7 +1044,6 @@ class IslandView(ctx: Context) : View(ctx) {
 
         val aa = ss(.25f, .7f, kc)
         if (aa > .01f && maxW > dp(12f)) {
-            // Player app mini-badge in expanded card
             val pIcon = playerAppIcon
             if (pIcon != null && o == 0f) {
                 val ps = dp(18f)
@@ -1032,7 +1058,6 @@ class IslandView(ctx: Context) : View(ctx) {
             val showArtist = if (hasActiveTimer) "${timerLabel}: ${timerDisplay()}" else artist.ifEmpty { "Ready" }
             c.drawText(fitText(showArtist, maxW), tx, ay + dp(40f), p)
 
-            // Auto-fitting Listening Device + FPS + Battery status line
             if (cfg.showDeviceBadge || cfg.showFpsPill || cfg.showBattery) {
                 val badgeY = ay + dp(58f)
                 val rightLimit = w - dp(16f)

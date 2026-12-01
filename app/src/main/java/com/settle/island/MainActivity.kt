@@ -341,19 +341,22 @@ class MainActivity : ComponentActivity() {
             StatusRow("Notification access (media & alerts)", nl, "Allow") {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
+            StatusRow("Microphone beat sync (real-time FFT)", au, "Allow") {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            }
             StatusRow("Bluetooth device names (optional)", bt, "Allow") {
                 if (Build.VERSION.SDK_INT >= 31) {
                     requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2)
                 }
             }
-            StatusRow("Microphone beat sync (optional)", au, "Allow") {
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            }
         }
     }
 
     @Composable private fun LookCard() {
+        val t = tick
+        val au = remember(t) { checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
         val (viz, setViz) = str("viz", "bars")
+        val (vizGain, setVizGain) = flt("vizGain", 100f)
         val (accent, setAccent) = str("accent", "art")
         val (bg, setBg) = str("bg", "transparent")
         val (glow, setGlow) = flt("glow", 100f)
@@ -376,6 +379,28 @@ class MainActivity : ComponentActivity() {
                 listOf("bars" to "Bars", "wave" to "Wave", "dots" to "Dots", "ring" to "Pulse Ring"),
                 viz, setViz
             )
+            if (!au) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Grant Microphone permission to sync visualizer to live audio",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    FilledTonalButton(onClick = {
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                    }) {
+                        Text("Sync now", maxLines = 1, softWrap = false)
+                    }
+                }
+            } else {
+                Text(
+                    "Audio sync: Active (real-time FFT + AGC)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            SliderRow("Visualizer sensitivity", vizGain, 50f..200f, "%", setVizGain)
             Text("Accent color", style = MaterialTheme.typography.labelLarge)
             AccentChips(accent, setAccent)
             SliderRow("Border glow intensity", glow, 0f..150f, "%", setGlow)

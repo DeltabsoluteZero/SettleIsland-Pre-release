@@ -19,7 +19,7 @@ object Prefs {
 
     data class Cfg(
         val shape: Shape, val x: Float, val y: Float, val scale: Float, val gap: Float,
-        val accent: String, val bg: String, val viz: String,
+        val accent: String, val bg: String, val viz: String, val vizGain: Float,
         val font: String, val customFontName: String, val customFontRev: Long,
         val glow: Float, val spinArt: Boolean, val showVizCompact: Boolean,
         val showDeviceBadge: Boolean, val showFpsPill: Boolean, val showBattery: Boolean,
@@ -44,6 +44,7 @@ object Prefs {
             accent = s.getString("accent", "art") ?: "art",
             bg = s.getString("bg", "transparent") ?: "transparent",
             viz = s.getString("viz", "bars") ?: "bars",
+            vizGain = s.getFloat("vizGain", 100f) / 100f,
             font = s.getString("font", "default") ?: "default",
             customFontName = s.getString("customFontName", "") ?: "",
             customFontRev = s.getLong("customFontRev", 0L),
