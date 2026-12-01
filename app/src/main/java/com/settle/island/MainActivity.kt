@@ -1284,16 +1284,16 @@ class MainActivity : AppCompatActivity() {
                 .apply()
             SettleIslandService.instance?.refresh()
         }
-        when (k) {
+        when (key) {
             "shape", "islandShape", "pillShape", "style" -> {
-                val sVal = v?.toString() ?: "pill"
+                val sVal = value?.toString() ?: "pill"
                 getSharedPreferences("island", Context.MODE_PRIVATE).edit()
                     .putString("shape", sVal)
                     .putString("islandShape", sVal)
                     .apply()
             }
             "radius", "cornerRadius", "roundness" -> {
-                val rVal = (v as? Number)?.toFloat() ?: v?.toString()?.toFloatOrNull() ?: 24f
+                val rVal = (value as? Number)?.toFloat() ?: value?.toString()?.toFloatOrNull() ?: 24f
                 getSharedPreferences("island", Context.MODE_PRIVATE).edit()
                     .putFloat("radius", rVal)
                     .putFloat("cornerRadius", rVal)
