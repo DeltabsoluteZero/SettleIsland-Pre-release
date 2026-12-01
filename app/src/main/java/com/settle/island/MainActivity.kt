@@ -25,6 +25,7 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.*
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
 
@@ -40,8 +41,32 @@ class MainActivity : Activity() {
     private lateinit var powerBtn: TextView
     private val tabButtons = mutableListOf<TextView>()
 
+    private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == ShizukuGrantHelper.REQ_CODE_SHIZUKU) {
+            runOnUiThread {
+                if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    val (_, msg) = ShizukuGrantHelper.grantAllPermissions(this)
+                    toast(msg)
+                } else {
+                    toast("Shizuku permission denied")
+                }
+                if (activeTab == 3) renderActiveTab()
+            }
+        }
+    }
+
+    private val shizukuBinderListener = Shizuku.OnBinderReceivedListener {
+        runOnUiThread {
+            if (activeTab == 3) renderActiveTab()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        try {
+            Shizuku.addRequestPermissionResultListener(shizukuPermListener)
+            Shizuku.addBinderReceivedListener(shizukuBinderListener)
+        } catch (_: Throwable) {}
         window.statusBarColor = Color.parseColor("#06080D")
         window.navigationBarColor = Color.parseColor("#06080D")
 
@@ -294,6 +319,14 @@ class MainActivity : Activity() {
         updateSimulatorIsland(animate = false)
         updateTabStyles()
         renderActiveTab()
+    }
+
+    override fun onDestroy() {
+        try {
+            Shizuku.removeRequestPermissionResultListener(shizukuPermListener)
+            Shizuku.removeBinderReceivedListener(shizukuBinderListener)
+        } catch (_: Throwable) {}
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -677,6 +710,48 @@ class MainActivity : Activity() {
     // TAB 4: SYSTEM
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderSystemTab(c: Prefs.Cfg) {
+        val shizukuCard = addSectionCard("Shizuku & Root Auto-Grant", "Grant Overlay, Notification Access & Battery whitelist in 1 tap")
+        val mode = ShizukuGrantHelper.detectMode(this)
+        val (statusText, statusCol) = when (mode) {
+            ShizukuGrantHelper.PrivMode.SHIZUKU_READY -> "Shizuku Connected & Authorized" to Color.parseColor("#6EE7B7")
+            ShizukuGrantHelper.PrivMode.SHIZUKU_NEEDS_AUTH -> "Shizuku Running — Tap Authorize" to Color.parseColor("#FBBF24")
+            ShizukuGrantHelper.PrivMode.ROOT_READY -> "Root (su) Detected & Ready" to Color.parseColor("#6EE7B7")
+            ShizukuGrantHelper.PrivMode.SHIZUKU_STOPPED -> "Shizuku Installed — Service Not Running" to Color.parseColor("#FBBF24")
+            ShizukuGrantHelper.PrivMode.NONE -> "Shizuku Not Running (ADB / Manual Available)" to Color.parseColor("#94A3B8")
+        }
+        shizukuCard.addView(TextView(this).apply {
+            text = "● $statusText"
+            setTextColor(statusCol)
+            textSize = 12.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        val szRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val primarySzBtn = when (mode) {
+            ShizukuGrantHelper.PrivMode.SHIZUKU_READY,
+            ShizukuGrantHelper.PrivMode.ROOT_READY -> makePillButton("1-Tap Grant All", Color.parseColor("#34D399"), Color.parseColor("#05150E")) {
+                val (_, msg) = ShizukuGrantHelper.grantAllPermissions(this)
+                toast(msg)
+                renderActiveTab()
+            }
+            ShizukuGrantHelper.PrivMode.SHIZUKU_NEEDS_AUTH -> makePillButton("Authorize Shizuku", Color.parseColor("#7DD3FC"), Color.parseColor("#081018")) {
+                ShizukuGrantHelper.requestShizukuAuth()
+            }
+            else -> makePillButton("Open Shizuku", Color.parseColor("#7DD3FC"), Color.parseColor("#081018")) {
+                ShizukuGrantHelper.openShizukuApp(this)
+            }
+        }
+        val adbCopyBtn = makePillButton("Copy ADB Cmd", Color.argb(55, 255, 255, 255), Color.WHITE) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val adbCmd = "adb shell \"" + ShizukuGrantHelper.buildGrantScript(this) + "\""
+            cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland ADB Grant", adbCmd))
+            toast("Copied ADB grant command to clipboard")
+        }
+        szRow1.addView(primarySzBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f).apply { marginEnd = dp(6) })
+        szRow1.addView(adbCopyBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        shizukuCard.addView(szRow1)
+
         val permCard = addSectionCard("Required Permissions", "Grant these so Android never blocks or kills the island")
 
         val canOverlay = Settings.canDrawOverlays(this)
