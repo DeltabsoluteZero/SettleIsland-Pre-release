@@ -123,7 +123,10 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun bodyLeft() = (width - (bodyW() + splitExtraW())) / 2f
 
     // Particle burst state
-    private val particles = ArrayList<Particle>(48)
+    private val particles = ArrayList<Particle>(64)
+    private var boomFlash = 0f
+    private var boomX = 0f
+    private var boomY = 0f
     private val rng = Random()
 
     // Media state
@@ -444,11 +447,53 @@ class IslandView(ctx: Context) : View(ctx) {
 
     // ---- Particle Burst Engine --------------------------------------------------------------
     fun spawnNotifParticles(c1: Int, c2: Int, vipBoost: Boolean = false) {
-        if (cfg.notifParticles == "off") return
-        val count = if (vipBoost) 38 else 26
+        val mode = cfg.notifParticles
+        if (mode == "off") return
         val cx = max(wE(), dp(260f)) / 2f
-        val cy = dp(46f)
-        val palette = intArrayOf(c1, c2, Color.WHITE, Color.rgb(255, 212, 59))
+        val cy = dp(52f)
+
+        if (mode == "pixel_boom") {
+            boomFlash = 1f
+            boomX = cx
+            boomY = cy
+            val count = if (vipBoost) 54 else 42
+            for (i in 0 until count) {
+                val angle = rng.nextFloat() * 2f * PI.toFloat()
+                val spd = dp(65f + rng.nextFloat() * 175f)
+                val hue = ((i * (360f / count)) + rng.nextFloat() * 24f) % 360f
+                val rainbowCol = Color.HSVToColor(floatArrayOf(hue, 0.88f, 1f))
+                val life = 0.95f + rng.nextFloat() * 0.75f
+                particles.add(
+                    Particle(
+                        x = cx + (rng.nextFloat() - 0.5f) * dp(26f),
+                        y = cy + (rng.nextFloat() - 0.5f) * dp(18f),
+                        vx = cos(angle) * spd * 1.38f,
+                        vy = sin(angle) * spd * 0.85f - dp(35f),
+                        size = dp(3.2f + rng.nextFloat() * 3.2f),
+                        color = rainbowCol,
+                        rot = 0f,
+                        vRot = (rng.nextFloat() - 0.5f) * 180f,
+                        life = life,
+                        maxLife = life
+                    )
+                )
+            }
+            invalidate()
+            return
+        }
+
+        val count = if (vipBoost) 38 else 26
+        val sparkBase = if (cfg.sparkColor == "accent") c1 else colorForKey(cfg.sparkColor)
+        val hsv = FloatArray(3)
+        Color.colorToHSV(sparkBase, hsv)
+        val sparkBright = Color.HSVToColor(floatArrayOf(hsv[0], (hsv[1] * 0.55f).coerceIn(0f, 1f), 1f))
+
+        val palette = if (mode == "sparks") {
+            intArrayOf(sparkBase, sparkBright, sparkBase, Color.WHITE)
+        } else {
+            intArrayOf(c1, c2, Color.WHITE, Color.rgb(255, 212, 59))
+        }
+
         for (i in 0 until count) {
             val angle = (rng.nextFloat() * 2f * PI.toFloat())
             val spd = dp(55f + rng.nextFloat() * 145f)
@@ -474,8 +519,50 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun updateAndDrawParticles(c: Canvas, dt: Float) {
-        if (particles.isEmpty()) return
         val mode = cfg.notifParticles
+
+        // Rainbow light box & shockwave for Pixelated Boom
+        if (boomFlash > 0.01f && mode == "pixel_boom") {
+            val prog = 1f - boomFlash
+            val alpha = (boomFlash * 215f).toInt().coerceIn(0, 255)
+            val boxW = dp(34f) + prog * dp(190f)
+            val boxH = dp(22f) + prog * dp(86f)
+            val rect = RectF(boomX - boxW / 2f, boomY - boxH / 2f, boomX + boxW / 2f, boomY + boxH / 2f)
+
+            val rainbowColors = intArrayOf(
+                Color.argb(alpha, 255, 77, 109),
+                Color.argb(alpha, 255, 212, 59),
+                Color.argb(alpha, 61, 220, 151),
+                Color.argb(alpha, 77, 171, 247),
+                Color.argb(alpha, 168, 85, 247),
+                Color.argb(alpha, 255, 77, 109)
+            )
+            p.style = Paint.Style.FILL
+            p.shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(
+                    Color.argb((alpha * 0.42f).toInt(), 255, 90, 120),
+                    Color.argb((alpha * 0.42f).toInt(), 255, 220, 80),
+                    Color.argb((alpha * 0.42f).toInt(), 70, 235, 170),
+                    Color.argb((alpha * 0.42f).toInt(), 90, 175, 255)
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            c.drawRoundRect(rect, dp(6f), dp(6f), p)
+            p.shader = null
+
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(2.6f * boomFlash + 0.8f)
+            p.shader = SweepGradient(boomX, boomY, rainbowColors, null)
+            c.drawRoundRect(rect, dp(6f), dp(6f), p)
+            p.shader = null
+            p.style = Paint.Style.FILL
+
+            boomFlash = (boomFlash - dt * 2.4f).coerceAtLeast(0f)
+        }
+
+        if (particles.isEmpty()) return
         val it = particles.iterator()
         while (it.hasNext()) {
             val pt = it.next()
@@ -496,6 +583,15 @@ class IslandView(ctx: Context) : View(ctx) {
             p.color = Color.argb(alpha, Color.red(pt.color), Color.green(pt.color), Color.blue(pt.color))
 
             when (mode) {
+                "pixel_boom" -> {
+                    // Crisp pixelated square block + bright inner pixel core
+                    val sz = pt.size * (0.55f + 0.45f * frac)
+                    val px = (pt.x / dp(2f)).roundToInt() * dp(2f)
+                    val py = (pt.y / dp(2f)).roundToInt() * dp(2f)
+                    c.drawRect(px - sz, py - sz, px + sz, py + sz, p)
+                    p.color = Color.argb((alpha * 0.65f).toInt(), 255, 255, 255)
+                    c.drawRect(px - sz * 0.4f, py - sz * 0.4f, px + sz * 0.4f, py + sz * 0.4f, p)
+                }
                 "confetti" -> {
                     c.save()
                     c.translate(pt.x, pt.y)
@@ -929,8 +1025,8 @@ class IslandView(ctx: Context) : View(ctx) {
         val hasPlayerBadge = playerAppIcon != null || playerAppName.isNotEmpty()
         val playerReserve = if (hasPlayerBadge) (if (playerCount > 1) dp(44f) else dp(28f)) else 0f
         return when {
-            y >= o + dp(125f) -> Z_CTRL
-            !lyricsDrawerOpen && y in (o + dp(76f))..(o + dp(125f)) && duration > 0 -> Z_BAR
+            y >= o + dp(128f) -> Z_CTRL
+            !lyricsDrawerOpen && y in (o + dp(68f))..(o + dp(128f)) && duration > 0 -> Z_BAR
             y in o..(o + dp(44f)) && localX in (bodyW() - dp(44f) - playerReserve)..(bodyW() - playerReserve - dp(6f)) -> Z_LYRICS_BTN
             hasPlayerBadge && y in o..(o + dp(44f)) && localX >= bodyW() - playerReserve - dp(6f) -> Z_PLAYER
             cfg.showAlbumArt && y in (o + dp(12f))..(o + dp(80f)) && localX in dp(12f)..dp(84f) -> Z_ART
@@ -1011,9 +1107,17 @@ class IslandView(ctx: Context) : View(ctx) {
                         }
                     }
                     else -> {
-                        jellyX = (dx / dp(220f)).coerceIn(-0.065f, 0.065f)
-                        jellyY = (dy / dp(220f)).coerceIn(-0.065f, 0.065f)
-                        invalidate()
+                        val o = off()
+                        if (expanded && !lyricsDrawerOpen && duration > 0 && !notifActive && !sysAlertActive && !callActive && !navActive && !torchActive &&
+                            y0 in (o + dp(62f))..(o + dp(132f)) && abs(dx) > dp(6f) && abs(dx) > abs(dy)) {
+                            zone = Z_BAR
+                            scrub = fracAt(e.x)
+                            invalidate()
+                        } else {
+                            jellyX = (dx / dp(220f)).coerceIn(-0.065f, 0.065f)
+                            jellyY = (dy / dp(220f)).coerceIn(-0.065f, 0.065f)
+                            invalidate()
+                        }
                     }
                 }
             }
@@ -1928,7 +2032,7 @@ class IslandView(ctx: Context) : View(ctx) {
             c.restore() // end clip
             updateAndDrawParticles(c, dt)
             c.restore()
-            if (particles.isNotEmpty() || cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
+            if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
@@ -2369,6 +2473,6 @@ class IslandView(ctx: Context) : View(ctx) {
         drawSplitSecondaryBubble(c, acc, dim)
         updateAndDrawParticles(c, dt)
         c.restore() // end burn-in translate
-        if (particles.isNotEmpty() || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
+        if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     }
 }
