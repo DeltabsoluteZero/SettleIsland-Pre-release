@@ -45,6 +45,8 @@ class IslandView(ctx: Context) : View(ctx) {
     var onNotifAction: (Int) -> Unit = {}
     var onNotifReply: (Int) -> Unit = {}
     var onToggleTorchOff: () -> Unit = {}
+    var onCopyOtp: (String) -> Unit = {}
+    var onCopyClipPocket: () -> Unit = {}
     var onDragPosition: (Float, Float) -> Unit = { _, _ -> }
     var onPinchScale: (Float) -> Unit = {}
 
@@ -153,6 +155,21 @@ class IslandView(ctx: Context) : View(ctx) {
     var camInUse = false; private set
     var torchActive = false; private set
 
+    // Smart OTP, Live Activity (Delivery/Ride/Score), Lock-screen & Clipboard Pocket
+    var otpCode = ""; private set
+    var otpApp = ""; private set
+    private val clearOtp = Runnable { otpCode = ""; otpApp = ""; requestLayout(); invalidate() }
+
+    var liveActivityTitle = ""; private set
+    var liveActivitySub = ""; private set
+    var liveActivityBadge = ""; private set
+    private val clearLiveActivity = Runnable { liveActivityTitle = ""; liveActivitySub = ""; liveActivityBadge = ""; requestLayout(); invalidate() }
+
+    var deviceLocked = false; private set
+    var clipPocketPreview = ""; private set
+    var clipPocketOpen = false; private set
+    private val clearClipPocket = Runnable { clipPocketOpen = false; requestLayout(); invalidate() }
+
     // Built-in focus stopwatch/timer
     var localStopwatchRunning = false; private set
     private var localStopwatchStartMs = 0L
@@ -241,7 +258,18 @@ class IslandView(ctx: Context) : View(ctx) {
     private val pendingSingleBodyTap = Runnable { if (expanded && !demo && !notifActive && !sysAlertActive && !torchActive && !cfg.dragMode) setExpanded(false) }
     private var x0 = 0f; private var y0 = 0f; private var longFired = false; private var zone = Z_BODY
     private var lastBodyTapMs = 0L; private var lastBodyTapX = 0f; private var lastBodyTapY = 0f
-    private val longPress = Runnable { longFired = true; buzz(); onAction("open") }
+    private val longPress = Runnable {
+        longFired = true
+        buzz()
+        if (!playing && !demo && title.isEmpty() && cfg.clipboardPocket && clipPocketPreview.isNotEmpty()) {
+            clipPocketOpen = !clipPocketOpen
+            removeCallbacks(clearClipPocket)
+            if (clipPocketOpen) postDelayed(clearClipPocket, 9000L)
+            invalidate()
+        } else {
+            onAction("open")
+        }
+    }
 
     private val scaleDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
@@ -651,6 +679,60 @@ class IslandView(ctx: Context) : View(ctx) {
             camInUse = cam
             requestLayout()
             invalidate()
+        }
+    }
+
+    fun showOtpCode(app: String, code: String) {
+        if (!cfg.smartOtp || code.isBlank()) return
+        otpApp = app
+        otpCode = code
+        removeCallbacks(clearOtp)
+        postDelayed(clearOtp, 14_000L)
+        val (c1, c2) = accents()
+        if (cfg.particleTriggers == "all" || cfg.particleTriggers == "notif") {
+            spawnNotifParticles(c1, c2, vipBoost = true)
+        }
+        requestLayout()
+        invalidate()
+    }
+
+    fun setLiveActivity(titleStr: String, subStr: String, badgeStr: String) {
+        if (!cfg.liveDeliveries) return
+        liveActivityTitle = titleStr
+        liveActivitySub = subStr
+        liveActivityBadge = badgeStr
+        removeCallbacks(clearLiveActivity)
+        postDelayed(clearLiveActivity, 45_000L)
+        requestLayout()
+        invalidate()
+    }
+
+    fun clearLiveActivity() {
+        removeCallbacks(clearLiveActivity)
+        liveActivityTitle = ""
+        liveActivitySub = ""
+        liveActivityBadge = ""
+        requestLayout()
+        invalidate()
+    }
+
+    fun setDeviceLocked(locked: Boolean) {
+        if (deviceLocked != locked) {
+            deviceLocked = locked
+            if (locked) setExpanded(false)
+            invalidate()
+        }
+    }
+
+    fun setClipboardPreview(text: String) {
+        clipPocketPreview = text.trim().replace('\n', ' ')
+        if (clipPocketOpen) invalidate()
+    }
+
+    fun triggerHardwareBurst() {
+        if (cfg.particleTriggers == "all" || cfg.particleTriggers == "hardware") {
+            val (c1, c2) = accents()
+            spawnNotifParticles(c1, c2, vipBoost = false)
         }
     }
 
@@ -1126,6 +1208,27 @@ class IslandView(ctx: Context) : View(ctx) {
                 val dx = e.x - x0; val dy = e.y - y0
                 val moved = hypot(dx, dy) > dp(14f)
 
+                if (otpCode.isNotEmpty() && !moved) {
+                    springJelly()
+                    buzz()
+                    val codeToCopy = otpCode
+                    removeCallbacks(clearOtp)
+                    otpCode = ""; otpApp = ""
+                    onCopyOtp(codeToCopy)
+                    invalidate()
+                    return true
+                }
+
+                if (clipPocketOpen && !moved) {
+                    springJelly()
+                    buzz()
+                    removeCallbacks(clearClipPocket)
+                    clipPocketOpen = false
+                    onCopyClipPocket()
+                    invalidate()
+                    return true
+                }
+
                 if (torchActive) {
                     springJelly()
                     if (!moved) {
@@ -1300,8 +1403,14 @@ class IslandView(ctx: Context) : View(ctx) {
             invalidate()
         } else if (act == "next") {
             springJelly(-0.055f, 0.015f)
+            if (cfg.particleTriggers == "all" || cfg.particleTriggers == "track") {
+                val (c1, c2) = accents(); spawnNotifParticles(c1, c2, false)
+            }
         } else if (act == "prev") {
             springJelly(0.055f, 0.015f)
+            if (cfg.particleTriggers == "all" || cfg.particleTriggers == "track") {
+                val (c1, c2) = accents(); spawnNotifParticles(c1, c2, false)
+            }
         }
         onAction(act)
     }
@@ -1808,6 +1917,86 @@ class IslandView(ctx: Context) : View(ctx) {
 
         p.style = Paint.Style.FILL
         c.save(); c.clipPath(clip)
+
+        // Lock-Screen Stealth Monochrome Outline Mode
+        if (deviceLocked && cfg.lockDimMode && !callActive && !notifActive) {
+            body(edge, dp(1f), dp(1f), w - dp(1f), h - dp(1f), rad)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(1.2f)
+            p.color = Color.argb(95, 255, 255, 255)
+            c.drawPath(edge, p)
+            p.style = Paint.Style.FILL
+            if (playing || demo) {
+                drawViz(c, w / 2f, h / 2f, dp(12f), t, Color.argb(140, 255, 255, 255), 140)
+            }
+            c.restore(); c.restore()
+            if (playing || demo) postInvalidateOnAnimation()
+            return
+        }
+
+        // Smart OTP One-Tap Copy Pill
+        if (otpCode.isNotEmpty() && !callActive) {
+            applyTextShadow(true)
+            val badgeTxt = "COPY"
+            p.typeface = boldTypeface; p.textSize = dp(10.5f)
+            val badgeW = p.measureText(badgeTxt) + dp(14f)
+            val bx = w - dp(12f) - badgeW
+            val by = (h - dp(20f)) / 2f
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(68, Color.red(acc), Color.green(acc), Color.blue(acc))
+            c.drawRoundRect(bx, by, bx + badgeW, by + dp(20f), dp(10f), dp(10f), p)
+            p.color = acc
+            p.textAlign = Paint.Align.CENTER
+            c.drawText(badgeTxt, bx + badgeW / 2f, h / 2f + dp(3.8f), p)
+            p.textAlign = Paint.Align.LEFT
+
+            p.typeface = boldTypeface; p.textSize = dp(13f); p.color = Color.WHITE
+            val maxCodeW = max(0f, bx - dp(18f))
+            c.drawText(fitText("OTP $otpCode", maxCodeW), dp(14f), h / 2f + dp(4.5f), p)
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            if (particles.isNotEmpty() || boomFlash > 0.01f) postInvalidateOnAnimation()
+            return
+        }
+
+        // Clipboard Pocket Pill
+        if (clipPocketOpen && clipPocketPreview.isNotEmpty()) {
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(10f); p.color = acc
+            c.drawText("CLIP", dp(14f), h / 2f + dp(3.8f), p)
+            val cw = p.measureText("CLIP") + dp(8f)
+            p.typeface = baseTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
+            c.drawText(fitText(clipPocketPreview, max(0f, w - dp(28f) - cw)), dp(14f) + cw, h / 2f + dp(4f), p)
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            return
+        }
+
+        // Live Delivery / Ride / Score Pill (when idle in compact mode)
+        if (liveActivityTitle.isNotEmpty() && !playing && !demo && !notifActive && !callActive && kc < 0.35f) {
+            applyTextShadow(true)
+            var rightReserve = dp(14f)
+            if (liveActivityBadge.isNotEmpty()) {
+                p.typeface = boldTypeface; p.textSize = dp(10.5f)
+                val bw = p.measureText(liveActivityBadge) + dp(12f)
+                val bx = w - dp(12f) - bw
+                val by = (h - dp(18f)) / 2f
+                p.style = Paint.Style.FILL
+                p.color = Color.argb(60, Color.red(acc), Color.green(acc), Color.blue(acc))
+                c.drawRoundRect(bx, by, bx + bw, by + dp(18f), dp(9f), dp(9f), p)
+                p.color = acc; p.textAlign = Paint.Align.CENTER
+                c.drawText(liveActivityBadge, bx + bw / 2f, h / 2f + dp(3.6f), p)
+                p.textAlign = Paint.Align.LEFT
+                rightReserve = bw + dp(18f)
+            }
+            p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
+            val txt = if (liveActivitySub.isNotEmpty()) "$liveActivityTitle • $liveActivitySub" else liveActivityTitle
+            c.drawText(fitText(txt, max(0f, w - dp(14f) - rightReserve)), dp(14f), h / 2f + dp(4f), p)
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
+            return
+        }
 
         // Drag-to-Position alignment badge
         if (cfg.dragMode) {
@@ -2380,9 +2569,26 @@ class IslandView(ctx: Context) : View(ctx) {
                 val ps = if (scrub >= 0f) (scrub * duration).toLong() else pos()
                 val frac = if (scrub >= 0f) scrub else if (duration > 0) ps.toFloat() / duration else 0f
                 val kx = bx0 + (bx1 - bx0) * frac
-                p.style = Paint.Style.STROKE; p.strokeWidth = dp(if (scrub >= 0f) 8f else 4f); p.strokeCap = Paint.Cap.ROUND
-                p.color = Color.argb(al / 4, 255, 255, 255); c.drawLine(bx0, py, bx1, py, p)
-                p.color = Color.argb(al, Color.red(acc), Color.green(acc), Color.blue(acc)); c.drawLine(bx0, py, kx, py, p)
+                p.style = Paint.Style.STROKE; p.strokeWidth = dp(if (scrub >= 0f) 7f else 3.8f); p.strokeCap = Paint.Cap.ROUND
+                p.color = Color.argb(al / 4, 255, 255, 255)
+                c.drawLine(kx, py, bx1, py, p)
+                p.color = Color.argb(al, Color.red(acc), Color.green(acc), Color.blue(acc))
+                if (cfg.waveProgress && playing && scrub < 0f && kx > bx0 + dp(6f)) {
+                    edge.reset()
+                    val step = dp(3f)
+                    val amp = dp(2.6f)
+                    var wx = bx0
+                    edge.moveTo(wx, py)
+                    while (wx < kx) {
+                        val wy = py + sin((wx / dp(9f)) - t * 6.5f) * amp
+                        edge.lineTo(wx, wy)
+                        wx += step
+                    }
+                    edge.lineTo(kx, py)
+                    c.drawPath(edge, p)
+                } else {
+                    c.drawLine(bx0, py, kx, py, p)
+                }
                 p.style = Paint.Style.FILL; p.color = Color.argb(al, 255, 255, 255); c.drawCircle(kx, py, dp(if (scrub >= 0f) 9f else 5f), p)
 
                 if (scrub >= 0f) {
