@@ -1773,7 +1773,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val vw = dp(26f)
         p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
         when (cfg.viz) {
-                "orbs" -> draw3dOrbsVisualizer(c, w - dp(24f), h * 0.5f, dp(28f), h * 0.72f, acc)
+                "orbs" -> draw3dOrbsVisualizer(c, width.toFloat() - dp(24f), height.toFloat() * 0.5f, dp(28f), height.toFloat() * 0.72f, acc)
             "wave" -> {
                 edge.reset()
                 for (i in 0..10) {
