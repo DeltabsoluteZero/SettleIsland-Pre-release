@@ -522,7 +522,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 val vy = (cy - py) * 3.4f
                 val hue = ((i * 360f / count) + (System.nanoTime() % 360L)) % 360f
                 val col = Color.HSVToColor(floatArrayOf(hue, 0.92f, 1.0f))
-                particles.add(Particle(px, py, vx, vy, dp(3.5f), col, 0.28f, 0.28f, 3))
+                particles.add(Particle(x = px, y = py, vx = vx, vy = vy, size = dp(3.5f), color = col, life = 0.28f, maxLife = 0.28f, rot = 0f))
             }
             postInvalidateOnAnimation()
             return
@@ -752,7 +752,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val col = Color.HSVToColor(floatArrayOf(hue, 0.95f, 1.0f))
             val sz = dp(3.8f + (i % 3) * 1.4f)
             val life = 0.55f + (i % 4) * 0.08f
-            particles.add(Particle(cx, cy, vx, vy, sz, col, life, life, 3))
+            particles.add(Particle(x = cx, y = cy, vx = vx, vy = vy, size = sz, color = col, life = life, maxLife = life, rot = 0f))
         }
     }
 
