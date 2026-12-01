@@ -713,7 +713,8 @@ class SettleIslandService : NotificationListenerService() {
             try {
                 if (cfg.bg == "glass") {
                     lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
-                    lp.blurBehindRadius = (22 * d).toInt()
+                    lp.dimAmount = 0f
+                lp.blurBehindRadius = (22 * d).toInt()
                 } else {
                     lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
                     lp.blurBehindRadius = 0

@@ -1967,68 +1967,74 @@ class IslandView(ctx: Context) : View(ctx) {
     }
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
         val t = (cfg.glassOpacity.coerceIn(5, 90) / 100f)
-        val veilTop = (18 + t * 95f).toInt().coerceIn(14, 130)
-        val veilMid = (10 + t * 75f).toInt().coerceIn(8, 110)
-        val veilBot = (16 + t * 88f).toInt().coerceIn(12, 125)
+        val veilTop = (22 + t * 85f).toInt().coerceIn(18, 120)
+        val veilMid = (10 + t * 60f).toInt().coerceIn(8, 95)
+        val veilBot = (20 + t * 80f).toInt().coerceIn(16, 115)
 
-        // 1. Crystal-clear optical glass veil (lets vibrant background colors bleed through)
+        // 1. Crystal-clear glass interior (lets wallpaper colors bleed right through)
         p.style = Paint.Style.FILL
         p.shader = android.graphics.LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(
                 Color.argb(veilTop, 255, 255, 255),
-                Color.argb(veilMid, 235, 246, 255),
-                Color.argb(veilBot, 215, 235, 255)
+                Color.argb(veilMid, 225, 242, 255),
+                Color.argb(veilBot, 200, 228, 255)
             ),
-            floatArrayOf(0f, 0.52f, 1f),
+            floatArrayOf(0f, 0.5f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawPath(edge, p)
         p.shader = null
 
-        // 2. Thick curved glass bevel / lens refraction wall around the rounded caps
+        // 2. Subtle center legibility diffusion so white song text stays readable on bright wallpapers
+        p.shader = android.graphics.RadialGradient(
+            w * 0.5f, h * 0.52f, max(w * 0.55f, dp(36f)),
+            intArrayOf(Color.argb(46, 8, 12, 22), Color.TRANSPARENT),
+            floatArrayOf(0f, 1f),
+            android.graphics.Shader.TileMode.CLAMP
+        )
+        c.drawPath(edge, p)
+        p.shader = null
+
+        // 3. Thick curved 3D glass bevel wall around the capsule ends (matches iOS 26 Liquid Glass)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(5.5f)
-        p.maskFilter = android.graphics.BlurMaskFilter(dp(2.0f), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        p.strokeWidth = dp(6.0f)
+        p.maskFilter = android.graphics.BlurMaskFilter(dp(2.2f), android.graphics.BlurMaskFilter.Blur.NORMAL)
         p.shader = android.graphics.LinearGradient(
-            0f, 0f, w * 0.85f, h,
+            0f, 0f, w * 0.9f, h,
             intArrayOf(
-                Color.argb(125, 255, 255, 255),
-                Color.argb(18, 255, 255, 255),
-                Color.argb(85, 4, 14, 38)
+                Color.argb(150, 255, 255, 255),
+                Color.argb(24, 255, 255, 255),
+                Color.argb(110, 6, 16, 42)
             ),
-            floatArrayOf(0f, 0.48f, 1f),
+            floatArrayOf(0f, 0.46f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawPath(edge, p)
         p.maskFilter = null
         p.shader = null
 
-        // 3. Upper caustic light sheen
+        // 4. Upper specular caustic highlight
         val sheenH = min(h * 0.42f, dp(16f))
         p.style = Paint.Style.FILL
         p.shader = android.graphics.LinearGradient(
             0f, 0f, 0f, sheenH,
-            intArrayOf(
-                Color.argb(72, 255, 255, 255),
-                Color.argb(14, 255, 255, 255),
-                Color.TRANSPARENT
-            ),
+            intArrayOf(Color.argb(85, 255, 255, 255), Color.argb(16, 255, 255, 255), Color.TRANSPARENT),
             floatArrayOf(0f, 0.6f, 1f),
             android.graphics.Shader.TileMode.CLAMP
         )
         c.drawRoundRect(dp(2f), dp(1f), w - dp(2f), sheenH, rad, rad, p)
         p.shader = null
 
-        // 4. Razor-sharp outer Fresnel specular rim
+        // 5. Razor-sharp outer Fresnel glass rim
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(1.15f)
+        p.strokeWidth = dp(1.25f)
         p.shader = android.graphics.LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(
-                Color.argb(215, 255, 255, 255),
-                Color.argb(75, 235, 248, 255),
-                Color.argb(155, 210, 235, 255)
+                Color.argb(230, 255, 255, 255),
+                Color.argb(85, 230, 246, 255),
+                Color.argb(175, 205, 232, 255)
             ),
             floatArrayOf(0f, 0.5f, 1f),
             android.graphics.Shader.TileMode.CLAMP
@@ -2465,48 +2471,50 @@ class IslandView(ctx: Context) : View(ctx) {
             c.save()
             edge.reset(); edge.addCircle(ax + s / 2f, ay + s / 2f, s / 2f, Path.Direction.CW); c.clipPath(edge)
         if (cfg.bg == "glass" || cfg.bg == "frosted") drawLiquidGlassLayer(c, w, h, rad, acc)
-            artLayer(c, callIcon, ax, ay, s, acc, 255)
-            c.restore()
+        if (cfg.bg != "glass" && cfg.bg != "frosted") {
+                artLayer(c, callIcon, ax, ay, s, acc, 255)
+                c.restore()
 
-            val tx = ax + s + dp(10f)
-            val maxW = max(0f, w - tx - dp(16f))
-            applyTextShadow(true)
-            val elapsedSec = max(0L, (System.currentTimeMillis() - callStartWallMs) / 1000L)
-            val timerTag = if (callStartWallMs > 0L) fmt(elapsedSec * 1000L) else "CALL"
-            p.typeface = boldTypeface; p.textSize = dp(11f); p.color = acc
-            p.textAlign = Paint.Align.RIGHT
-            c.drawText(timerTag, w - dp(16f), ay + dp(16f), p)
-            val tagW = p.measureText(timerTag) + dp(8f)
-            p.textAlign = Paint.Align.LEFT
+                val tx = ax + s + dp(10f)
+                val maxW = max(0f, w - tx - dp(16f))
+                applyTextShadow(true)
+                val elapsedSec = max(0L, (System.currentTimeMillis() - callStartWallMs) / 1000L)
+                val timerTag = if (callStartWallMs > 0L) fmt(elapsedSec * 1000L) else "CALL"
+                p.typeface = boldTypeface; p.textSize = dp(11f); p.color = acc
+                p.textAlign = Paint.Align.RIGHT
+                c.drawText(timerTag, w - dp(16f), ay + dp(16f), p)
+                val tagW = p.measureText(timerTag) + dp(8f)
+                p.textAlign = Paint.Align.LEFT
 
-            p.typeface = boldTypeface; p.textSize = dp(14.5f); p.color = Color.WHITE
-            c.drawText(fitText(callName, max(0f, maxW - tagW)), tx, ay + dp(20f), p)
+                p.typeface = boldTypeface; p.textSize = dp(14.5f); p.color = Color.WHITE
+                c.drawText(fitText(callName, max(0f, maxW - tagW)), tx, ay + dp(20f), p)
 
-            if (kc > 0.35f) {
-                p.typeface = baseTypeface; p.textSize = dp(12.5f); p.color = Color.argb(215, 255, 255, 255)
-                c.drawText(fitText(callSub.ifEmpty { "Voice Call" }, maxW), tx, ay + dp(38f), p)
-            }
+                if (kc > 0.35f) {
+                    p.typeface = baseTypeface; p.textSize = dp(12.5f); p.color = Color.argb(215, 255, 255, 255)
+                    c.drawText(fitText(callSub.ifEmpty { "Voice Call" }, maxW), tx, ay + dp(38f), p)
+                }
 
-            if (notifActions.isNotEmpty() && kc > 0.45f) {
-                val actAlpha = (((kc - 0.45f) / 0.55f) * 255).toInt().coerceIn(0, 255)
-                val btnTop = o + dp(90f)
-                val btnH = dp(30f)
-                val padX = dp(14f)
-                val gapX = dp(8f)
-                val count = notifActions.size
-                val btnW = (w - padX * 2 - gapX * (count - 1)) / count
-                p.typeface = boldTypeface; p.textSize = dp(11.5f); p.textAlign = Paint.Align.CENTER
-                for (i in 0 until count) {
-                    val bl = padX + i * (btnW + gapX)
-                    val labelLower = notifActions[i].lowercase()
-                    p.color = when {
-                        labelLower.contains("decline") || labelLower.contains("hang") || labelLower.contains("end") ->
-                            Color.argb((actAlpha * 0.45f).toInt(), 255, 75, 95)
-                        labelLower.contains("answer") || labelLower.contains("accept") ->
-                            Color.argb((actAlpha * 0.45f).toInt(), 61, 220, 151)
-                        else -> Color.argb((actAlpha * 0.18f).toInt(), 255, 255, 255)
-                    }
-                    c.drawRoundRect(bl, btnTop, bl + btnW, btnTop + btnH, dp(15f), dp(15f), p)
+                if (notifActions.isNotEmpty() && kc > 0.45f) {
+                    val actAlpha = (((kc - 0.45f) / 0.55f) * 255).toInt().coerceIn(0, 255)
+                    val btnTop = o + dp(90f)
+                    val btnH = dp(30f)
+                    val padX = dp(14f)
+                    val gapX = dp(8f)
+                    val count = notifActions.size
+                    val btnW = (w - padX * 2 - gapX * (count - 1)) / count
+                    p.typeface = boldTypeface; p.textSize = dp(11.5f); p.textAlign = Paint.Align.CENTER
+                    for (i in 0 until count) {
+                        val bl = padX + i * (btnW + gapX)
+                        val labelLower = notifActions[i].lowercase()
+                        p.color = when {
+                            labelLower.contains("decline") || labelLower.contains("hang") || labelLower.contains("end") ->
+                                Color.argb((actAlpha * 0.45f).toInt(), 255, 75, 95)
+                            labelLower.contains("answer") || labelLower.contains("accept") ->
+                                Color.argb((actAlpha * 0.45f).toInt(), 61, 220, 151)
+                            else -> Color.argb((actAlpha * 0.18f).toInt(), 255, 255, 255)
+                        }
+                        c.drawRoundRect(bl, btnTop, bl + btnW, btnTop + btnH, dp(15f)
+        }, dp(15f), p)
                     p.color = Color.argb(actAlpha, 255, 255, 255)
                     c.drawText(fitText(notifActions[i], btnW - dp(12f)), bl + btnW / 2f, btnTop + dp(19f), p)
                 }
