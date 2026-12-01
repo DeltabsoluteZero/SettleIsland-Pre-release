@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private var preview by mutableStateOf(false)
     private var dragMode by mutableStateOf(false)
     private var showAppFilterDialog by mutableStateOf(false)
+    private var showContactRulesDialog by mutableStateOf(false)
     private var showImportBackupDialog by mutableStateOf(false)
 
     // Update scanner state
@@ -176,11 +177,13 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(chId, "Test Alerts", NotificationManager.IMPORTANCE_DEFAULT))
         }
+        val firstRule = Prefs.readContactRules(sp).firstOrNull()
+        val senderTitle = firstRule?.senderMatch ?: "Alex"
         val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(this, chId) else android.app.Notification.Builder(this)
         val notif = b
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("New Message • Alex")
-            .setContentText("Yo! SettleIsland notification banner wraps cleanly across two lines without cutting text.")
+            .setContentTitle(senderTitle)
+            .setContentText("Yo! SettleIsland particle burst + custom sender tag working smoothly!")
             .build()
         nm.notify(9091, notif)
     }
@@ -247,10 +250,95 @@ class MainActivity : ComponentActivity() {
             if (showAppFilterDialog) {
                 AppFilterDialog(onDismiss = { showAppFilterDialog = false })
             }
+            if (showContactRulesDialog) {
+                ContactRulesDialog(onDismiss = { showContactRulesDialog = false })
+            }
             if (showImportBackupDialog) {
                 ImportBackupDialog(onDismiss = { showImportBackupDialog = false })
             }
         }
+    }
+
+    @Composable private fun ContactRulesDialog(onDismiss: () -> Unit) {
+        var rules by remember(resetTick) { mutableStateOf(Prefs.readContactRules(sp)) }
+        var senderInput by remember { mutableStateOf("") }
+        var tagInput by remember { mutableStateOf("") }
+        var colorInput by remember { mutableStateOf("gold") }
+
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Custom Contact Alerts") },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "When someone texts you, SettleIsland checks the sender name and adds your custom text badge & color.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = senderInput,
+                        onValueChange = { senderInput = it },
+                        singleLine = true,
+                        label = { Text("Person's name (e.g. Alex, Mom)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = tagInput,
+                        onValueChange = { tagInput = it },
+                        singleLine = true,
+                        label = { Text("Custom text tag (e.g. VIP TEXT!)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    AccentChips(colorInput) { colorInput = it }
+                    FilledTonalButton(
+                        onClick = {
+                            if (senderInput.isNotBlank()) {
+                                val updated = rules + Prefs.ContactRule(senderInput.trim(), tagInput.trim().ifEmpty { "VIP" }, colorInput)
+                                rules = updated
+                                Prefs.saveContactRules(this@MainActivity, updated)
+                                senderInput = ""
+                                tagInput = ""
+                                resetTick++
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Add Contact Rule")
+                    }
+                    if (rules.isNotEmpty()) {
+                        HorizontalDivider()
+                        LazyColumn(Modifier.weight(1f, fill = false)) {
+                            items(rules) { rule ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(rule.senderMatch, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            "Tag: \"${rule.customTag}\" • ${rule.colorKey}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    TextButton(onClick = {
+                                        val updated = rules.filterNot { it == rule }
+                                        rules = updated
+                                        Prefs.saveContactRules(this@MainActivity, updated)
+                                        resetTick++
+                                    }) {
+                                        Text("Remove")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismiss) { Text("Done") }
+            }
+        )
     }
 
     @Composable private fun ImportBackupDialog(onDismiss: () -> Unit) {
@@ -412,7 +500,7 @@ class MainActivity : ComponentActivity() {
                         onClick = { sendTestNotification() },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Test alert", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        Text("Test alert + particles", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -551,6 +639,7 @@ class MainActivity : ComponentActivity() {
         val (vizGain, setVizGain) = flt("vizGain", 100f)
         val (accent, setAccent) = str("accent", "art")
         val (bg, setBg) = str("bg", "transparent")
+        val (notifParticles, setNotifParticles) = str("notifParticles", "sparks")
         val (glow, setGlow) = flt("glow", 100f)
         val (movingGradient, setMovingGradient) = bool("movingGradient", true)
         val (borderBeam, setBorderBeam) = bool("borderBeam", false)
@@ -572,6 +661,11 @@ class MainActivity : ComponentActivity() {
                     "neon" to "Neon"
                 ),
                 bg, setBg
+            )
+            Text("Notification particle burst", style = MaterialTheme.typography.labelLarge)
+            Chips(
+                listOf("sparks" to "Sparks", "stars" to "Stars", "confetti" to "Confetti", "off" to "Off"),
+                notifParticles, setNotifParticles
             )
             Text("Visualizer", style = MaterialTheme.typography.labelLarge)
             Chips(
@@ -677,6 +771,7 @@ class MainActivity : ComponentActivity() {
         val (notifEnabled, setNotifEnabled) = bool("notifEnabled", true)
         val (notifDuration, setNotifDuration) = flt("notifDuration", 4f)
         val mutedCount = remember(resetTick) { (sp.getStringSet("blockedApps", emptySet()) ?: emptySet()).size }
+        val contactRuleCount = remember(resetTick) { Prefs.readContactRules(sp).size }
 
         Section("Live Activities, Telemetry & Alerts") {
             SwitchRow("Listening device, codec & earbud %", "Show Bluetooth/Headphones, codec, headset battery & volume", showDeviceBadge, setShowDeviceBadge)
@@ -689,9 +784,22 @@ class MainActivity : ComponentActivity() {
             SwitchRow("Turn-by-turn navigation & calls", "Show Google Maps/Waze directions and active call timers", navAndCallPills, setNavAndCallPills)
             SwitchRow("Charging & ringer alerts", "Pop open a pill on charger plug-in or silent/vibrate switch", systemPills, setSystemPills)
             SwitchRow("Timers, download ring & split pill", "Show Clock timers, download progress & liquid split bubble", chronometerPill, setChronometerPill)
-            SwitchRow("Incoming notifications", "Pop open a banner with quick actions & inline reply", notifEnabled, setNotifEnabled)
+            SwitchRow("Incoming notifications", "Pop open a banner with particle burst, actions & inline reply", notifEnabled, setNotifEnabled)
             if (notifEnabled) {
                 SliderRow("Notification duration", notifDuration, 2f..10f, "s", setNotifDuration)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Custom contact alerts")
+                        Text(
+                            if (contactRuleCount == 0) "Add custom tag & color when specific people text you" else "$contactRuleCount person rule(s) active",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalButton(onClick = { showContactRulesDialog = true }) {
+                        Text("Customize", maxLines = 1, softWrap = false)
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 10.dp)) {
                         Text("Per-app notification filter")

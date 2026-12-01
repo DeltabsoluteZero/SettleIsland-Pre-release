@@ -263,7 +263,9 @@ class SettleIslandService : NotificationListenerService() {
             sbn.packageName.substringAfterLast('.')
         }
 
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim() ?: ""
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val title = rawTitle
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
         val text = (if (!bigText.isNullOrEmpty()) bigText else extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()) ?: ""
 
@@ -360,6 +362,12 @@ class SettleIslandService : NotificationListenerService() {
         if (n.category == Notification.CATEGORY_TRANSPORT || n.category == Notification.CATEGORY_PROGRESS) return
         if (title.isEmpty() && text.isEmpty()) return
 
+        // Match custom per-person contact rule (checks sender title & conversation title)
+        val haystack = "$title $convTitle".lowercase()
+        val matchedRule = cfg.contactRules.firstOrNull { rule ->
+            haystack.contains(rule.senderMatch.lowercase())
+        }
+
         val appIcon = try {
             drawableToBitmap(packageManager.getApplicationIcon(sbn.packageName))
         } catch (_: Exception) {
@@ -385,7 +393,9 @@ class SettleIslandService : NotificationListenerService() {
                 text,
                 appIcon,
                 validActions.map { it.title },
-                validActions.map { it.remoteInput != null }
+                validActions.map { it.remoteInput != null },
+                customTag = matchedRule?.customTag ?: "",
+                overrideColorKey = matchedRule?.colorKey
             )
             refresh()
         }

@@ -17,6 +17,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import java.io.File
+import java.util.Random
 import kotlin.math.*
 
 /** Damped-spring curve: a small, natural overshoot that settles smoothly. */
@@ -30,10 +31,10 @@ private class SpringInterp(private val zeta: Float = .72f, private val w0: Float
 
 /**
  * The island. Features:
+ * - Notification particle burst system (Sparks / Stars / Confetti)
+ * - Per-sender custom text tags & accent colors when someone texts you
  * - Left-to-bottom-right diagonal moving gradient color + toggleable album cover art
  * - Fluid liquid metaball split secondary bubble & orbiting border-beam comet
- * - Live network speed, mic/camera privacy dots, flashlight toggle pill, built-in stopwatch/focus timer
- * - Turn-by-turn navigation, active call pill, lyrics drawer, BT earbud battery, drag-to-position
  */
 class IslandView(ctx: Context) : View(ctx) {
     var onAction: (String) -> Unit = {}
@@ -72,6 +73,19 @@ class IslandView(ctx: Context) : View(ctx) {
         )
     }
 
+    private data class Particle(
+        var x: Float,
+        var y: Float,
+        var vx: Float,
+        var vy: Float,
+        var size: Float,
+        var color: Int,
+        var rot: Float,
+        var vRot: Float,
+        var life: Float,
+        var maxLife: Float
+    )
+
     private val d: Float get() = resources.displayMetrics.density * cfg.scale
     private fun dp(v: Float) = v * d
     private fun hasGap() = cfg.shape.gap > 0f
@@ -93,7 +107,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun wE() = min(dp(364f), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
     private fun hE(): Float = when {
         notifActive -> {
-            val base = if (notifActions.isNotEmpty()) dp(152f) else dp(118f)
+            val base = if (notifActions.isNotEmpty()) dp(154f) else dp(120f)
             val replyExtra = if (replyInputOpen) dp(48f) else 0f
             base + replyExtra + off()
         }
@@ -107,6 +121,10 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun bodyH() = min(lerp(hC(), hE(), k), height.toFloat())
     private fun splitExtraW(): Float = if (hasSplitBubble()) (hC() + dp(10f)) * (1f - k) else 0f
     private fun bodyLeft() = (width - (bodyW() + splitExtraW())) / 2f
+
+    // Particle burst state
+    private val particles = ArrayList<Particle>(48)
+    private val rng = Random()
 
     // Media state
     private var title = ""; private var artist = ""; private var albumName = ""
@@ -136,7 +154,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var localStopwatchStartMs = 0L
     private var localStopwatchAccumMs = 0L
 
-    // System hardware alert state (charging, ringer, battery low)
+    // System hardware alert state
     var sysAlertActive = false; private set
     private var sysTitle = ""; private var sysSub = ""
     private var sysColor = Color.rgb(61, 220, 151); private var sysIconKind = "bolt"
@@ -175,12 +193,15 @@ class IslandView(ctx: Context) : View(ctx) {
     var notifActive = false; private set
     private var replyInputOpen = false
     private var notifApp = ""; private var notifTitle = ""; private var notifText = ""
+    private var notifCustomTag = ""; private var notifOverrideColor: Int? = null
     private var notifIcon: Bitmap? = null
     private var notifActions: List<String> = emptyList()
     private var notifReplyFlags: List<Boolean> = emptyList()
     private val clearNotif = Runnable {
         if (!replyInputOpen) {
             notifActive = false
+            notifCustomTag = ""
+            notifOverrideColor = null
             setExpanded(false)
             requestLayout()
             invalidate()
@@ -324,7 +345,25 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     }
 
+    private fun colorForKey(key: String): Int = when (key) {
+        "violet" -> 0xFF7C5CFF.toInt()
+        "mint" -> 0xFF3DDC97.toInt()
+        "coral" -> 0xFFFF6B6B.toInt()
+        "sky" -> 0xFF4DABF7.toInt()
+        "gold" -> 0xFFFFD43B.toInt()
+        "crimson" -> 0xFFFF4D6D.toInt()
+        "white" -> Color.WHITE
+        else -> artAccent
+    }
+
     private fun accents(): Pair<Int, Int> {
+        if (notifActive && notifOverrideColor != null) {
+            val c1 = notifOverrideColor!!
+            val hsv = FloatArray(3)
+            Color.colorToHSV(c1, hsv)
+            hsv[0] = (hsv[0] + 36f) % 360f
+            return c1 to Color.HSVToColor(hsv)
+        }
         if (cfg.perAppProfiles && cfg.accent == "art" && playerPkg.isNotEmpty()) {
             when {
                 playerPkg.contains("spotify") -> return 0xFF1ED760.toInt() to 0xFF1DB954.toInt()
@@ -334,16 +373,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
         if (cfg.accent == "art") return artAccent to artAccent2
-        val primary = when (cfg.accent) {
-            "violet" -> 0xFF7C5CFF.toInt()
-            "mint" -> 0xFF3DDC97.toInt()
-            "coral" -> 0xFFFF6B6B.toInt()
-            "sky" -> 0xFF4DABF7.toInt()
-            "gold" -> 0xFFFFD43B.toInt()
-            "crimson" -> 0xFFFF4D6D.toInt()
-            "white" -> Color.WHITE
-            else -> artAccent
-        }
+        val primary = colorForKey(cfg.accent)
         val hsv = FloatArray(3)
         Color.colorToHSV(primary, hsv)
         hsv[0] = (hsv[0] + 42f) % 360f
@@ -409,6 +439,94 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun localStopwatchMs(): Long {
         return localStopwatchAccumMs + if (localStopwatchRunning) max(0L, SystemClock.elapsedRealtime() - localStopwatchStartMs) else 0L
+    }
+
+    // ---- Particle Burst Engine --------------------------------------------------------------
+    fun spawnNotifParticles(c1: Int, c2: Int, vipBoost: Boolean = false) {
+        if (cfg.notifParticles == "off") return
+        val count = if (vipBoost) 38 else 26
+        val cx = max(wE(), dp(260f)) / 2f
+        val cy = dp(46f)
+        val palette = intArrayOf(c1, c2, Color.WHITE, Color.rgb(255, 212, 59))
+        for (i in 0 until count) {
+            val angle = (rng.nextFloat() * 2f * PI.toFloat())
+            val spd = dp(55f + rng.nextFloat() * 145f)
+            val vx = cos(angle) * spd * 1.45f
+            val vy = sin(angle) * spd * 0.72f - dp(25f)
+            val life = 0.85f + rng.nextFloat() * 0.65f
+            particles.add(
+                Particle(
+                    x = cx + (rng.nextFloat() - 0.5f) * dp(140f),
+                    y = cy + (rng.nextFloat() - 0.5f) * dp(26f),
+                    vx = vx,
+                    vy = vy,
+                    size = dp(2.4f + rng.nextFloat() * 3.4f),
+                    color = palette[rng.nextInt(palette.size)],
+                    rot = rng.nextFloat() * 360f,
+                    vRot = (rng.nextFloat() - 0.5f) * 420f,
+                    life = life,
+                    maxLife = life
+                )
+            )
+        }
+        invalidate()
+    }
+
+    private fun updateAndDrawParticles(c: Canvas, dt: Float) {
+        if (particles.isEmpty()) return
+        val mode = cfg.notifParticles
+        val it = particles.iterator()
+        while (it.hasNext()) {
+            val pt = it.next()
+            pt.life -= dt
+            if (pt.life <= 0f) {
+                it.remove()
+                continue
+            }
+            pt.x += pt.vx * dt
+            pt.y += pt.vy * dt
+            pt.vx *= (1f - 1.8f * dt).coerceAtLeast(0.7f)
+            pt.vy += dp(160f) * dt
+            pt.rot = (pt.rot + pt.vRot * dt) % 360f
+
+            val frac = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+            val alpha = (frac * 255).toInt().coerceIn(0, 255)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(alpha, Color.red(pt.color), Color.green(pt.color), Color.blue(pt.color))
+
+            when (mode) {
+                "confetti" -> {
+                    c.save()
+                    c.translate(pt.x, pt.y)
+                    c.rotate(pt.rot)
+                    c.drawRoundRect(-pt.size, -pt.size * 0.45f, pt.size, pt.size * 0.45f, dp(1f), dp(1f), p)
+                    c.restore()
+                }
+                "stars" -> {
+                    c.save()
+                    c.translate(pt.x, pt.y)
+                    c.rotate(pt.rot)
+                    val rOuter = pt.size * 1.35f
+                    val rInner = pt.size * 0.42f
+                    icon.reset()
+                    icon.moveTo(0f, -rOuter)
+                    icon.lineTo(rInner, -rInner)
+                    icon.lineTo(rOuter, 0f)
+                    icon.lineTo(rInner, rInner)
+                    icon.lineTo(0f, rOuter)
+                    icon.lineTo(-rInner, rInner)
+                    icon.lineTo(-rOuter, 0f)
+                    icon.lineTo(-rInner, -rInner)
+                    icon.close()
+                    c.drawPath(icon, p)
+                    c.restore()
+                }
+                else -> {
+                    // Glowing spark orb
+                    c.drawCircle(pt.x, pt.y, pt.size * (0.5f + 0.5f * frac), p)
+                }
+            }
+        }
     }
 
     // ---- public updates from service --------------------------------------------------------
@@ -555,11 +673,15 @@ class IslandView(ctx: Context) : View(ctx) {
         text: String,
         iconBmp: Bitmap?,
         actions: List<String> = emptyList(),
-        replyFlags: List<Boolean> = emptyList()
+        replyFlags: List<Boolean> = emptyList(),
+        customTag: String = "",
+        overrideColorKey: String? = null
     ) {
         notifApp = app
         notifTitle = t.ifBlank { app }
         notifText = text
+        notifCustomTag = customTag
+        notifOverrideColor = overrideColorKey?.let { colorForKey(it) }
         notifIcon = iconBmp
         notifActions = actions.take(3)
         notifReplyFlags = replyFlags.take(3)
@@ -571,6 +693,8 @@ class IslandView(ctx: Context) : View(ctx) {
         removeCallbacks(clearNotif)
         requestLayout()
         setExpanded(true)
+        val (c1, c2) = accents()
+        spawnNotifParticles(notifOverrideColor ?: c1, c2, vipBoost = customTag.isNotEmpty() || overrideColorKey != null)
         postDelayed(clearNotif, cfg.notifDuration.coerceIn(2, 12) * 1000L)
         invalidate()
     }
@@ -589,6 +713,8 @@ class IslandView(ctx: Context) : View(ctx) {
         removeCallbacks(clearNotif)
         replyInputOpen = false
         notifActive = false
+        notifCustomTag = ""
+        notifOverrideColor = null
         setExpanded(false)
         requestLayout()
         invalidate()
@@ -784,8 +910,9 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        if (big) setMeasuredDimension((wE() + dp(16f)).roundToInt(), (hE() + dp(16f)).roundToInt())
-        else {
+        if (big || particles.isNotEmpty()) {
+            setMeasuredDimension((wE() + dp(32f)).roundToInt(), (hE() + dp(40f)).roundToInt())
+        } else {
             val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
             setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f)).roundToInt())
         }
@@ -934,7 +1061,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     val o = off()
                     val count = notifActions.size
                     val btnTop = o + dp(104f)
-                    val btnBottom = o + dp(142f)
+                    val btnBottom = o + dp(144f)
                     if (dy < -dp(28f) && !replyInputOpen) {
                         buzz()
                         dismissNotification()
@@ -1293,7 +1420,6 @@ class IslandView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
         p.color = fillCol
 
-        // Liquid metaball neck stretching between main pill and secondary bubble
         if (gap < dp(12f)) {
             val neckHalf = r * (0.58f * (1f - morph * 0.45f))
             val x1 = mainRight - dp(4f)
@@ -1365,11 +1491,11 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
         val rad = lerp(dp(sh.cr), dp(34f), kc).coerceAtMost(min(w, h) / 2)
         val nowMs = SystemClock.elapsedRealtime()
-        val dt = if (lastFrameMs == 0L) 0f else ((nowMs - lastFrameMs) / 1000f).coerceIn(0f, 0.1f)
+        val dt = if (lastFrameMs == 0L) 0.016f else ((nowMs - lastFrameMs) / 1000f).coerceIn(0.001f, 0.1f)
         lastFrameMs = nowMs
         val t = (nowMs % 3_600_000L) / 1000f
 
-        // OLED burn-in micro-shift (slow 60-second Lissajous orbit <= 1.5dp)
+        // OLED burn-in micro-shift
         val burnShiftX = if (cfg.burnInShift && !cfg.dragMode) sin((System.currentTimeMillis() % 60_000L) / 60_000f * (2f * PI.toFloat())) * dp(1.5f) else 0f
         val burnShiftY = if (cfg.burnInShift && !cfg.dragMode) cos((System.currentTimeMillis() % 90_000L) / 90_000f * (2f * PI.toFloat())) * dp(1.2f) else 0f
 
@@ -1460,7 +1586,6 @@ class IslandView(ctx: Context) : View(ctx) {
             val g2 = Color.argb((bodyAlpha * 0.88f).toInt(), Color.red(accMid), Color.green(accMid), Color.blue(accMid))
             val g3 = Color.argb(bodyAlpha, Color.red(acc2), Color.green(acc2), Color.blue(acc2))
 
-            // Vector strictly oriented from Left (0, 0) to South-Right (w, h), sliding along the diagonal
             val diagLen = hypot(w, h).coerceAtLeast(1f)
             val ux = w / diagLen
             val uy = h / diagLen
@@ -1703,7 +1828,7 @@ class IslandView(ctx: Context) : View(ctx) {
             return
         }
 
-        // ---- NOTIFICATION BANNER MODE (2-line wrapped body + action/reply pills) ------------
+        // ---- NOTIFICATION BANNER MODE (2-line wrapped body + custom contact tag + actions) ---
         if (notifActive) {
             val s = lerp(dp(22f), dp(48f), kc)
             val ax = dp(14f)
@@ -1718,7 +1843,8 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(10.5f)
             p.color = acc
-            c.drawText(fitText(notifApp.uppercase(), maxW), tx, ay + dp(11f), p)
+            val topHeader = if (notifCustomTag.isNotEmpty()) "${notifApp.uppercase()} • $notifCustomTag" else notifApp.uppercase()
+            c.drawText(fitText(topHeader, maxW), tx, ay + dp(11f), p)
 
             p.typeface = boldTypeface; p.textSize = dp(14.5f)
             p.color = Color.WHITE
@@ -1769,8 +1895,10 @@ class IslandView(ctx: Context) : View(ctx) {
             }
 
             applyTextShadow(false)
-            c.restore(); c.restore()
-            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
+            c.restore() // end clip
+            updateAndDrawParticles(c, dt)
+            c.restore()
+            if (particles.isNotEmpty() || cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 
@@ -1966,7 +2094,6 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // Compact FPS / Net speed tag beside visualizer
         if (compactTag.isNotEmpty() && kc < 0.35f) {
             val fa = ((1f - kc / 0.35f) * 255).toInt()
             p.typeface = boldTypeface; p.textSize = dp(10f)
@@ -1985,7 +2112,6 @@ class IslandView(ctx: Context) : View(ctx) {
                 if (playerCount > 1) dp(38f) else dp(22f)
             } else 0f
 
-            // Lyrics / Info toggle pill at top-right next to player switcher
             if (o == 0f) {
                 val lChipW = dp(22f)
                 val lx0 = w - dp(14f) - playerChipW - (if (playerChipW > 0f) dp(5f) else 0f) - lChipW
@@ -2003,7 +2129,6 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.textAlign = Paint.Align.LEFT
             }
 
-            // Multi-Player Switcher Pill Badge at top-right of expanded card
             if (playerChipW > 0f) {
                 val cx0 = w - dp(14f) - playerChipW
                 val cy0 = ay
@@ -2205,7 +2330,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
         c.restore() // end main pill body
         drawSplitSecondaryBubble(c, acc, dim)
+        updateAndDrawParticles(c, dt)
         c.restore() // end burn-in translate
-        if (cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
+        if (particles.isNotEmpty() || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     }
 }

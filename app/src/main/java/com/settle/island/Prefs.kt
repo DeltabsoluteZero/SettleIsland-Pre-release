@@ -19,11 +19,18 @@ object Prefs {
         companion object { fun of(k: String) = values().firstOrNull { it.key == k } ?: FLOAT }
     }
 
+    data class ContactRule(
+        val senderMatch: String,
+        val customTag: String,
+        val colorKey: String
+    )
+
     data class Cfg(
         val shape: Shape, val x: Float, val y: Float, val scale: Float, val gap: Float,
         val accent: String, val bg: String, val viz: String, val vizGain: Float,
         val font: String, val customFontName: String, val customFontRev: Long,
         val glow: Float, val movingGradient: Boolean, val borderBeam: Boolean,
+        val notifParticles: String,
         val showAlbumArt: Boolean, val spinArt: Boolean, val showVizCompact: Boolean,
         val showDeviceBadge: Boolean, val showFpsPill: Boolean, val showNetSpeed: Boolean,
         val showBattery: Boolean, val privacyDots: Boolean, val flashlightPill: Boolean,
@@ -31,6 +38,7 @@ object Prefs {
         val systemPills: Boolean, val chronometerPill: Boolean,
         val navAndCallPills: Boolean, val burnInShift: Boolean, val autoDimNight: Boolean,
         val notifEnabled: Boolean, val notifDuration: Int, val blockedApps: Set<String>,
+        val contactRules: List<ContactRule>,
         val peek: Boolean, val collapse: Int, val haptics: Boolean,
         val showPaused: Boolean, val hideAfter: Int, val hideLandscape: Boolean,
         val hideLockscreen: Boolean,
@@ -38,6 +46,43 @@ object Prefs {
         val autoScanUpdates: Boolean,
         val enabled: Boolean, val preview: Boolean, val dragMode: Boolean
     )
+
+    fun readContactRules(s: SharedPreferences): List<ContactRule> {
+        val raw = s.getString("contactRulesJson", "[]") ?: "[]"
+        return try {
+            val arr = JSONArray(raw)
+            val list = ArrayList<ContactRule>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val sender = o.optString("sender", "").trim()
+                if (sender.isNotEmpty()) {
+                    list.add(
+                        ContactRule(
+                            senderMatch = sender,
+                            customTag = o.optString("tag", "").trim(),
+                            colorKey = o.optString("color", "gold")
+                        )
+                    )
+                }
+            }
+            list
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun saveContactRules(c: Context, rules: List<ContactRule>) {
+        val arr = JSONArray()
+        for (r in rules) {
+            if (r.senderMatch.isBlank()) continue
+            val o = JSONObject()
+            o.put("sender", r.senderMatch.trim())
+            o.put("tag", r.customTag.trim())
+            o.put("color", r.colorKey)
+            arr.put(o)
+        }
+        sp(c).edit().putString("contactRulesJson", arr.toString()).apply()
+    }
 
     fun read(c: Context): Cfg {
         val s = sp(c)
@@ -58,6 +103,7 @@ object Prefs {
             glow = s.getFloat("glow", 100f) / 100f,
             movingGradient = s.getBoolean("movingGradient", true),
             borderBeam = s.getBoolean("borderBeam", false),
+            notifParticles = s.getString("notifParticles", "sparks") ?: "sparks",
             showAlbumArt = s.getBoolean("showAlbumArt", true),
             spinArt = s.getBoolean("spinArt", false),
             showVizCompact = s.getBoolean("showVizCompact", true),
@@ -77,6 +123,7 @@ object Prefs {
             notifEnabled = s.getBoolean("notifEnabled", true),
             notifDuration = s.getFloat("notifDuration", 4f).toInt(),
             blockedApps = s.getStringSet("blockedApps", emptySet()) ?: emptySet(),
+            contactRules = readContactRules(s),
             peek = s.getBoolean("peek", true),
             collapse = s.getFloat("collapse", 4f).toInt(),
             haptics = s.getBoolean("haptics", true),
@@ -100,6 +147,7 @@ object Prefs {
                 .putString("bg", "black")
                 .putString("accent", "art")
                 .putString("viz", "bars")
+                .putString("notifParticles", "off")
                 .putFloat("glow", 35f)
                 .putBoolean("movingGradient", false)
                 .putBoolean("borderBeam", false)
@@ -110,6 +158,7 @@ object Prefs {
                 .putString("bg", "glass")
                 .putString("accent", "art")
                 .putString("viz", "wave")
+                .putString("notifParticles", "sparks")
                 .putFloat("glow", 95f)
                 .putBoolean("movingGradient", true)
                 .putBoolean("borderBeam", false)
@@ -120,6 +169,7 @@ object Prefs {
                 .putString("bg", "neon")
                 .putString("accent", "violet")
                 .putString("viz", "ring")
+                .putString("notifParticles", "stars")
                 .putFloat("glow", 145f)
                 .putBoolean("movingGradient", true)
                 .putBoolean("borderBeam", true)
@@ -130,6 +180,7 @@ object Prefs {
                 .putString("bg", "black")
                 .putString("accent", "white")
                 .putString("viz", "dots")
+                .putString("notifParticles", "off")
                 .putFloat("glow", 0f)
                 .putBoolean("movingGradient", false)
                 .putBoolean("borderBeam", false)
