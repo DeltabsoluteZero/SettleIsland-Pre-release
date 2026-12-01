@@ -740,6 +740,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val cx = wNow / 2f
         val cy = hNow / 2f
         boomFlash = 1.0f
+        postInvalidateOnAnimation()
         springJelly(0.085f, -0.055f)
         val count = if (pendingBoomVip) 38 else 26
         val baseHue = (System.nanoTime() / 1_000_000L % 360L).toFloat()
