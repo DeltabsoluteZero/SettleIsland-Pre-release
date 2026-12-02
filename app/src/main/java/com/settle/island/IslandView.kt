@@ -1611,7 +1611,6 @@ class IslandView(ctx: Context) : View(ctx) {
     private var velNotifSpring = 0f
     private var prevNotifActive = false
     private var dismissVelY = 0f
-                    triggerPoofBurst(width * 0.5f, height * 0.5f, Color.rgb(145, 228, 255))
     private var lastPreviewPref = false
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
