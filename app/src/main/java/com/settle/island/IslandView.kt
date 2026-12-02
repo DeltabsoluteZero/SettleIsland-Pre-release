@@ -207,7 +207,6 @@ class IslandView(ctx: Context) : View(ctx) {
     private val clearSysAlert = Runnable {
         sysAlertActive = false
         if (!notifActive && !demo) setExpanded(false)
-        requestLayout()
         invalidate()
     }
 
@@ -1231,13 +1230,13 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        val kc = k.coerceIn(0f, 1f)
-        val curW = lerp(wC(), wE(), kc)
-        val curH = lerp(hC(), hE(), kc)
-        val padW = if (particles.isNotEmpty()) dp(28f) else dp(4f)
-        val padH = if (particles.isNotEmpty()) dp(32f) else dp(4f)
-        val splitPad = if (hasSplitBubble()) (hC() + dp(12f)) * (1f - kc) else 0f
-        setMeasuredDimension((curW + padW + splitPad).roundToInt(), (curH + padH).roundToInt())
+        val activeBig = expanded || k > 0.005f || particles.isNotEmpty()
+        if (activeBig) {
+            setMeasuredDimension((wE() + dp(32f)).roundToInt(), (hE() + dp(40f)).roundToInt())
+        } else {
+            val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
+            setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f)).roundToInt())
+        }
     }
 
     // ---- touch: drag-to-position, zones, scrubbing, double-tap seek, volume drag ------------
@@ -1277,6 +1276,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private var scrubbingTrack = false
     private var collapseCooldownUntil = 0L
+    private var springVelK = 0f
+    private var wasExpandedLayout = false
     private var lastPreviewPref = false
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
@@ -1403,6 +1404,10 @@ class IslandView(ctx: Context) : View(ctx) {
                     swipeDownX = ev.x
                     swipeDownY = ev.y
                     isSwipingCarousel = false
+                    press = 0.85f
+                    jellyX = 0.032f
+                    jellyY = -0.022f
+                    postInvalidateOnAnimation()
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -1470,7 +1475,12 @@ class IslandView(ctx: Context) : View(ctx) {
                     dismissDragY = 0f
                     if (abs(dx) < dp(14f) && abs(dy) < dp(14f) && now >= collapseCooldownUntil) {
                         expanded = true
+                        springVelK = 1.65f
+                        press = 0f
+                        jellyY = 0.045f
+                        jellyX = -0.022f
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        wasExpandedLayout = true
                         requestLayout()
                         postInvalidateOnAnimation()
                         SettleIslandService.instance?.refresh()
@@ -1550,10 +1560,13 @@ class IslandView(ctx: Context) : View(ctx) {
                     }
                     // D. Tapping anywhere else on header collapses cleanly
                     expanded = false
+                    springVelK = -1.45f
+                    press = 0f
+                    jellyX = 0.036f
+                    jellyY = -0.028f
                     collapseCooldownUntil = now + 140L
                     if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                    requestLayout()
                     postInvalidateOnAnimation()
                     SettleIslandService.instance?.refresh()
                     return true
@@ -2385,17 +2398,47 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
         val rad = lerp(dp(sh.cr), dp(34f), kc).coerceAtMost(min(w, h) / 2)
         val nowMs = SystemClock.elapsedRealtime()
-        val dt = if (lastFrameMs == 0L) 0.016f else ((nowMs - lastFrameMs) / 1000f).coerceIn(0.001f, 0.1f)
+        val rawDtMs = nowMs - lastFrameMs
+        val dt = if (lastFrameMs == 0L || rawDtMs > 64L) 0.008f else (rawDtMs / 1000f).coerceIn(0.001f, 0.033f)
         lastFrameMs = nowMs
         val t = (nowMs % 3_600_000L) / 1000f
-
-        // Smooth 120Hz expand/collapse spring interpolation
+        // Smooth 120Hz damped harmonic spring physics (expand/collapse + jelly overshoot)
         val targetK = if (expanded) 1f else 0f
-        if (abs(k - targetK) > 0.001f) {
-            val springStep = (1f - kotlin.math.exp(-24f * dt)).coerceIn(0.10f, 0.55f)
-            k += (targetK - k) * springStep
-            if (abs(k - targetK) <= 0.005f) k = targetK
-            requestLayout()
+        val dispK = targetK - k
+        if (abs(dispK) > 0.0008f || abs(springVelK) > 0.0008f) {
+            val stiffness = if (expanded) 265f else 330f
+            val damping = if (expanded) 21.0f else 27.0f
+            val accel = dispK * stiffness - springVelK * damping
+            springVelK += accel * dt
+            k = (k + springVelK * dt).coerceIn(0f, 1.045f)
+            if (abs(targetK - k) <= 0.002f && abs(springVelK) <= 0.005f) {
+                k = targetK
+                springVelK = 0f
+            }
+            val nowBig = expanded || k > 0.005f || particles.isNotEmpty()
+            if (nowBig != wasExpandedLayout) {
+                wasExpandedLayout = nowBig
+                requestLayout()
+            }
+            postInvalidateOnAnimation()
+        } else {
+            k = targetK
+            springVelK = 0f
+            val nowBig = expanded || particles.isNotEmpty()
+            if (nowBig != wasExpandedLayout) {
+                wasExpandedLayout = nowBig
+                requestLayout()
+            }
+        }
+
+        // Smooth touch press & jelly spring recovery
+        val jellyDecay = (1f - kotlin.math.exp(-26f * dt)).coerceIn(0.08f, 0.65f)
+        if (abs(press) > 0.002f || abs(jellyX) > 0.002f || abs(jellyY) > 0.002f) {
+            if (!scrubbingTrack && swipeDownX < 0f) {
+                press += (0f - press) * jellyDecay
+            }
+            jellyX += (0f - jellyX) * jellyDecay
+            jellyY += (0f - jellyY) * jellyDecay
             postInvalidateOnAnimation()
         }
 
