@@ -404,6 +404,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        parseLiveActivityNotification(sbn)
         scanNotificationForOtp(sbn)
         LiveActivityHub.onNotificationPosted(this, sbn)
         if (sbn == null || !::cfg.isInitialized || !cfg.enabled) return
@@ -1472,6 +1473,55 @@ class SettleIslandService : NotificationListenerService() {
             }
             val ai = packageManager.getApplicationInfo(topPkg, 0)
             IslandView.isGameForeground = (ai.category == android.content.pm.ApplicationInfo.CATEGORY_GAME)
+        } catch (_: Throwable) {}
+    }
+
+
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        try {
+            val rv = rootView ?: return
+            val lp = rv.layoutParams as? android.view.WindowManager.LayoutParams ?: return
+            if (enabled) {
+                lp.flags = lp.flags or android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            } else {
+                lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+            }
+            windowManager?.updateViewLayout(rv, lp)
+        } catch (_: Throwable) {}
+    }
+
+    private fun parseLiveActivityNotification(sbn: android.service.notification.StatusBarNotification?) {
+        try {
+            if (sbn == null || sbn.packageName == packageName) return
+            val n = sbn.notification ?: return
+            val extras = n.extras ?: return
+            val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val text = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+
+            // 1. Download / Transfer Progress Notification
+            val maxP = extras.getInt(android.app.Notification.EXTRA_PROGRESS_MAX, 0)
+            val curP = extras.getInt(android.app.Notification.EXTRA_PROGRESS, -1)
+            val indet = extras.getBoolean(android.app.Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+            if (maxP > 0 && curP in 0..maxP && !indet) {
+                IslandView.publishDownloadProgress(title.ifEmpty { text }, curP, maxP)
+                return
+            }
+
+            // 2. Navigation / Turn-by-Turn Notification
+            val pkg = sbn.packageName.lowercase()
+            val isNavPkg = (n.category == android.app.Notification.CATEGORY_NAVIGATION ||
+                pkg.contains("maps") || pkg.contains("waze") || pkg.contains("navi"))
+            if (isNavPkg && (title.isNotEmpty() || text.isNotEmpty())) {
+                val distMatch = Regex("""\b(\d+(?:\.\d+)?\s*(?:m|km|ft|mi|ม\.|กม\.))\b""", RegexOption.IGNORE_CASE)
+                    .find("$title $text")
+                val dist = distMatch?.groupValues?.get(1).orEmpty()
+                val etaMatch = Regex("""\b(\d+\s*(?:min|hr|นาที|ชม\.))\b""", RegexOption.IGNORE_CASE)
+                    .find("$title $text")
+                val eta = etaMatch?.groupValues?.get(1).orEmpty()
+                val maneuver = title.ifEmpty { text }.take(24)
+                IslandView.publishNavigation(maneuver, dist, eta)
+            }
         } catch (_: Throwable) {}
     }
 

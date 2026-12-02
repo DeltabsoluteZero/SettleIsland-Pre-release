@@ -63,6 +63,66 @@ class IslandView(ctx: Context) : View(ctx) {
 
     companion object {
 
+        @Volatile var navManeuver: String = ""
+        @Volatile var navDistance: String = ""
+        @Volatile var navEta: String = ""
+        @Volatile var navUpdatedMs: Long = 0L
+
+        @Volatile var dlTitle: String = ""
+        @Volatile var dlPercent: Int = -1
+        @Volatile var dlUpdatedMs: Long = 0L
+
+        @Volatile var keepScreenOnActive: Boolean = false
+
+        fun publishNavigation(maneuver: String, distance: String, eta: String) {
+            navManeuver = maneuver
+            navDistance = distance
+            navEta = eta
+            navUpdatedMs = SystemClock.elapsedRealtime()
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun clearNavigation() {
+            navManeuver = ""
+            navDistance = ""
+            navEta = ""
+            navUpdatedMs = 0L
+        }
+
+        fun hasValidNavigation(): Boolean {
+            if (navManeuver.isEmpty() && navDistance.isEmpty()) return false
+            if (SystemClock.elapsedRealtime() - navUpdatedMs > 20_000L) {
+                clearNavigation()
+                return false
+            }
+            return true
+        }
+
+        fun publishDownloadProgress(title: String, progress: Int, maxVal: Int) {
+            if (maxVal <= 0 || progress < 0) return
+            dlTitle = title.ifEmpty { "Downloading" }
+            dlPercent = ((progress * 100f) / maxVal.toFloat()).toInt().coerceIn(0, 100)
+            dlUpdatedMs = SystemClock.elapsedRealtime()
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun clearDownloadProgress() {
+            dlTitle = ""
+            dlPercent = -1
+            dlUpdatedMs = 0L
+        }
+
+        fun hasValidDownload(): Boolean {
+            if (dlPercent < 0) return false
+            val age = SystemClock.elapsedRealtime() - dlUpdatedMs
+            if ((dlPercent >= 100 && age > 2_500L) || age > 15_000L) {
+                clearDownloadProgress()
+                return false
+            }
+            return true
+        }
+
+
         @Volatile var activeOtpCode: String = ""
         @Volatile var activeOtpSource: String = ""
         @Volatile var activeOtpStartMs: Long = 0L
@@ -210,205 +270,26 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
 
-        @Volatile var activeInstance: IslandView? = null
-
-        fun forceReloadConfig(ctx: Context? = null) {
-            val view = activeInstance ?: return
-            view.post {
-                view.reloadDesignConfigNow()
-            }
-        }
 
 
-        @Volatile var hwPopTitle: String = ""
-        @Volatile var hwPopSub: String = ""
-        @Volatile var hwPopColor: Int = Color.rgb(56, 189, 248)
-        @Volatile var hwPopProgress: Float = -1f
-        @Volatile var hwPopStartMs: Long = 0L
-        @Volatile var hwPopUntilMs: Long = 0L
-        @Volatile var isGameForeground: Boolean = false
-
-        fun triggerHardwarePopIn(title: String, sub: String, color: Int, progress: Float = -1f) {
-            val now = SystemClock.elapsedRealtime()
-            hwPopTitle = title
-            hwPopSub = sub
-            hwPopColor = color
-            hwPopProgress = progress
-            hwPopStartMs = now
-            hwPopUntilMs = now + 2_800L
-            SettleIslandService.instance?.refresh()
-        }
-
-        fun hasValidHardwarePopIn(): Boolean {
-            if (hwPopTitle.isEmpty()) return false
-            if (SystemClock.elapsedRealtime() >= hwPopUntilMs) {
-                hwPopTitle = ""
-                hwPopSub = ""
-                hwPopProgress = -1f
-                return false
-            }
-            return true
-        }
 
 
-        @Volatile var activeOtpCode: String = ""
-        @Volatile var activeOtpSource: String = ""
-        @Volatile var activeOtpStartMs: Long = 0L
-        @Volatile var activeOtpExpiresMs: Long = 0L
-        @Volatile var otpCopiedUntilMs: Long = 0L
+
+
+
 
         // Built-in interactive Timer / Stopwatch state (0 = off, 1 = countdown timer, 2 = stopwatch)
-        @Volatile var timerMode: Int = 0
-        @Volatile var timerRunning: Boolean = false
-        @Volatile var timerTotalMs: Long = 300_000L
-        @Volatile var timerRemainingMs: Long = 300_000L
-        @Volatile var timerEndElapsedMs: Long = 0L
-        @Volatile var swAccumulatedMs: Long = 0L
-        @Volatile var swStartElapsedMs: Long = 0L
 
-        fun publishOtpCode(code: String, source: String) {
-            val now = SystemClock.elapsedRealtime()
-            activeOtpCode = code
-            activeOtpSource = source
-            activeOtpStartMs = now
-            activeOtpExpiresMs = now + 25_000L
-            otpCopiedUntilMs = 0L
-            SettleIslandService.instance?.refresh()
-        }
 
-        fun clearOtpCode() {
-            activeOtpCode = ""
-            activeOtpSource = ""
-            activeOtpExpiresMs = 0L
-            otpCopiedUntilMs = 0L
-        }
 
-        fun hasValidOtp(): Boolean {
-            if (activeOtpCode.isEmpty()) return false
-            val now = SystemClock.elapsedRealtime()
-            if (otpCopiedUntilMs > 0L && now >= otpCopiedUntilMs) {
-                clearOtpCode()
-                return false
-            }
-            if (now >= activeOtpExpiresMs) {
-                clearOtpCode()
-                return false
-            }
-            return true
-        }
 
-        fun startQuickTimer(minutes: Int = 5) {
-            val now = SystemClock.elapsedRealtime()
-            val dur = (minutes.coerceAtLeast(1) * 60_000L)
-            timerMode = 1
-            timerRunning = true
-            timerTotalMs = dur
-            timerRemainingMs = dur
-            timerEndElapsedMs = now + dur
-        }
 
-        fun startStopwatch() {
-            val now = SystemClock.elapsedRealtime()
-            timerMode = 2
-            timerRunning = true
-            swAccumulatedMs = 0L
-            swStartElapsedMs = now
-        }
 
-        fun addTimerMinute() {
-            if (timerMode != 1) {
-                startQuickTimer(1)
-                return
-            }
-            timerTotalMs += 60_000L
-            if (timerRunning) {
-                timerEndElapsedMs += 60_000L
-            } else {
-                timerRemainingMs += 60_000L
-            }
-        }
 
-        fun toggleTimerPause() {
-            val now = SystemClock.elapsedRealtime()
-            when (timerMode) {
-                1 -> {
-                    if (timerRunning) {
-                        timerRemainingMs = (timerEndElapsedMs - now).coerceAtLeast(0L)
-                        timerRunning = false
-                    } else {
-                        if (timerRemainingMs <= 0L) timerRemainingMs = timerTotalMs
-                        timerEndElapsedMs = now + timerRemainingMs
-                        timerRunning = true
-                    }
-                }
-                2 -> {
-                    if (timerRunning) {
-                        swAccumulatedMs += (now - swStartElapsedMs).coerceAtLeast(0L)
-                        timerRunning = false
-                    } else {
-                        swStartElapsedMs = now
-                        timerRunning = true
-                    }
-                }
-            }
-        }
 
-        fun resetTimer() {
-            timerMode = 0
-            timerRunning = false
-            timerRemainingMs = 0L
-            timerEndElapsedMs = 0L
-            swAccumulatedMs = 0L
-            swStartElapsedMs = 0L
-        }
 
-        fun getCurrentTimerMs(): Long {
-            val now = SystemClock.elapsedRealtime()
-            return when (timerMode) {
-                1 -> {
-                    if (timerRunning) {
-                        val rem = timerEndElapsedMs - now
-                        if (rem <= 0L) {
-                            timerRunning = false
-                            timerRemainingMs = 0L
-                            0L
-                        } else rem
-                    } else timerRemainingMs
-                }
-                2 -> {
-                    if (timerRunning) swAccumulatedMs + (now - swStartElapsedMs).coerceAtLeast(0L)
-                    else swAccumulatedMs
-                }
-                else -> 0L
-            }
-        }
 
-        fun formatTimerText(): String {
-            val ms = getCurrentTimerMs()
-            val totalSec = (ms / 1000L).coerceAtLeast(0L)
-            val hrs = totalSec / 3600L
-            val mins = (totalSec % 3600L) / 60L
-            val secs = totalSec % 60L
-            return if (timerMode == 2 && hrs == 0L) {
-                val tenths = ((ms % 1000L) / 100L).toInt()
-                String.format("%02d:%02d.%d", mins, secs, tenths)
-            } else if (hrs > 0L) {
-                String.format("%d:%02d:%02d", hrs, mins, secs)
-            } else {
-                String.format("%02d:%02d", mins, secs)
-            }
-        }
 
-        fun getTimerProgress(): Float {
-            return when (timerMode) {
-                1 -> {
-                    val tot = timerTotalMs.coerceAtLeast(1L).toFloat()
-                    (getCurrentTimerMs().toFloat() / tot).coerceIn(0f, 1f)
-                }
-                2 -> ((getCurrentTimerMs() % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
-                else -> 0f
-            }
-        }
 
         const val Z_BODY = 0
         const val Z_BAR = 1
@@ -1702,6 +1583,13 @@ class IslandView(ctx: Context) : View(ctx) {
 
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (expanded && ev.actionMasked == MotionEvent.ACTION_DOWN && keepAwakeBtnRect.contains(ev.x, ev.y)) {
+            keepScreenOnActive = !keepScreenOnActive
+            SettleIslandService.instance?.setKeepScreenOn(keepScreenOnActive)
+            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            invalidate()
+            return true
+        }
         val now = SystemClock.uptimeMillis()
         val bw = bodyW()
         val bh = bodyH()
@@ -3144,23 +3032,8 @@ class IslandView(ctx: Context) : View(ctx) {
         paint.clearShadowLayer()
     }
 
-    private fun drawShadowedText(c: Canvas, text: String, start: Int, end: Int, x: Float, y: Float, paint: Paint) {
-        applyLegibilityShadow(paint)
-        c.drawText(text, start, end, x, y, paint)
-        paint.clearShadowLayer()
-    }
 
-    private fun drawShadowedText(c: Canvas, text: CharSequence, start: Int, end: Int, x: Float, y: Float, paint: Paint) {
-        applyLegibilityShadow(paint)
-        c.drawText(text, start, end, x, y, paint)
-        paint.clearShadowLayer()
-    }
 
-    private fun drawShadowedText(c: Canvas, text: CharArray, index: Int, count: Int, x: Float, y: Float, paint: Paint) {
-        applyLegibilityShadow(paint)
-        c.drawText(text, index, count, x, y, paint)
-        paint.clearShadowLayer()
-    }
 
 
     private var scrubbingVolume = false
@@ -3637,15 +3510,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
 
     private class PoofParticle(
-        var x: Float,
-        var y: Float,
-        var vx: Float,
-        var vy: Float,
-        var size: Float,
         var alpha: Float,
-        var life: Float,
-        var maxLife: Float,
-        var color: Int
     )
 
     private val poofParticles = java.util.ArrayList<PoofParticle>(32)
@@ -4034,7 +3899,262 @@ class IslandView(ctx: Context) : View(ctx) {
         postInvalidateOnAnimation()
     }
 
+
+    private var adaptiveArtLuma = 0.35f
+    private var lastLumaArtRef: Bitmap? = null
+    private val keepAwakeBtnRect = android.graphics.RectF()
+
+    private fun updateAdaptiveArtLuminance() {
+        val bmp = art
+        if (bmp === lastLumaArtRef) return
+        lastLumaArtRef = bmp
+        if (bmp == null || bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) {
+            adaptiveArtLuma = 0.35f
+            return
+        }
+        try {
+            var sum = 0f
+            var samples = 0
+            val stepX = (bmp.width / 6).coerceAtLeast(1)
+            val stepY = (bmp.height / 6).coerceAtLeast(1)
+            var x = stepX / 2
+            while (x < bmp.width) {
+                var y = stepY / 2
+                while (y < bmp.height) {
+                    val px = bmp.getPixel(x, y)
+                    val lum = (0.299f * Color.red(px) + 0.587f * Color.green(px) + 0.114f * Color.blue(px)) / 255f
+                    sum += lum
+                    samples++
+                    y += stepY
+                }
+                x += stepX
+            }
+            adaptiveArtLuma = if (samples > 0) (sum / samples.toFloat()).coerceIn(0.08f, 0.92f) else 0.35f
+        } catch (_: Throwable) {
+            adaptiveArtLuma = 0.35f
+        }
+    }
+
+    private fun drawOrbitingAudioSparks(c: Canvas, w: Float, h: Float, o: Float, kc: Float, acc: Int, acc2: Int) {
+        if (!(playing || demo)) return
+        val now = SystemClock.elapsedRealtime()
+        val prevStyle = p.style
+        p.style = Paint.Style.FILL
+
+        // Compact pill: orbiting micro-sparks around left album cover badge
+        if (kc < 0.45f) {
+            val alphaScale = (1f - kc / 0.45f).coerceIn(0f, 1f)
+            val cx = dp(20f)
+            val cy = h * 0.5f
+            val orbitR = dp(15.5f)
+            for (i in 0 until 4) {
+                val angle = (now / 1100.0) * Math.PI + i * (Math.PI * 0.5)
+                val sx = cx + (kotlin.math.cos(angle) * orbitR).toFloat()
+                val sy = cy + (kotlin.math.sin(angle) * orbitR).toFloat()
+                val col = if (i % 2 == 0) acc else acc2
+                p.color = Color.argb((120f * alphaScale).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+                c.drawCircle(sx, sy, dp(3.2f), p)
+                p.color = Color.argb((240f * alphaScale).toInt(), 255, 255, 255)
+                c.drawCircle(sx, sy, dp(1.35f), p)
+            }
+        } else {
+            // Expanded card: floating harmonic sparks rising gently along the waveform seekbar
+            val alphaScale = ((kc - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            val seekY = o + dp(96f)
+            for (i in 0 until 6) {
+                val phase = (((now + i * 420L) % 2400L) / 2400f)
+                val sx = lerp(dp(24f), w - dp(24f), ((i * 0.17f + phase * 0.15f) % 1f))
+                val sy = seekY - phase * dp(18f) - kotlin.math.sin(phase * Math.PI * 2.0).toFloat() * dp(3f)
+                val fade = kotlin.math.sin(phase * Math.PI).toFloat().coerceIn(0f, 1f) * alphaScale
+                val col = if (i % 2 == 0) acc else acc2
+                p.color = Color.argb((110f * fade).toInt(), Color.red(col), Color.green(col), Color.blue(col))
+                c.drawCircle(sx, sy, dp(3.6f), p)
+                p.color = Color.argb((235f * fade).toInt(), 255, 255, 255)
+                c.drawCircle(sx, sy, dp(1.4f), p)
+            }
+        }
+
+        p.style = prevStyle
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawSharedElementCoverMorph(c: Canvas, w: Float, h: Float, o: Float, kc: Float, acc: Int, acc2: Int) {
+        if (kc !in 0.04f..0.94f) return
+        val bmp = art ?: return
+        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return
+
+        // Interpolate from compact left cover badge -> expanded card artwork frame
+        val startL = dp(6f); val startT = (h - dp(28f)) * 0.5f; val startS = dp(28f)
+        val endL = dp(16f); val endT = o + dp(14f); val endS = dp(68f)
+
+        val curL = lerp(startL, endL, kc)
+        val curT = lerp(startT, endT, kc)
+        val curS = lerp(startS, endS, kc)
+        val curRad = lerp(curS * 0.5f, dp(16f), kc)
+
+        c.save()
+        // Subtle 3D perspective tilt peak mid-transition
+        val tiltDeg = kotlin.math.sin(kc * Math.PI).toFloat() * 14f
+        val cam = android.graphics.Camera()
+        val m3d = android.graphics.Matrix()
+        cam.save()
+        cam.rotateY(tiltDeg)
+        cam.getMatrix(m3d)
+        cam.restore()
+        val cx = curL + curS * 0.5f
+        val cy = curT + curS * 0.5f
+        m3d.preTranslate(-cx, -cy)
+        m3d.postTranslate(cx, cy)
+        c.concat(m3d)
+
+        val morphPath = android.graphics.Path()
+        morphPath.addRoundRect(curL, curT, curL + curS, curT + curS, curRad, curRad, android.graphics.Path.Direction.CW)
+        c.clipPath(morphPath)
+
+        val sc = max(curS / bmp.width.toFloat(), curS / bmp.height.toFloat())
+        val dw = bmp.width.toFloat() * sc
+        val dh = bmp.height.toFloat() * sc
+        val bm = android.graphics.Matrix()
+        bm.setScale(sc, sc)
+        bm.postTranslate(curL + (curS - dw) * 0.5f, curT + (curS - dh) * 0.5f)
+        p.isFilterBitmap = true
+        p.alpha = 255
+        c.drawBitmap(bmp, bm, p)
+
+        c.restore()
+
+        // Luminous morph border
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(1.2f)
+        p.color = Color.argb(175, 255, 255, 255)
+        c.drawRoundRect(curL, curT, curL + curS, curT + curS, curRad, curRad, p)
+        p.style = Paint.Style.FILL
+    }
+
+    private fun drawLiveNavigationOverlay(c: Canvas, w: Float, h: Float, kc: Float) {
+        if (!hasValidNavigation()) return
+        if (hasValidOtp() || hasValidHardwarePopIn()) return
+
+        c.save()
+        c.clipPath(clip)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(236, 10, 22, 34)
+        c.drawRect(0f, 0f, w, h, p)
+
+        val cy = h * 0.5f
+        val navGreen = Color.rgb(52, 211, 153)
+        val navCyan = Color.rgb(56, 189, 248)
+
+        // Turn-by-turn directional badge
+        p.color = Color.argb(52, 52, 211, 153)
+        c.drawCircle(dp(20f), cy, dp(11f), p)
+        p.textSize = dp(12.5f)
+        p.color = navGreen
+        val arrow = when {
+            navManeuver.contains("left", true) || navManeuver.contains("ซ้าย") -> "↰"
+            navManeuver.contains("right", true) || navManeuver.contains("ขวา") -> "↱"
+            navManeuver.contains("u-turn", true) || navManeuver.contains("กลับรถ") -> "↶"
+            else -> "↑"
+        }
+        c.drawText(arrow, dp(15.5f), cy + dp(4.5f), p)
+
+        // Primary distance or maneuver
+        val primaryTxt = navDistance.ifEmpty { navManeuver }
+        p.textSize = if (kc > 0.5f) dp(15f) else dp(11.8f)
+        p.color = Color.WHITE
+        c.drawText(primaryTxt, dp(36f), cy + dp(4f), p)
+
+        // Right ETA / Maneuver chip
+        val rightTxt = if (kc > 0.5f) navManeuver else navEta
+        if (rightTxt.isNotEmpty()) {
+            p.textSize = dp(10.5f)
+            p.color = navCyan
+            val rw = p.measureText(rightTxt)
+            c.drawText(rightTxt, w - rw - dp(14f), cy + dp(3.8f), p)
+        }
+
+        c.restore()
+    }
+
+    private fun drawLiveDownloadOverlay(c: Canvas, w: Float, h: Float, kc: Float) {
+        if (!hasValidDownload()) return
+        if (hasValidOtp() || hasValidHardwarePopIn() || hasValidNavigation()) return
+
+        c.save()
+        c.clipPath(clip)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(234, 12, 18, 30)
+        c.drawRect(0f, 0f, w, h, p)
+
+        val cy = h * 0.5f
+        val sky = Color.rgb(56, 189, 248)
+        val frac = (dlPercent.coerceIn(0, 100) / 100f)
+
+        // Circular download progress ring
+        val ringCx = dp(20f)
+        val ringR = dp(9.5f)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(2.3f)
+        p.color = Color.argb(55, 255, 255, 255)
+        c.drawCircle(ringCx, cy, ringR, p)
+        p.color = if (dlPercent >= 100) Color.rgb(52, 211, 153) else sky
+        c.drawArc(ringCx - ringR, cy - ringR, ringCx + ringR, cy + ringR, -90f, 360f * frac, false, p)
+
+        p.style = Paint.Style.FILL
+        p.textSize = dp(11f)
+        p.color = Color.WHITE
+        val label = if (dlPercent >= 100) "Downloaded" else dlTitle
+        val maxW = (w - dp(92f)).coerceAtLeast(dp(40f))
+        val trimmed = android.text.TextUtils.ellipsize(label, android.text.TextPaint(p), maxW, android.text.TextUtils.TruncateAt.END).toString()
+        c.drawText(trimmed, dp(35f), cy + dp(3.8f), p)
+
+        val pctTxt = "${dlPercent}%"
+        p.color = if (dlPercent >= 100) Color.rgb(52, 211, 153) else sky
+        c.drawText(pctTxt, w - p.measureText(pctTxt) - dp(13f), cy + dp(3.8f), p)
+
+        // Bottom linear progress bar
+        c.drawRect(0f, h - dp(2.2f), w * frac, h, p)
+
+        c.restore()
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawKeepScreenOnChip(c: Canvas, w: Float, h: Float, kc: Float) {
+        if (kc < 0.78f) return
+        val alphaFrac = ((kc - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        val chipW = dp(64f)
+        val chipH = dp(20f)
+        val right = w - dp(16f)
+        val left = right - chipW
+        val bottom = h - dp(10f)
+        val top = bottom - chipH
+
+        keepAwakeBtnRect.set(left, top, right, bottom)
+        val prevStyle = p.style
+        p.style = Paint.Style.FILL
+        p.color = if (keepScreenOnActive) {
+            Color.argb((88f * alphaFrac).toInt(), 251, 191, 36)
+        } else {
+            Color.argb((38f * alphaFrac).toInt(), 255, 255, 255)
+        }
+        c.drawRoundRect(keepAwakeBtnRect, dp(10f), dp(10f), p)
+
+        p.textSize = dp(8.8f)
+        p.color = if (keepScreenOnActive) {
+            Color.argb((250f * alphaFrac).toInt(), 253, 224, 71)
+        } else {
+            Color.argb((210f * alphaFrac).toInt(), 235, 242, 255)
+        }
+        val tag = if (keepScreenOnActive) "☀ AWAKE" else "☀ SLEEP"
+        val tw = p.measureText(tag)
+        c.drawText(tag, left + (chipW - tw) * 0.5f, top + dp(13.2f), p)
+        p.style = prevStyle
+    }
+
     override fun onDraw(c: Canvas) {
+        updateAdaptiveArtLuminance()
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
         var wave2DrawnThisFrame = false
         val nowNano = System.nanoTime()
@@ -4900,6 +5020,11 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave3HardwarePopIn(c, w, h, kc)
         }
         updateAndDrawPoofParticles(c, frameDt)
+        drawSharedElementCoverMorph(c, w, h, o, kc, acc, acc2)
+        drawOrbitingAudioSparks(c, w, h, o, kc, acc, acc2)
+        drawKeepScreenOnChip(c, w, h, kc)
+        drawLiveDownloadOverlay(c, w, h, kc)
+        drawLiveNavigationOverlay(c, w, h, kc)
         c.restore()
         }
 
@@ -5041,6 +5166,11 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave3HardwarePopIn(c, w, h, kc)
         }
         updateAndDrawPoofParticles(c, frameDt)
+        drawSharedElementCoverMorph(c, w, h, o, kc, acc, acc2)
+        drawOrbitingAudioSparks(c, w, h, o, kc, acc, acc2)
+        drawKeepScreenOnChip(c, w, h, kc)
+        drawLiveDownloadOverlay(c, w, h, kc)
+        drawLiveNavigationOverlay(c, w, h, kc)
         c.restore()
             }
         }
@@ -5275,6 +5405,11 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave3HardwarePopIn(c, w, h, kc)
         }
         updateAndDrawPoofParticles(c, frameDt)
+        drawSharedElementCoverMorph(c, w, h, o, kc, acc, acc2)
+        drawOrbitingAudioSparks(c, w, h, o, kc, acc, acc2)
+        drawKeepScreenOnChip(c, w, h, kc)
+        drawLiveDownloadOverlay(c, w, h, kc)
+        drawLiveNavigationOverlay(c, w, h, kc)
         c.restore()
         }
 

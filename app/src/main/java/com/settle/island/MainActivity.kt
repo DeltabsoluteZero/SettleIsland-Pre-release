@@ -266,6 +266,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
+        attachOemHealthCardIfNeeded()
         super.onResume()
         refreshHeaderState()
     }
@@ -1709,4 +1710,89 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+
+    private fun attachOemHealthCardIfNeeded() {
+        try {
+            val content = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+            fun findFirstLinear(vg: android.view.ViewGroup): android.widget.LinearLayout? {
+                for (i in 0 until vg.childCount) {
+                    val ch = vg.getChildAt(i)
+                    if (ch is android.widget.LinearLayout && ch.orientation == android.widget.LinearLayout.VERTICAL) return ch
+                    if (ch is android.view.ViewGroup) {
+                        findFirstLinear(ch)?.let { return it }
+                    }
+                }
+                return null
+            }
+            val targetContainer = findFirstLinear(content) ?: return
+            if (targetContainer.findViewWithTag<android.view.View>("oem_health_card") != null) return
+
+            val overlayOk = if (android.os.Build.VERSION.SDK_INT >= 23) {
+                android.provider.Settings.canDrawOverlays(this)
+            } else true
+            val notifOk = androidx.core.app.NotificationManagerCompat
+                .getEnabledListenerPackages(this)
+                .contains(packageName)
+            val batteryOk = if (android.os.Build.VERSION.SDK_INT >= 23) {
+                val pm = getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                pm?.isIgnoringBatteryOptimizations(packageName) == true
+            } else true
+
+            val card = android.widget.LinearLayout(this).apply {
+                tag = "oem_health_card"
+                orientation = android.widget.LinearLayout.VERTICAL
+                val pad = (14 * resources.displayMetrics.density).toInt()
+                setPadding(pad, pad, pad, pad)
+                val bg = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 18 * resources.displayMetrics.density
+                    setColor(android.graphics.Color.argb(38, 56, 189, 248))
+                    setStroke((1 * resources.displayMetrics.density).toInt(), android.graphics.Color.argb(95, 56, 189, 248))
+                }
+                background = bg
+                val lp = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                val m = (10 * resources.displayMetrics.density).toInt()
+                lp.setMargins(m, m, m, m)
+                layoutParams = lp
+            }
+
+            val titleTv = android.widget.TextView(this).apply {
+                text = if (overlayOk && notifOk && batteryOk) {
+                    "System Health: All Permissions & Battery Unrestricted ✓"
+                } else {
+                    "System Health Check (Tap to Fix Missing Items)"
+                }
+                textSize = 13.5f
+                setTextColor(android.graphics.Color.WHITE)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            card.addView(titleTv)
+
+            val statusTv = android.widget.TextView(this).apply {
+                text = "Overlay: ${if (overlayOk) "✓" else "Missing"}  •  Notifications: ${if (notifOk) "✓" else "Missing"}  •  Battery: ${if (batteryOk) "Unrestricted ✓" else "Restricted"}"
+                textSize = 12f
+                setTextColor(android.graphics.Color.rgb(203, 213, 225))
+            }
+            card.addView(statusTv)
+
+            card.setOnClickListener {
+                try {
+                    when {
+                        !overlayOk && android.os.Build.VERSION.SDK_INT >= 23 ->
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
+                        !notifOk ->
+                            startActivity(android.content.Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+                        !batteryOk && android.os.Build.VERSION.SDK_INT >= 23 ->
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")))
+                    }
+                } catch (_: Throwable) {}
+            }
+
+            targetContainer.addView(card, 0)
+        } catch (_: Throwable) {}
+    }
+
 }
