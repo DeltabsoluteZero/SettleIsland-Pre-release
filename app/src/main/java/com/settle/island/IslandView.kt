@@ -121,8 +121,8 @@ class IslandView(ctx: Context) : View(ctx) {
         sysAlertActive -> dp(86f) + off()
         else -> dp(196f) + off()
     }
-    private fun bodyW() = min(lerp(wC(), wE(), k), width.toFloat())
-    private fun bodyH() = min(lerp(hC(), hE(), k), height.toFloat())
+    private fun bodyW() = min(lerp(wC(), wE(), kW), width.toFloat())
+    private fun bodyH() = min(lerp(hC(), hE(), kH), height.toFloat())
     private fun splitExtraW(): Float = if (hasSplitBubble()) (hC() + dp(10f)) * (1f - k) else 0f
     private fun bodyLeft() = (width - (bodyW() + splitExtraW())) / 2f
 
@@ -1277,6 +1277,12 @@ class IslandView(ctx: Context) : View(ctx) {
     private var scrubbingTrack = false
     private var collapseCooldownUntil = 0L
     private var springVelK = 0f
+    private var kW = 0f
+    private var kH = 0f
+    private var velKW = 0f
+    private var velKH = 0f
+    private var carouselVelX = 0f
+    private var lastFrameNano = 0L
     private var wasExpandedLayout = false
     private var lastPreviewPref = false
     private var lastAutoExpandedTrack = ""
@@ -1475,7 +1481,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     dismissDragY = 0f
                     if (abs(dx) < dp(14f) && abs(dy) < dp(14f) && now >= collapseCooldownUntil) {
                         expanded = true
-                        springVelK = 1.65f
+                        springVelK = 1.75f; velKW = 2.15f; velKH = 1.35f
                         press = 0f
                         jellyY = 0.045f
                         jellyX = -0.022f
@@ -1561,7 +1567,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     }
                     // D. Tapping anywhere else on header collapses cleanly
                     expanded = false
-                    springVelK = -1.45f
+                    springVelK = -1.55f; velKW = -1.25f; velKH = -1.95f
                     press = 0f
                     jellyX = 0.036f
                     jellyY = -0.028f
@@ -2399,6 +2405,103 @@ class IslandView(ctx: Context) : View(ctx) {
 
 
     override fun onDraw(c: Canvas) {
+        // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
+        val nowNano = System.nanoTime()
+        if (lastFrameNano == 0L) {
+            kW = k
+            kH = k
+        }
+        val rawDtSec = if (lastFrameNano == 0L) 0.008f else ((nowNano - lastFrameNano) / 1_000_000_000f)
+        lastFrameNano = nowNano
+        val frameDt = if (rawDtSec > 0.05f) 0.008f else rawDtSec.coerceIn(0.001f, 0.033f)
+
+        val targetK = if (expanded) 1f else 0f
+        val subSteps = 4
+        val subDt = frameDt / subSteps
+
+        val activeAnim = abs(targetK - k) > 0.0005f ||
+            abs(targetK - kW) > 0.0005f ||
+            abs(targetK - kH) > 0.0005f ||
+            abs(springVelK) > 0.0005f ||
+            abs(velKW) > 0.0005f ||
+            abs(velKH) > 0.0005f
+
+        if (activeAnim) {
+            // Width blooms first on open; height tucks in first on close
+            val stiffW = if (expanded) 310f else 285f
+            val dampW  = if (expanded) 22.0f else 25.5f
+            val stiffH = if (expanded) 245f else 345f
+            val dampH  = if (expanded) 19.8f else 27.5f
+            val stiffK = if (expanded) 275f else 315f
+            val dampK  = if (expanded) 21.0f else 26.5f
+
+            for (step in 0 until subSteps) {
+                val aW = (targetK - kW) * stiffW - velKW * dampW
+                velKW += aW * subDt
+                kW = (kW + velKW * subDt).coerceIn(0f, 1.055f)
+
+                val aH = (targetK - kH) * stiffH - velKH * dampH
+                velKH += aH * subDt
+                kH = (kH + velKH * subDt).coerceIn(0f, 1.055f)
+
+                val aK = (targetK - k) * stiffK - springVelK * dampK
+                springVelK += aK * subDt
+                k = (k + springVelK * subDt).coerceIn(0f, 1.055f)
+            }
+
+            if (abs(targetK - kW) < 0.0015f && abs(velKW) < 0.004f &&
+                abs(targetK - kH) < 0.0015f && abs(velKH) < 0.004f) {
+                k = targetK
+                kW = targetK
+                kH = targetK
+                springVelK = 0f
+                velKW = 0f
+                velKH = 0f
+            }
+
+            val nowBig = expanded || kW > 0.004f || kH > 0.004f || particles.isNotEmpty()
+            if (nowBig != wasExpandedLayout) {
+                wasExpandedLayout = nowBig
+                requestLayout()
+            }
+            postInvalidateOnAnimation()
+        } else {
+            k = targetK
+            kW = targetK
+            kH = targetK
+            springVelK = 0f
+            velKW = 0f
+            velKH = 0f
+            val nowBig = expanded || particles.isNotEmpty()
+            if (nowBig != wasExpandedLayout) {
+                wasExpandedLayout = nowBig
+                requestLayout()
+            }
+        }
+
+        // Smooth touch press & jelly squash-and-stretch recovery
+        val jellyDecay = (1f - kotlin.math.exp(-24f * frameDt)).coerceIn(0.06f, 0.55f)
+        if (abs(press) > 0.001f || abs(jellyX) > 0.001f || abs(jellyY) > 0.001f) {
+            if (!scrubbingTrack && swipeDownX < 0f) {
+                press += (0f - press) * jellyDecay
+            }
+            jellyX += (0f - jellyX) * jellyDecay
+            jellyY += (0f - jellyY) * jellyDecay
+            postInvalidateOnAnimation()
+        }
+
+        // Damped spring for horizontal carousel card swipes
+        if (abs(carouselAnimX) > 0.25f || abs(carouselVelX) > 0.5f) {
+            val aCar = (0f - carouselAnimX) * 290f - carouselVelX * 23f
+            carouselVelX += aCar * frameDt
+            carouselAnimX += carouselVelX * frameDt
+            if (abs(carouselAnimX) < 0.35f && abs(carouselVelX) < 1.5f) {
+                carouselAnimX = 0f
+                carouselVelX = 0f
+            }
+            postInvalidateOnAnimation()
+        }
+
         val sh = cfg.shape; val w = bodyW(); val h = bodyH()
         if (w <= 0f || h <= 0f) return
         val kc = k.coerceIn(0f, 1f)
@@ -2419,45 +2522,6 @@ class IslandView(ctx: Context) : View(ctx) {
         val dt = if (lastFrameMs == 0L || rawDtMs > 64L) 0.008f else (rawDtMs / 1000f).coerceIn(0.001f, 0.033f)
         lastFrameMs = nowMs
         val t = (nowMs % 3_600_000L) / 1000f
-        // Smooth 120Hz damped harmonic spring physics (expand/collapse + jelly overshoot)
-        val targetK = if (expanded) 1f else 0f
-        val dispK = targetK - k
-        if (abs(dispK) > 0.0008f || abs(springVelK) > 0.0008f) {
-            val stiffness = if (expanded) 265f else 330f
-            val damping = if (expanded) 21.0f else 27.0f
-            val accel = dispK * stiffness - springVelK * damping
-            springVelK += accel * dt
-            k = (k + springVelK * dt).coerceIn(0f, 1.045f)
-            if (abs(targetK - k) <= 0.002f && abs(springVelK) <= 0.005f) {
-                k = targetK
-                springVelK = 0f
-            }
-            val nowBig = expanded || k > 0.005f || particles.isNotEmpty()
-            if (nowBig != wasExpandedLayout) {
-                wasExpandedLayout = nowBig
-                requestLayout()
-            }
-            postInvalidateOnAnimation()
-        } else {
-            k = targetK
-            springVelK = 0f
-            val nowBig = expanded || particles.isNotEmpty()
-            if (nowBig != wasExpandedLayout) {
-                wasExpandedLayout = nowBig
-                requestLayout()
-            }
-        }
-
-        // Smooth touch press & jelly spring recovery
-        val jellyDecay = (1f - kotlin.math.exp(-26f * dt)).coerceIn(0.08f, 0.65f)
-        if (abs(press) > 0.002f || abs(jellyX) > 0.002f || abs(jellyY) > 0.002f) {
-            if (!scrubbingTrack && swipeDownX < 0f) {
-                press += (0f - press) * jellyDecay
-            }
-            jellyX += (0f - jellyX) * jellyDecay
-            jellyY += (0f - jellyY) * jellyDecay
-            postInvalidateOnAnimation()
-        }
 
 
         // OLED burn-in micro-shift
