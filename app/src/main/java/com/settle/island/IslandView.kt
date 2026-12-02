@@ -6085,7 +6085,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val rCy = (stripT + stripB) * 0.5f
             val rRad = dp(9f)
             val prog = when {
-                timerMode != 0 -> getTimerProgress()
+                this@IslandView.timerMode != 0 -> getTimerProgress()
                 localStopwatchRunning || localStopwatchAccumMs > 0L -> ((localStopwatchMs() % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
                 else -> 0.72f
             }
@@ -6098,13 +6098,13 @@ class IslandView(ctx: Context) : View(ctx) {
             p.style = Paint.Style.FILL
 
             val timeStr = when {
-                timerMode != 0 -> formatTimerText()
+                this@IslandView.timerMode != 0 -> formatTimerText()
                 hasActiveTimer -> timerDisplay()
                 else -> fmt(localStopwatchMs())
             }
             val labelStr = when {
-                timerMode == 1 -> "TIMER"
-                timerMode == 2 -> "STOPWATCH"
+                this@IslandView.timerMode == 1 -> "TIMER"
+                this@IslandView.timerMode == 2 -> "STOPWATCH"
                 hasActiveTimer -> timerLabel.uppercase()
                 else -> "FOCUS"
             }
@@ -6125,7 +6125,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val pauseCx = w - dp(66f)
             val closeCx = w - dp(32f)
             val isRun = when {
-                timerMode != 0 -> timerRunning
+                this@IslandView.timerMode != 0 -> timerRunning
                 hasActiveTimer -> true
                 else -> localStopwatchRunning
             }
