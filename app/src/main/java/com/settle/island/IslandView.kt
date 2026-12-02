@@ -1395,7 +1395,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     val finalFrac = scrubFrac
                     resetTouchState()
                     if (finalFrac >= 0f) {
-                        SettleIslandService.instance?.seekToFraction(finalFrac)
+                        SettleIslandService.seekFraction(context, finalFrac)
                     }
                     invalidate()
                     return true
@@ -1582,7 +1582,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 // Zone 2: Middle Seekbar Strip (seekTop..ctrlTop)
                 if (ev.y < ctrlTop && hasMediaTrack) {
                     if (localX in dp(16f)..(bw - dp(16f))) {
-                        SettleIslandService.instance?.seekToFraction(fracAt(ev.x))
+                        SettleIslandService.seekFraction(context, fracAt(ev.x))
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                     }
                     invalidate()
@@ -1606,13 +1606,13 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 if (hasMediaTrack) {
                     when {
-                        localX < bw * 0.36f -> SettleIslandService.instance?.mediaPrev()
+                        localX < bw * 0.36f -> SettleIslandService.skipPrev(context)
                         localX <= bw * 0.64f -> {
                             playing = !playing
                             optimisticUntil = now + 900L
-                            SettleIslandService.instance?.mediaPlayPause()
+                            SettleIslandService.togglePlayPause(context)
                         }
-                        else -> SettleIslandService.instance?.mediaNext()
+                        else -> SettleIslandService.skipNext(context)
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                 } else {

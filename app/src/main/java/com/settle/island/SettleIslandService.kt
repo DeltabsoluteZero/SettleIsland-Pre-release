@@ -59,6 +59,99 @@ class SettleIslandService : NotificationListenerService() {
     companion object {
         @Volatile var isOverlayActive: Boolean = false
         @Volatile var instance: SettleIslandService? = null
+
+        fun sendMediaKey(ctx: android.content.Context, keyCode: Int) {
+            try {
+                val am = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+                val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+                val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+                am.dispatchMediaKeyEvent(down)
+                am.dispatchMediaKeyEvent(up)
+            } catch (_: Throwable) {}
+        }
+
+        fun togglePlayPause(ctx: android.content.Context) {
+            instance?.let {
+                it.mediaPlayPause()
+                return
+            }
+            var handled = false
+            try {
+                val msm = ctx.getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+                val cn = ComponentName(ctx, SettleIslandService::class.java)
+                val sessions = msm?.getActiveSessions(cn).orEmpty()
+                val playingCtrl = sessions.firstOrNull {
+                    it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING ||
+                        it.playbackState?.state == android.media.session.PlaybackState.STATE_BUFFERING
+                }
+                if (playingCtrl != null) {
+                    playingCtrl.transportControls.pause()
+                    handled = true
+                } else {
+                    val target = sessions.firstOrNull {
+                        !it.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty()
+                    } ?: sessions.firstOrNull()
+                    if (target != null) {
+                        target.transportControls.play()
+                        handled = true
+                    }
+                }
+            } catch (_: Throwable) {}
+            if (!handled) {
+                sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            }
+        }
+
+        fun skipPrev(ctx: android.content.Context) {
+            instance?.let {
+                it.mediaPrev()
+                return
+            }
+            var handled = false
+            try {
+                val msm = ctx.getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+                val sessions = msm?.getActiveSessions(ComponentName(ctx, SettleIslandService::class.java)).orEmpty()
+                val ctrl = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: sessions.firstOrNull()
+                if (ctrl != null) {
+                    ctrl.transportControls.skipToPrevious()
+                    handled = true
+                }
+            } catch (_: Throwable) {}
+            if (!handled) sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        }
+
+        fun skipNext(ctx: android.content.Context) {
+            instance?.let {
+                it.mediaNext()
+                return
+            }
+            var handled = false
+            try {
+                val msm = ctx.getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+                val sessions = msm?.getActiveSessions(ComponentName(ctx, SettleIslandService::class.java)).orEmpty()
+                val ctrl = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: sessions.firstOrNull()
+                if (ctrl != null) {
+                    ctrl.transportControls.skipToNext()
+                    handled = true
+                }
+            } catch (_: Throwable) {}
+            if (!handled) sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+        }
+
+        fun seekFraction(ctx: android.content.Context, frac: Float) {
+            instance?.let {
+                it.seekToFraction(frac)
+                return
+            }
+            try {
+                val msm = ctx.getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+                val sessions = msm?.getActiveSessions(ComponentName(ctx, SettleIslandService::class.java)).orEmpty()
+                val ctrl = sessions.firstOrNull { it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING } ?: sessions.firstOrNull() ?: return
+                val dur = ctrl.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+                if (dur > 0L) ctrl.transportControls.seekTo((dur * frac.coerceIn(0f, 1f)).toLong())
+            } catch (_: Throwable) {}
+        }
+
     }
 
     private data class NotifActionItem(
@@ -551,6 +644,8 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     private fun start() {
+        instance = this
+        try { requestRebind(ComponentName(this, SettleIslandService::class.java)) } catch (_: Throwable) {}
         if (island != null || !Settings.canDrawOverlays(this)) return
         wm = getSystemService(WindowManager::class.java)
         msm = getSystemService(MediaSessionManager::class.java)
@@ -850,13 +945,23 @@ class SettleIslandService : NotificationListenerService() {
 
 
     private fun resolveActiveController(): android.media.session.MediaController? {
-        ctl?.let { return it }
-        val picked = try { validSessions().firstOrNull() } catch (_: Throwable) { null }
-        if (picked != null) {
-            ctl = picked
-            return picked
+        val sessions = try { validSessions() } catch (_: Throwable) { emptyList() }
+        val activelyPlaying = sessions.firstOrNull {
+            it.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                it.playbackState?.state == PlaybackState.STATE_BUFFERING
         }
-        return LiveActivityHub.refreshMediaSessions(this)
+        if (activelyPlaying != null) {
+            ctl = activelyPlaying
+            return activelyPlaying
+        }
+        ctl?.let { current ->
+            if (sessions.isEmpty() || sessions.any { it.sessionToken == current.sessionToken }) {
+                return current
+            }
+        }
+        val fallback = sessions.firstOrNull() ?: LiveActivityHub.refreshMediaSessions(this)
+        if (fallback != null) ctl = fallback
+        return fallback
     }
 
     fun mediaPrev() {
@@ -874,18 +979,17 @@ class SettleIslandService : NotificationListenerService() {
         if (ctrl != null) {
             try {
                 val st = ctrl.playbackState?.state
-                val isPlayingNow = st == android.media.session.PlaybackState.STATE_PLAYING ||
-                    st == android.media.session.PlaybackState.STATE_BUFFERING
+                val isPlayingNow = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
                 if (isPlayingNow) {
                     ctrl.transportControls.pause()
                 } else {
                     ctrl.transportControls.play()
                 }
             } catch (_: Throwable) {
-                dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                sendMediaKey(this, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             }
         } else {
-            dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            sendMediaKey(this, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
         refresh()
     }
