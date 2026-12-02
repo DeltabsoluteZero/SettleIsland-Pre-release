@@ -1972,6 +1972,20 @@ class IslandView(ctx: Context) : View(ctx) {
                         return true
                     }
 
+                    // B2. LiveActivityHub Card 1-tap direct app launch
+                    val activeHubCard = LiveActivityHub.getCardAtPillPage(playing || demo, activePillPage)
+                    if (activeHubCard != null && abs(dx) < dp(16f) && abs(dy) < dp(16f)) {
+                        carouselAnimX = 0f
+                        carouselDragX = 0f
+                        dismissDragY = 0f
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        if (LiveActivityHub.launchCard(context, activeHubCard)) {
+                            activePillPage = 0
+                            invalidate()
+                            return true
+                        }
+                    }
+
                     // C. Tap anywhere on compact pill (including '....' dots) expands smoothly
                     carouselAnimX = carouselDragX
                     carouselDragX = 0f
@@ -5684,6 +5698,50 @@ class IslandView(ctx: Context) : View(ctx) {
             updateAndDrawParticles(c, dt)
             c.restore()
             if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
+            return
+        }
+
+        // ---- LIVE ACTIVITY HUB CAROUSEL CARD (1-tap direct launch in compact mode) ----------
+        val hubCard = if (kc < 0.35f) LiveActivityHub.getCardAtPillPage(playing || demo, activePillPage) else null
+        if (hubCard != null) {
+            val cardCol = try { Color.parseColor(hubCard.accentHex) } catch (_: Throwable) { acc }
+            val slideX = carouselDragX + carouselAnimX
+            c.save()
+            c.translate(slideX, dismissDragY + dismissAnimY)
+            applyTextShadow(true)
+
+            val badgeTxt = if (hubCard.targetTimeMs > 0L) LiveActivityHub.formatLiveTime(hubCard) else hubCard.badge
+            var rightReserve = dp(14f)
+            if (badgeTxt.isNotEmpty()) {
+                p.typeface = boldTypeface; p.textSize = dp(10.5f)
+                val bwChip = p.measureText(badgeTxt) + dp(12f)
+                val bxChip = w - dp(12f) - bwChip
+                val byChip = (h - dp(18f)) / 2f
+                p.style = Paint.Style.FILL
+                p.color = Color.argb(68, Color.red(cardCol), Color.green(cardCol), Color.blue(cardCol))
+                c.drawRoundRect(bxChip, byChip, bxChip + bwChip, byChip + dp(18f), dp(9f), dp(9f), p)
+                p.color = cardCol; p.textAlign = Paint.Align.CENTER
+                drawShadowedText(c, badgeTxt, bxChip + bwChip / 2f, h / 2f + dp(3.6f), p)
+                p.textAlign = Paint.Align.LEFT
+                rightReserve = bwChip + dp(18f)
+            }
+
+            p.style = Paint.Style.FILL
+            p.color = cardCol
+            c.drawCircle(dp(15f), h / 2f, dp(3.5f), p)
+
+            p.typeface = boldTypeface; p.textSize = dp(11.8f); p.color = Color.WHITE
+            val lineTxt = if (hubCard.subtitle.isNotEmpty() && hubCard.subtitle != hubCard.title) {
+                "${hubCard.title} • ${hubCard.subtitle}"
+            } else {
+                hubCard.title
+            }
+            drawShadowedText(c, fitText(lineTxt, max(0f, w - dp(24f) - rightReserve)), dp(23f), h / 2f + dp(4f), p)
+
+            applyTextShadow(false)
+            c.restore()
+            c.restore(); c.restore()
+            if (hubCard.targetTimeMs > 0L || cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 

@@ -1,7 +1,10 @@
 package com.settle.island
 
 import android.app.KeyguardManager
+import android.app.ActivityOptions
 import android.app.Notification
+import android.app.PendingIntent
+import android.provider.Settings
 import android.app.usage.UsageStatsManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -42,7 +45,9 @@ object LiveActivityHub {
         val accentHex: String,
         val targetTimeMs: Long = 0L,
         val isCountdown: Boolean = false,
-        val pkg: String = ""
+        val pkg: String = "",
+        val contentIntent: PendingIntent? = null,
+        val sbnKey: String? = null
     )
 
     @Volatile var notificationItem: LiveItem? = null
@@ -137,6 +142,81 @@ object LiveActivityHub {
         SettleIslandService.instance?.refresh()
     }
 
+    fun getCardAtPillPage(hasMediaPlaying: Boolean, activePillPage: Int): LiveItem? {
+        val cards = getSwipeableCards()
+        if (cards.isEmpty()) return null
+        return if (hasMediaPlaying) {
+            if (activePillPage <= 0) null else cards[(activePillPage - 1) % cards.size]
+        } else {
+            cards[activePillPage.coerceAtLeast(0) % cards.size]
+        }
+    }
+
+    fun launchCard(ctx: Context, item: LiveItem?): Boolean {
+        if (item == null) return false
+        var launched = false
+
+        val pi = item.contentIntent
+        if (pi != null) {
+            try {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    val opts = ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                        )
+                    pi.send(ctx, 0, null, null, null, null, opts.toBundle())
+                } else {
+                    pi.send()
+                }
+                launched = true
+            } catch (_: Throwable) {}
+        }
+
+        if (!launched && item.pkg.isNotBlank()) {
+            try {
+                val launchIntent = ctx.packageManager.getLaunchIntentForPackage(item.pkg)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                if (launchIntent != null) {
+                    ctx.startActivity(launchIntent)
+                    launched = true
+                }
+            } catch (_: Throwable) {}
+        }
+
+        if (!launched && item.kind == ActivityKind.SYSTEM_ALERT) {
+            try {
+                val settingsIntent = when {
+                    item.badge.startsWith("BT") || item.badge == "CONNECTED" || item.badge == "RADAR" ->
+                        Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                    item.title.contains("Battery", ignoreCase = true) || item.title.contains("Charging", ignoreCase = true) ->
+                        Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+                    else -> null
+                }?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                if (settingsIntent != null) {
+                    ctx.startActivity(settingsIntent)
+                    launched = true
+                }
+            } catch (_: Throwable) {}
+        }
+
+        if (item.kind == ActivityKind.NOTIFICATION) {
+            item.sbnKey?.let { key ->
+                SettleIslandService.instance?.cancelNotificationByKey(key)
+            }
+            notificationItem = null
+            notificationUntilMs = 0L
+            SettleIslandService.instance?.refresh()
+        } else if (item.kind == ActivityKind.SYSTEM_ALERT) {
+            systemAlertItem = null
+            systemAlertUntilMs = 0L
+            NearbyDeviceScanner.dismissBanner()
+            SettleIslandService.instance?.refresh()
+        }
+
+        return launched
+    }
+
     fun getPrimaryLiveActivity(): LiveItem? {
         val now = SystemClock.uptimeMillis()
         if (systemAlertItem != null && now < systemAlertUntilMs) {
@@ -200,7 +280,9 @@ object LiveActivityHub {
                 accentHex = "#FBBF24",
                 targetTimeMs = targetMs,
                 isCountdown = isCountdown,
-                pkg = pkg
+                pkg = pkg,
+                contentIntent = n.contentIntent,
+                sbnKey = sbn.key
             )
             SettleIslandService.instance?.refresh()
             return
@@ -223,7 +305,9 @@ object LiveActivityHub {
                 subtitle = navSub,
                 badge = "NAV",
                 accentHex = "#34D399",
-                pkg = pkg
+                pkg = pkg,
+                contentIntent = n.contentIntent,
+                sbnKey = sbn.key
             )
             SettleIslandService.instance?.refresh()
             return
@@ -243,7 +327,9 @@ object LiveActivityHub {
                 accentHex = "#34D399",
                 targetTimeMs = startMs,
                 isCountdown = false,
-                pkg = pkg
+                pkg = pkg,
+                contentIntent = n.contentIntent,
+                sbnKey = sbn.key
             )
             SettleIslandService.instance?.refresh()
         }
@@ -263,7 +349,9 @@ object LiveActivityHub {
                 subtitle = text.ifEmpty { sub.ifEmpty { appName } },
                 badge = appName.take(10).uppercase(),
                 accentHex = "#C084FC",
-                pkg = pkg
+                pkg = pkg,
+                contentIntent = n.contentIntent,
+                sbnKey = sbn.key
             )
             notificationUntilMs = SystemClock.uptimeMillis() + 12_000L
             SettleIslandService.instance?.refresh()

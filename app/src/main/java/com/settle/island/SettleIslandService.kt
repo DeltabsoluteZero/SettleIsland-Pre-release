@@ -1217,6 +1217,12 @@ class SettleIslandService : NotificationListenerService() {
     }
 
 
+    fun cancelNotificationByKey(key: String) {
+        try {
+            cancelNotification(key)
+        } catch (_: Throwable) {}
+    }
+
     fun triggerNotifAction(index: Int) {
         try {
             val item = lastNotifActions.getOrNull(index) ?: return
