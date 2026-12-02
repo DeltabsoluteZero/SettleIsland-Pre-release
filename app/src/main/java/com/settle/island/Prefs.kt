@@ -10,7 +10,7 @@ object Prefs {
     val PRESETS = listOf(
         "oled" to "Minimal OLED",
         "neon" to "Cyber Neon",
-        "album" to "Album Ambient",
+        "album" to "Album Poster",
         "glass" to "Liquid Frosted",
         "rgb" to "Pixel RGB"
     )

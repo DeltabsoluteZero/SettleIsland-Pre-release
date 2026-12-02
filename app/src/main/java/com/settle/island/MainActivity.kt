@@ -456,7 +456,7 @@ class MainActivity : AppCompatActivity() {
             listOf(
                 "Minimal OLED" to "oled",
                 "Liquid Frosted" to "frosted",
-                "Album Ambient" to "ambient",
+                "Album Poster" to "ambient",
                 "Pixel RGB" to "rgb"
             ),
             ""

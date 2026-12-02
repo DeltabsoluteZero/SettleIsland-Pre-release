@@ -2456,6 +2456,100 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
 
+
+    private val posterMatrix = android.graphics.Matrix()
+    private val posterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    private fun drawFullAlbumPosterBg(
+        c: Canvas,
+        w: Float,
+        h: Float,
+        rad: Float,
+        dim: Float,
+        acc: Int,
+        acc2: Int,
+        kc: Float
+    ) {
+        // 1. Rich album-accent ambient base (shown while art loads or in Demo/Preview)
+        p.style = Paint.Style.FILL
+        p.color = Color.BLACK
+        c.drawPath(clip, p)
+
+        p.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(
+                Color.argb((195 * dim).toInt().coerceIn(40, 220), Color.red(acc), Color.green(acc), Color.blue(acc)),
+                Color.argb((165 * dim).toInt().coerceIn(35, 200), Color.red(acc2), Color.green(acc2), Color.blue(acc2)),
+                Color.argb(225, 10, 12, 18)
+            ),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawPath(clip, p)
+        p.shader = null
+
+        val curBmp = art
+        val oldBmp = prevArt
+
+        c.save()
+        c.clipPath(clip)
+
+        fun drawCoverBitmap(bmp: Bitmap, alphaVal: Int) {
+            if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0 || alphaVal <= 0) return
+            val scale = max(w / bmp.width.toFloat(), h / bmp.height.toFloat())
+            val dx = (w - bmp.width * scale) * 0.5f
+            val dy = (h - bmp.height * scale) * 0.5f
+            posterMatrix.reset()
+            posterMatrix.postScale(scale, scale)
+            posterMatrix.postTranslate(dx, dy)
+            posterPaint.alpha = alphaVal.coerceIn(0, 255)
+            c.drawBitmap(bmp, posterMatrix, posterPaint)
+        }
+
+        // 2. Smooth 120Hz crossfade between previous and current album cover
+        if (oldBmp != null && artT < 0.999f) {
+            drawCoverBitmap(oldBmp, 255)
+            if (curBmp != null) {
+                drawCoverBitmap(curBmp, (artT.coerceIn(0f, 1f) * 255f).toInt())
+            }
+        } else if (curBmp != null) {
+            drawCoverBitmap(curBmp, 255)
+        }
+
+        // 3. Cinematic legibility scrim: preserves vivid poster art while keeping text & controls crisp
+        val topScrimA = lerp(112f, 68f, kc).toInt().coerceIn(48, 150)
+        val midScrimA = lerp(124f, 108f, kc).toInt().coerceIn(72, 165)
+        val botScrimA = lerp(132f, 186f, kc).toInt().coerceIn(96, 210)
+        p.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.argb(topScrimA, 6, 8, 14),
+                Color.argb(midScrimA, 8, 10, 16),
+                Color.argb(botScrimA, 4, 6, 10)
+            ),
+            floatArrayOf(0f, 0.46f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, w, h, p)
+        p.shader = null
+
+        // Apply night/lock dim factor cleanly over the poster
+        if (dim < 0.99f) {
+            p.color = Color.argb(((1f - dim) * 190f).toInt().coerceIn(0, 210), 0, 0, 0)
+            c.drawRect(0f, 0f, w, h, p)
+        }
+
+        c.restore()
+
+        // 4. Subtle glossy poster edge rim
+        body(edge, dp(0.6f), dp(0.6f), w - dp(0.6f), h - dp(0.6f), rad)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(1.0f)
+        p.color = Color.argb(76, 255, 255, 255)
+        c.drawPath(edge, p)
+        p.style = Paint.Style.FILL
+    }
+
     override fun onDraw(c: Canvas) {
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
         val nowNano = System.nanoTime()
@@ -2742,6 +2836,9 @@ class IslandView(ctx: Context) : View(ctx) {
                 )
                 c.drawPath(clip, p)
                 p.shader = null
+            }
+            "art", "poster", "album" -> {
+                drawFullAlbumPosterBg(c, w, h, rad, dim, acc, acc2, kc)
             }
             else -> {
                 p.color = if (cfg.bg == "glass" || cfg.bg == "frosted") Color.TRANSPARENT else Color.BLACK
