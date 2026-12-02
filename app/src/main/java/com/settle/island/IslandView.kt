@@ -1511,6 +1511,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var velNotifSpring = 0f
     private var prevNotifActive = false
     private var dismissVelY = 0f
+                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
     private var lastPreviewPref = false
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
@@ -1699,6 +1700,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         if (notifActive) {
                             dismissAnimY = -dp(6f)
                             dismissVelY = -620f
+                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
                             carouselDragX = 0f
                             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             postInvalidateOnAnimation()
@@ -1710,6 +1712,7 @@ class IslandView(ctx: Context) : View(ctx) {
                             pendingDismissCard = cards[idx % cards.size]
                             dismissAnimY = -dp(6f)
                             dismissVelY = -620f
+                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
                             carouselDragX = 0f
                             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             postInvalidateOnAnimation()
@@ -1806,6 +1809,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     if (notifActive) {
                         dismissAnimY = -dp(8f)
                         dismissVelY = -780f
+                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         postInvalidateOnAnimation()
                         return true
@@ -1834,7 +1838,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         when {
                             localX < third -> addTimerMinute()
                             localX < third * 2f -> toggleTimerPause()
-                            else -> resetTimer()
+                            else -> { triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, Color.rgb(251, 146, 60)); resetTimer() }
                         }
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
@@ -3046,6 +3050,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             cm?.setPrimaryClip(android.content.ClipData.newPlainText("OTP Code", code))
             otpCopiedUntilMs = SystemClock.elapsedRealtime() + 1_150L
+            triggerPoofBurst(width * 0.5f, height * 0.35f, Color.rgb(52, 211, 153))
             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
             postInvalidateOnAnimation()
         } catch (_: Throwable) {}
@@ -3483,6 +3488,206 @@ class IslandView(ctx: Context) : View(ctx) {
         return active
     }
 
+
+    private class PoofParticle(
+        var x: Float,
+        var y: Float,
+        var vx: Float,
+        var vy: Float,
+        var size: Float,
+        var alpha: Float,
+        var life: Float,
+        var maxLife: Float,
+        var color: Int
+    )
+
+    private val poofParticles = java.util.ArrayList<PoofParticle>(32)
+    private var posterLastArtRef: Bitmap? = null
+    private var posterFadeArt: Bitmap? = null
+    private var posterFadeStartMs: Long = 0L
+
+    fun triggerPoofBurst(cx: Float = width * 0.5f, cy: Float = height * 0.5f, baseColor: Int = Color.rgb(145, 228, 255)) {
+        val count = 24
+        val startX = if (cx > 1f) cx else dp(120f)
+        val startY = if (cy > 1f) cy else dp(22f)
+        for (i in 0 until count) {
+            val angle = (i.toFloat() / count.toFloat()) * (Math.PI * 2.0) + ((i % 3) - 1) * 0.14
+            val speed = dp(52f + (i % 5) * 26f)
+            val vx = (kotlin.math.cos(angle) * speed).toFloat()
+            val vy = (kotlin.math.sin(angle) * speed).toFloat() - dp(18f)
+            val col = when (i % 4) {
+                0 -> Color.WHITE
+                1 -> baseColor
+                2 -> Color.rgb(165, 232, 255)
+                else -> Color.rgb(218, 192, 255)
+            }
+            poofParticles.add(
+                PoofParticle(
+                    x = startX + (kotlin.math.cos(angle) * dp(6f)).toFloat(),
+                    y = startY + (kotlin.math.sin(angle) * dp(4f)).toFloat(),
+                    vx = vx,
+                    vy = vy,
+                    size = dp(2.2f + (i % 3) * 1.15f),
+                    alpha = 1f,
+                    life = 0f,
+                    maxLife = 0.42f + (i % 4) * 0.06f,
+                    color = col
+                )
+            )
+        }
+        postInvalidateOnAnimation()
+    }
+
+    private fun updateAndDrawPoofParticles(c: Canvas, dt: Float) {
+        if (poofParticles.isEmpty()) return
+        val stepDt = dt.coerceIn(0.001f, 0.05f)
+        val prevStyle = p.style
+        p.style = Paint.Style.FILL
+        var i = poofParticles.size - 1
+        while (i >= 0) {
+            val pt = poofParticles[i]
+            pt.life += stepDt
+            if (pt.life >= pt.maxLife) {
+                poofParticles.removeAt(i)
+                i--
+                continue
+            }
+            val prog = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+            // Air drag + gentle upward float
+            pt.vx *= (1f - 3.6f * stepDt).coerceAtLeast(0.75f)
+            pt.vy = pt.vy * (1f - 3.2f * stepDt).coerceAtLeast(0.75f) - dp(24f) * stepDt
+            pt.x += pt.vx * stepDt
+            pt.y += pt.vy * stepDt
+
+            val fade = (1f - prog) * (1f - prog)
+            val curR = pt.size * (1f - prog * 0.55f)
+            // Soft outer halo
+            p.color = Color.argb((75f * fade).toInt(), Color.red(pt.color), Color.green(pt.color), Color.blue(pt.color))
+            c.drawCircle(pt.x, pt.y, curR * 2.1f, p)
+            // Bright core spark
+            p.color = Color.argb((245f * fade).toInt(), Color.red(pt.color), Color.green(pt.color), Color.blue(pt.color))
+            c.drawCircle(pt.x, pt.y, curR, p)
+            i--
+        }
+        p.style = prevStyle
+        if (poofParticles.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    private fun drawAnimatedPosterCover(c: Canvas, w: Float, h: Float, rad: Float, acc: Int, acc2: Int, kc: Float) {
+        val curArt = art
+        if (curArt !== posterLastArtRef) {
+            if (posterLastArtRef != null && posterLastArtRef?.isRecycled == false) {
+                posterFadeArt = posterLastArtRef
+                posterFadeStartMs = SystemClock.elapsedRealtime()
+            }
+            posterLastArtRef = curArt
+        }
+
+        c.save()
+        c.clipPath(clip)
+
+        // Deep rich fallback gradient when no track artwork is loaded
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(
+                Color.rgb(
+                    (Color.red(acc) * 0.42f).toInt().coerceIn(14, 120),
+                    (Color.green(acc) * 0.42f).toInt().coerceIn(18, 120),
+                    (Color.blue(acc) * 0.48f).toInt().coerceIn(26, 140)
+                ),
+                Color.rgb(12, 16, 26),
+                Color.rgb(
+                    (Color.red(acc2) * 0.36f).toInt().coerceIn(12, 110),
+                    (Color.green(acc2) * 0.36f).toInt().coerceIn(14, 110),
+                    (Color.blue(acc2) * 0.42f).toInt().coerceIn(20, 130)
+                )
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, w, h, p)
+        p.shader = null
+
+        val now = SystemClock.elapsedRealtime()
+        // Smooth Ken Burns slow zoom + gentle drift while music plays
+        val tSec = (now % 24_000L) / 1000f
+        val breathe = if (playing || demo) (0.5f - 0.5f * kotlin.math.cos((tSec / 12f) * Math.PI).toFloat()) else 0f
+        val zoom = 1.04f + breathe * 0.08f
+        val panX = if (playing || demo) kotlin.math.sin((tSec / 12f) * Math.PI).toFloat() * dp(5f) else 0f
+
+        fun drawScaledBitmap(bmp: Bitmap?, alphaInt: Int, extraScale: Float) {
+            if (bmp == null || bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return
+            val bw = bmp.width.toFloat()
+            val bh = bmp.height.toFloat()
+            val baseScale = max(w / bw, h / bh) * extraScale
+            val dw = bw * baseScale
+            val dh = bh * baseScale
+            val dx = (w - dw) * 0.5f + panX
+            val dy = (h - dh) * 0.5f
+            val m = android.graphics.Matrix()
+            m.setScale(baseScale, baseScale)
+            m.postTranslate(dx, dy)
+            p.isFilterBitmap = true
+            p.alpha = alphaInt.coerceIn(0, 255)
+            c.drawBitmap(bmp, m, p)
+            p.alpha = 255
+        }
+
+        // Crossfade previous track cover -> current track cover over 360ms
+        val fadeElapsed = now - posterFadeStartMs
+        val fadeFrac = if (posterFadeArt != null && fadeElapsed in 0L..360L) {
+            (fadeElapsed / 360f).coerceIn(0f, 1f)
+        } else {
+            posterFadeArt = null
+            1f
+        }
+
+        if (fadeFrac < 1f) {
+            drawScaledBitmap(posterFadeArt, ((1f - fadeFrac) * 255f).toInt(), zoom + 0.03f)
+            postInvalidateOnAnimation()
+        }
+        drawScaledBitmap(curArt, (fadeFrac * 255f).toInt(), zoom)
+
+        // Cinematic dual-layer readability scrim (keeps white titles & seekbar crisp over bright album covers)
+        val topScrimA = if (kc > 0.45f) 115 else 92
+        val botScrimA = if (kc > 0.45f) 195 else 135
+        p.shader = LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.argb(topScrimA, 8, 10, 16),
+                Color.argb(68, 8, 10, 16),
+                Color.argb(botScrimA, 6, 8, 14)
+            ),
+            floatArrayOf(0f, 0.44f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, w, h, p)
+        p.shader = null
+
+        // Subtle top glossy highlight & prismatic edge rim around poster cover
+        p.shader = LinearGradient(
+            0f, 0f, 0f, min(h * 0.35f, dp(14f)),
+            intArrayOf(Color.argb(72, 255, 255, 255), Color.TRANSPARENT),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, w, min(h * 0.35f, dp(14f)), p)
+        p.shader = null
+
+        c.restore()
+
+        // Crisp luminous rim
+        body(edge, dp(0.65f), dp(0.65f), w - dp(0.65f), h - dp(0.65f), rad)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(1.15f)
+        p.color = Color.argb(125, 255, 255, 255)
+        c.drawPath(edge, p)
+        p.style = Paint.Style.FILL
+
+        if (playing || demo) postInvalidateOnAnimation()
+    }
+
     override fun onDraw(c: Canvas) {
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
         var wave2DrawnThisFrame = false
@@ -3599,6 +3804,7 @@ class IslandView(ctx: Context) : View(ctx) {
             velNotifSpring = 3.2f
             dismissAnimY = 0f
             dismissVelY = 0f
+                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
         }
         prevNotifActive = notifActive
         if (abs(1f - notifSpring) > 0.001f || abs(velNotifSpring) > 0.002f) {
@@ -3619,6 +3825,7 @@ class IslandView(ctx: Context) : View(ctx) {
             if (abs(dismissAnimY) > max(bodyH() * 0.72f, dp(34f))) {
                 dismissAnimY = 0f
                 dismissVelY = 0f
+                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
                 if (notifActive) {
                     dismissNotification()
                 } else {
@@ -3749,7 +3956,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.shader = null
             }
             "art", "poster", "album" -> {
-                drawFullAlbumPosterBg(c, w, h, rad, dim, acc, acc2, kc)
+                drawAnimatedPosterCover(c, w, h, rad, acc, acc2, kc)
             }
             else -> {
                 p.color = if (cfg.bg == "glass" || cfg.bg == "frosted") Color.TRANSPARENT else Color.BLACK
@@ -4342,6 +4549,7 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave3GameModeHud(c, w, h, kc)
             drawWave3HardwarePopIn(c, w, h, kc)
         }
+        updateAndDrawPoofParticles(c, frameDt)
         c.restore()
         }
 
@@ -4482,6 +4690,7 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave3GameModeHud(c, w, h, kc)
             drawWave3HardwarePopIn(c, w, h, kc)
         }
+        updateAndDrawPoofParticles(c, frameDt)
         c.restore()
             }
         }
@@ -4715,6 +4924,7 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave3GameModeHud(c, w, h, kc)
             drawWave3HardwarePopIn(c, w, h, kc)
         }
+        updateAndDrawPoofParticles(c, frameDt)
         c.restore()
         }
 
