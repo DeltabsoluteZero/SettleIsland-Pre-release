@@ -63,6 +63,153 @@ class IslandView(ctx: Context) : View(ctx) {
 
     companion object {
 
+        @Volatile var activeOtpCode: String = ""
+        @Volatile var activeOtpSource: String = ""
+        @Volatile var activeOtpStartMs: Long = 0L
+        @Volatile var activeOtpExpiresMs: Long = 0L
+        @Volatile var otpCopiedUntilMs: Long = 0L
+
+        @Volatile var timerMode: Int = 0
+        @Volatile var timerRunning: Boolean = false
+        @Volatile var timerTotalMs: Long = 300_000L
+        @Volatile var timerRemainingMs: Long = 300_000L
+        @Volatile var timerEndElapsedMs: Long = 0L
+        @Volatile var swAccumulatedMs: Long = 0L
+        @Volatile var swStartElapsedMs: Long = 0L
+
+        @Volatile var hwPopTitle: String = ""
+        @Volatile var hwPopSub: String = ""
+        @Volatile var hwPopColor: Int = Color.rgb(56, 189, 248)
+        @Volatile var hwPopProgress: Float = -1f
+        @Volatile var hwPopStartMs: Long = 0L
+        @Volatile var hwPopUntilMs: Long = 0L
+        @Volatile var isGameForeground: Boolean = false
+        @Volatile var activeInstance: IslandView? = null
+
+        fun forceReloadConfig(ctx: Context? = null) {
+            activeInstance?.post { activeInstance?.reloadDesignConfigNow() }
+        }
+
+        fun publishOtpCode(code: String, source: String) {
+            val now = SystemClock.elapsedRealtime()
+            activeOtpCode = code
+            activeOtpSource = source
+            activeOtpStartMs = now
+            activeOtpExpiresMs = now + 25_000L
+            otpCopiedUntilMs = 0L
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun clearOtpCode() {
+            activeOtpCode = ""
+            activeOtpSource = ""
+            activeOtpExpiresMs = 0L
+            otpCopiedUntilMs = 0L
+        }
+
+        fun hasValidOtp(): Boolean {
+            if (activeOtpCode.isEmpty()) return false
+            val now = SystemClock.elapsedRealtime()
+            if (otpCopiedUntilMs > 0L && now >= otpCopiedUntilMs) {
+                clearOtpCode()
+                return false
+            }
+            if (now >= activeOtpExpiresMs) {
+                clearOtpCode()
+                return false
+            }
+            return true
+        }
+
+        fun startQuickTimer(minutes: Int = 5) {
+            val now = SystemClock.elapsedRealtime()
+            val dur = (minutes.coerceAtLeast(1) * 60_000L)
+            timerMode = 1; timerRunning = true; timerTotalMs = dur; timerRemainingMs = dur; timerEndElapsedMs = now + dur
+        }
+
+        fun startStopwatch() {
+            val now = SystemClock.elapsedRealtime()
+            timerMode = 2; timerRunning = true; swAccumulatedMs = 0L; swStartElapsedMs = now
+        }
+
+        fun addTimerMinute() {
+            if (timerMode != 1) { startQuickTimer(1); return }
+            timerTotalMs += 60_000L
+            if (timerRunning) timerEndElapsedMs += 60_000L else timerRemainingMs += 60_000L
+        }
+
+        fun toggleTimerPause() {
+            val now = SystemClock.elapsedRealtime()
+            when (timerMode) {
+                1 -> if (timerRunning) {
+                    timerRemainingMs = (timerEndElapsedMs - now).coerceAtLeast(0L)
+                    timerRunning = false
+                } else {
+                    if (timerRemainingMs <= 0L) timerRemainingMs = timerTotalMs
+                    timerEndElapsedMs = now + timerRemainingMs
+                    timerRunning = true
+                }
+                2 -> if (timerRunning) {
+                    swAccumulatedMs += (now - swStartElapsedMs).coerceAtLeast(0L)
+                    timerRunning = false
+                } else {
+                    swStartElapsedMs = now
+                    timerRunning = true
+                }
+            }
+        }
+
+        fun resetTimer() {
+            timerMode = 0; timerRunning = false; timerRemainingMs = 0L; timerEndElapsedMs = 0L; swAccumulatedMs = 0L; swStartElapsedMs = 0L
+        }
+
+        fun getCurrentTimerMs(): Long {
+            val now = SystemClock.elapsedRealtime()
+            return when (timerMode) {
+                1 -> if (timerRunning) {
+                    val rem = timerEndElapsedMs - now
+                    if (rem <= 0L) { timerRunning = false; timerRemainingMs = 0L; 0L } else rem
+                } else timerRemainingMs
+                2 -> if (timerRunning) swAccumulatedMs + (now - swStartElapsedMs).coerceAtLeast(0L) else swAccumulatedMs
+                else -> 0L
+            }
+        }
+
+        fun formatTimerText(): String {
+            val ms = getCurrentTimerMs()
+            val totalSec = (ms / 1000L).coerceAtLeast(0L)
+            val hrs = totalSec / 3600L
+            val mins = (totalSec % 3600L) / 60L
+            val secs = totalSec % 60L
+            return when {
+                timerMode == 2 && hrs == 0L -> String.format("%02d:%02d.%d", mins, secs, ((ms % 1000L) / 100L).toInt())
+                hrs > 0L -> String.format("%d:%02d:%02d", hrs, mins, secs)
+                else -> String.format("%02d:%02d", mins, secs)
+            }
+        }
+
+        fun getTimerProgress(): Float = when (timerMode) {
+            1 -> (getCurrentTimerMs().toFloat() / timerTotalMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+            2 -> ((getCurrentTimerMs() % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
+            else -> 0f
+        }
+
+        fun triggerHardwarePopIn(title: String, sub: String, color: Int, progress: Float = -1f) {
+            val now = SystemClock.elapsedRealtime()
+            hwPopTitle = title; hwPopSub = sub; hwPopColor = color; hwPopProgress = progress
+            hwPopStartMs = now; hwPopUntilMs = now + 2_800L
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun hasValidHardwarePopIn(): Boolean {
+            if (hwPopTitle.isEmpty()) return false
+            if (SystemClock.elapsedRealtime() >= hwPopUntilMs) {
+                hwPopTitle = ""; hwPopSub = ""; hwPopProgress = -1f; return false
+            }
+            return true
+        }
+
+
         @Volatile var activeInstance: IslandView? = null
 
         fun forceReloadConfig(ctx: Context? = null) {
