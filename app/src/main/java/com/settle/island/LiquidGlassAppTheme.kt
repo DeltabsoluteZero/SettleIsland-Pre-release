@@ -72,7 +72,6 @@ object LiquidGlassAppTheme {
 
         if (enabled) {
             try {
-                // Required so SurfaceFlinger actually renders behind-window wallpaper blur
                 w.setFormat(PixelFormat.TRANSLUCENT)
                 if (Build.VERSION.SDK_INT >= 30) {
                     activity.setTranslucent(true)
@@ -81,9 +80,9 @@ object LiquidGlassAppTheme {
                 if (Build.VERSION.SDK_INT >= 31) {
                     w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                     w.attributes = w.attributes.apply {
-                        blurBehindRadius = 64
+                        blurBehindRadius = 110
                     }
-                    w.setBackgroundBlurRadius(88)
+                    w.setBackgroundBlurRadius(150)
                 }
             } catch (_: Throwable) {}
             w.setBackgroundDrawable(LiquidBackdropDrawable())
@@ -143,8 +142,8 @@ object LiquidGlassAppTheme {
         }
 
         val sub = TextView(activity).apply {
-            text = "Translucent wallpaper blur, frosted glass cards & specular rims"
-            setTextColor(Color.argb(195, 226, 236, 255))
+            text = "Deep optical frost blur, wallpaper refraction & high-contrast specular edges"
+            setTextColor(Color.argb(205, 226, 238, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         }
 
@@ -171,8 +170,8 @@ object LiquidGlassAppTheme {
         if (enabled) {
             row.background = LiquidGlassCardDrawable(
                 cornerRadiusPx = dpF(ctx, 20f),
-                tintColor = Color.argb(46, 130, 195, 255),
-                rimAlpha = 145
+                tintColor = Color.argb(54, 130, 195, 255),
+                rimAlpha = 235
             )
             applyCardBlurEffect(row, true)
         } else {
@@ -215,8 +214,8 @@ object LiquidGlassAppTheme {
                     val radius = if (isPill) dpF(ctx, 999f) else dpF(ctx, 22f)
                     view.background = LiquidGlassCardDrawable(
                         cornerRadiusPx = radius,
-                        tintColor = if (isPill) Color.argb(44, 255, 255, 255) else Color.argb(34, 215, 236, 255),
-                        rimAlpha = if (isPill) 135 else 118
+                        tintColor = if (isPill) Color.argb(52, 255, 255, 255) else Color.argb(42, 215, 238, 255),
+                        rimAlpha = if (isPill) 225 else 215
                     )
                     if (Build.VERSION.SDK_INT >= 21) view.elevation = 0f
                     applyCardBlurEffect(view, !isPill)
@@ -225,8 +224,8 @@ object LiquidGlassAppTheme {
                     saveOriginalState(view)
                     view.background = LiquidGlassCardDrawable(
                         cornerRadiusPx = dpF(ctx, 22f),
-                        tintColor = Color.argb(32, 210, 232, 255),
-                        rimAlpha = 112
+                        tintColor = Color.argb(38, 210, 235, 255),
+                        rimAlpha = 205
                     )
                     if (Build.VERSION.SDK_INT >= 21) view.elevation = 0f
                     applyCardBlurEffect(view, true)
@@ -283,10 +282,10 @@ object LiquidGlassAppTheme {
                 )
                 background = LiquidGlassCardDrawable(
                     cornerRadiusPx = dpF(view.context, 22f),
-                    tintColor = Color.argb(36, 220, 240, 255),
-                    rimAlpha = 110
+                    tintColor = Color.argb(44, 220, 242, 255),
+                    rimAlpha = 210
                 )
-                setRenderEffect(RenderEffect.createBlurEffect(26f, 26f, Shader.TileMode.CLAMP))
+                setRenderEffect(RenderEffect.createBlurEffect(48f, 48f, Shader.TileMode.CLAMP))
             }
             view.addView(frostLayer, 0)
         }
@@ -309,9 +308,9 @@ object LiquidGlassAppTheme {
             paint.shader = LinearGradient(
                 0f, 0f, w, h,
                 intArrayOf(
-                    Color.argb(128, 10, 15, 28),
-                    Color.argb(145, 16, 24, 44),
-                    Color.argb(162, 9, 13, 24)
+                    Color.argb(112, 9, 14, 26),
+                    Color.argb(132, 14, 22, 42),
+                    Color.argb(148, 8, 12, 22)
                 ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
@@ -319,10 +318,10 @@ object LiquidGlassAppTheme {
             canvas.drawRect(bounds, paint)
 
             paint.shader = RadialGradient(
-                w * 0.22f, h * 0.14f, maxOf(w, h) * 0.55f,
+                w * 0.22f, h * 0.14f, maxOf(w, h) * 0.58f,
                 intArrayOf(
-                    Color.argb(72, 72, 185, 255),
-                    Color.argb(28, 125, 110, 255),
+                    Color.argb(82, 72, 190, 255),
+                    Color.argb(32, 125, 110, 255),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.52f, 1f),
@@ -331,10 +330,10 @@ object LiquidGlassAppTheme {
             canvas.drawRect(bounds, paint)
 
             paint.shader = RadialGradient(
-                w * 0.82f, h * 0.62f, maxOf(w, h) * 0.50f,
+                w * 0.82f, h * 0.62f, maxOf(w, h) * 0.52f,
                 intArrayOf(
-                    Color.argb(56, 150, 105, 255),
-                    Color.argb(20, 56, 189, 248),
+                    Color.argb(64, 155, 110, 255),
+                    Color.argb(24, 56, 189, 248),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
@@ -352,24 +351,29 @@ object LiquidGlassAppTheme {
 
     class LiquidGlassCardDrawable(
         private val cornerRadiusPx: Float,
-        private val tintColor: Int = Color.argb(34, 220, 238, 255),
-        private val rimAlpha: Int = 120
+        private val tintColor: Int = Color.argb(42, 220, 240, 255),
+        private val rimAlpha: Int = 220
     ) : Drawable() {
 
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val outerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.4f
+            strokeWidth = 3.2f
+        }
+        private val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
         }
         private val rect = RectF()
+        private val innerRect = RectF()
 
         override fun draw(canvas: Canvas) {
             val w = bounds.width().toFloat()
             val h = bounds.height().toFloat()
             if (w <= 0f || h <= 0f) return
 
-            val inset = 1.2f
+            val inset = 1.6f
             rect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
             val r = minOf(cornerRadiusPx, minOf(rect.width(), rect.height()) * 0.5f)
 
@@ -379,41 +383,67 @@ object LiquidGlassAppTheme {
             sheenPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.left, rect.bottom,
                 intArrayOf(
-                    Color.argb(48, 255, 255, 255),
-                    Color.argb(12, 255, 255, 255),
-                    Color.argb(26, 120, 195, 255)
+                    Color.argb(82, 255, 255, 255),
+                    Color.argb(26, 225, 244, 255),
+                    Color.argb(8, 255, 255, 255),
+                    Color.argb(38, 130, 200, 255)
                 ),
-                floatArrayOf(0f, 0.45f, 1f),
+                floatArrayOf(0f, 0.16f, 0.58f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawRoundRect(rect, r, r, sheenPaint)
             sheenPaint.shader = null
 
-            rimPaint.shader = LinearGradient(
+            outerRimPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
                     Color.argb(rimAlpha, 255, 255, 255),
-                    Color.argb((rimAlpha * 0.38f).toInt(), 165, 215, 255),
-                    Color.argb((rimAlpha * 0.18f).toInt(), 255, 255, 255),
-                    Color.argb((rimAlpha * 0.62f).toInt(), 190, 225, 255)
+                    Color.argb((rimAlpha * 0.62f).toInt(), 185, 230, 255),
+                    Color.argb((rimAlpha * 0.24f).toInt(), 255, 255, 255),
+                    Color.argb((rimAlpha * 0.85f).toInt(), 215, 240, 255)
                 ),
-                floatArrayOf(0f, 0.35f, 0.72f, 1f),
+                floatArrayOf(0f, 0.30f, 0.68f, 1f),
                 Shader.TileMode.CLAMP
             )
-            canvas.drawRoundRect(rect, r, r, rimPaint)
-            rimPaint.shader = null
+            canvas.drawRoundRect(rect, r, r, outerRimPaint)
+            outerRimPaint.shader = null
+
+            val bevelInset = inset + 2.2f
+            if (bounds.width() > bevelInset * 4f && bounds.height() > bevelInset * 4f) {
+                innerRect.set(
+                    bounds.left + bevelInset,
+                    bounds.top + bevelInset,
+                    bounds.right - bevelInset,
+                    bounds.bottom - bevelInset
+                )
+                val innerR = maxOf(0f, r - 2.2f)
+                innerRimPaint.shader = LinearGradient(
+                    innerRect.left, innerRect.top, innerRect.left, innerRect.bottom,
+                    intArrayOf(
+                        Color.argb((rimAlpha * 0.55f).toInt(), 255, 255, 255),
+                        Color.argb(14, 175, 220, 255),
+                        Color.argb((rimAlpha * 0.32f).toInt(), 160, 215, 255)
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRoundRect(innerRect, innerR, innerR, innerRimPaint)
+                innerRimPaint.shader = null
+            }
         }
 
         override fun setAlpha(alpha: Int) {
             fillPaint.alpha = alpha
             sheenPaint.alpha = alpha
-            rimPaint.alpha = alpha
+            outerRimPaint.alpha = alpha
+            innerRimPaint.alpha = alpha
         }
 
         override fun setColorFilter(colorFilter: ColorFilter?) {
             fillPaint.colorFilter = colorFilter
             sheenPaint.colorFilter = colorFilter
-            rimPaint.colorFilter = colorFilter
+            outerRimPaint.colorFilter = colorFilter
+            innerRimPaint.colorFilter = colorFilter
         }
 
         @Deprecated("Deprecated in Java")
