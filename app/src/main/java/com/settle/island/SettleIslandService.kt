@@ -384,14 +384,32 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
+    private fun isScreenInteractive(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        return pm?.isInteractive ?: true
+    }
+
     private val loop = object : Runnable {
         override fun run() {
+            if (!isScreenInteractive()) {
+                releaseViz()
+                stopAudioFftVisualizer()
+                AudioSyncEngine.stop()
+                h.postDelayed(this, 10_000L)
+                return
+            }
             start()
             ensureViz()
             pushTelemetry()
             updateNetSpeed()
             refresh()
-            h.postDelayed(this, 2000)
+            val nextDelay = if (
+                ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
+                island?.hasActiveTimer == true ||
+                island?.localStopwatchRunning == true ||
+                island?.hasDownloadProgress == true
+            ) 2500L else 6000L
+            h.postDelayed(this, nextDelay)
         }
     }
 
@@ -1430,9 +1448,17 @@ class SettleIslandService : NotificationListenerService() {
                     setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
                         override fun onWaveFormDataCapture(v: Visualizer?, w: ByteArray?, r: Int) {}
                         override fun onFftDataCapture(v: Visualizer?, f: ByteArray?, r: Int) {
-                            f?.let { island?.feed(it) }
+                            if (f == null || f.size < 16) return
+                            island?.feed(f)
+                            var bassSum = 0f; var midSum = 0f; var trebSum = 0f
+                            for (i in 2 until minOf(10, f.size - 1) step 2) bassSum += kotlin.math.hypot(f[i].toFloat(), f[i + 1].toFloat())
+                            for (i in 10 until minOf(32, f.size - 1) step 2) midSum += kotlin.math.hypot(f[i].toFloat(), f[i + 1].toFloat())
+                            for (i in 32 until minOf(64, f.size - 1) step 2) trebSum += kotlin.math.hypot(f[i].toFloat(), f[i + 1].toFloat())
+                            IslandView.fftBass = (bassSum / 480f).coerceIn(0f, 1f)
+                            IslandView.fftMid = (midSum / 960f).coerceIn(0f, 1f)
+                            IslandView.fftTreble = (trebSum / 1200f).coerceIn(0f, 1f)
                         }
-                    }, Visualizer.getMaxCaptureRate(), false, true)
+                    }, Visualizer.getMaxCaptureRate() / 2, false, true)
                     enabled = true
                 }
                 viz = v
@@ -1639,9 +1665,17 @@ class SettleIslandService : NotificationListenerService() {
         wave3ReceiverRegistered = false
     }
 
+    private var lastGameCheckMs = 0L
     private fun updateForegroundGameState() {
         try {
             if (android.os.Build.VERSION.SDK_INT < 26) return
+            if (::cfg.isInitialized && !cfg.gameMode) {
+                IslandView.isGameForeground = false
+                return
+            }
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (nowElapsed - lastGameCheckMs < 15_000L) return
+            lastGameCheckMs = nowElapsed
             val usm = getSystemService(android.content.Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager ?: return
             val now = System.currentTimeMillis()
             val stats = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, now - 60_000L, now)
@@ -1745,46 +1779,23 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     private fun startAudioFftVisualizer() {
-        if (audioVisualizer != null) return
-        try {
-            val hasPerm = if (android.os.Build.VERSION.SDK_INT >= 23) {
-                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            } else true
-            if (!hasPerm) return
-
-            val vis = android.media.audiofx.Visualizer(0)
-            vis.captureSize = android.media.audiofx.Visualizer.getCaptureSizeRange()[0]
-            vis.setDataCaptureListener(object : android.media.audiofx.Visualizer.OnDataCaptureListener {
-                override fun onWaveFormDataCapture(v: android.media.audiofx.Visualizer?, wf: ByteArray?, sr: Int) {}
-                override fun onFftDataCapture(v: android.media.audiofx.Visualizer?, fft: ByteArray?, sr: Int) {
-                    if (fft == null || fft.size < 16) return
-                    var bassSum = 0f
-                    var midSum = 0f
-                    var trebSum = 0f
-                    for (i in 2 until minOf(10, fft.size - 1) step 2) {
-                        val mag = kotlin.math.hypot(fft[i].toFloat(), fft[i + 1].toFloat())
-                        bassSum += mag
-                    }
-                    for (i in 10 until minOf(32, fft.size - 1) step 2) {
-                        val mag = kotlin.math.hypot(fft[i].toFloat(), fft[i + 1].toFloat())
-                        midSum += mag
-                    }
-                    for (i in 32 until minOf(64, fft.size - 1) step 2) {
-                        val mag = kotlin.math.hypot(fft[i].toFloat(), fft[i + 1].toFloat())
-                        trebSum += mag
-                    }
-                    IslandView.fftBass = (bassSum / 480f).coerceIn(0f, 1f)
-                    IslandView.fftMid = (midSum / 960f).coerceIn(0f, 1f)
-                    IslandView.fftTreble = (trebSum / 1200f).coerceIn(0f, 1f)
-                }
-            }, android.media.audiofx.Visualizer.getMaxCaptureRate() / 2, false, true)
-            vis.enabled = true
-            audioVisualizer = vis
-        } catch (_: Throwable) {}
+        // Consolidated into ensureViz() so only one session-bound Visualizer runs while audio plays.
     }
 
+    private fun stopAudioFftVisualizer() {
+        try {
+            audioVisualizer?.enabled = false
+            audioVisualizer?.release()
+        } catch (_: Throwable) {}
+        audioVisualizer = null
+    }
+
+    private var lastBattTempMs = 0L
     private fun updateBatteryTemperature() {
         try {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastBattTempMs < 30_000L) return
+            lastBattTempMs = now
             val bi = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
             val tenths = bi?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
             if (tenths > 0) {

@@ -696,7 +696,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun updateFpsLoop() {
-        val want = isAttachedToWindow && (((cfg.showFpsPill && !expanded && !playing) && !playing) || expanded)
+        val want = isAttachedToWindow && windowVisibility == VISIBLE && cfg.showFpsPill && !expanded && !playing
         if (want && !fpsRunning) {
             fpsRunning = true
             fpsFrames = 0
@@ -6235,7 +6235,10 @@ class IslandView(ctx: Context) : View(ctx) {
         drawExpandedLyricStrip(c, w, o, kc, acc)
         drawDragAlignmentHud(c, w, h)
         c.restore() // end burn-in translate
-        if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
+        val isVis = isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
+        val hasActiveAnim = particles.isNotEmpty() || boomFlash > 0.01f || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }
+        val hasAmbientShader = (cfg.movingGradient || cfg.borderBeam) && (expanded || notifActive || callActive || navActive || torchActive || sysAlertActive)
+        if (isVis && (hasActiveAnim || hasAmbientShader)) postInvalidateOnAnimation()
     
 
         // Unified 120Hz animation loop & post-settle WindowManager resize (prevents mid-morph clipping)
