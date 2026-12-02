@@ -3767,6 +3767,126 @@ class IslandView(ctx: Context) : View(ctx) {
         if (playing || demo) postInvalidateOnAnimation()
     }
 
+
+    private fun drawFabulousPrismaticBeam(c: Canvas, w: Float, h: Float, rad: Float, acc: Int, acc2: Int, kc: Float) {
+        val shimmerFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0.25f, 1.35f)
+        val hasMedia = (playing || demo || art != null || title.isNotEmpty())
+        val isActive = (playing || demo || kc > 0.35f || notifActive || hasValidOtp() || hasValidHardwarePopIn())
+
+        val cPrimary = if (hasMedia) acc else Color.rgb(110, 228, 255)
+        val cSecondary = if (hasMedia) acc2 else Color.rgb(208, 175, 255)
+        val cRose = Color.rgb(255, 185, 232)
+
+        val now = SystemClock.elapsedRealtime()
+        // Smooth ease-in-out sweep cycle (4.6s primary, 3.3s secondary counter-glint)
+        val rawT1 = ((now % 4600L) / 4600f)
+        val easeT1 = 0.5f - 0.5f * kotlin.math.cos(rawT1 * Math.PI).toFloat()
+        val rawT2 = (((now + 1900L) % 3300L) / 3300f)
+        val easeT2 = 0.5f - 0.5f * kotlin.math.cos(rawT2 * Math.PI).toFloat()
+
+        // Audio-reactive breathing boost
+        val pulse = if (playing || demo) {
+            0.88f + 0.22f * kotlin.math.sin((now % 1800L) / 1800.0 * Math.PI * 2.0).toFloat()
+        } else {
+            0.85f
+        }
+        val boost = (if (isActive) 1.18f else 0.92f) * shimmerFrac * pulse
+
+        val prevStyle = p.style
+        val prevShader = p.shader
+        val prevMask = p.maskFilter
+
+        c.save()
+        c.clipPath(clip)
+
+        // LAYER 1: Wide Volumetric Aurora Wash sweeping across the crystal interior
+        val sweep1X = lerp(-w * 0.45f, w * 1.45f, easeT1)
+        val band1W = max(w * 0.38f, dp(42f))
+        val a1Core = (64f * boost).toInt().coerceIn(28, 118)
+        val a1Side = (44f * boost).toInt().coerceIn(18, 88)
+
+        p.style = Paint.Style.FILL
+        p.shader = LinearGradient(
+            sweep1X - band1W, 0f,
+            sweep1X + band1W, h * 0.95f,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.argb(a1Side, Color.red(cPrimary), Color.green(cPrimary), Color.blue(cPrimary)),
+                Color.argb(a1Core, 255, 255, 255),
+                Color.argb(a1Side, Color.red(cSecondary), Color.green(cSecondary), Color.blue(cSecondary)),
+                Color.argb((a1Side * 0.65f).toInt(), Color.red(cRose), Color.green(cRose), Color.blue(cRose)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.26f, 0.48f, 0.68f, 0.84f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, w, h, p)
+
+        // LAYER 2: Razor-sharp Specular Diamond Filament (counter-sweeping glint)
+        val sweep2X = lerp(w * 1.30f, -w * 0.30f, easeT2)
+        val band2W = max(w * 0.14f, dp(16f))
+        val a2Core = (88f * boost).toInt().coerceIn(36, 148)
+        val a2Edge = (48f * boost).toInt().coerceIn(18, 86)
+
+        p.shader = LinearGradient(
+            sweep2X - band2W, h,
+            sweep2X + band2W, 0f,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.argb(a2Edge, 155, 235, 255),
+                Color.argb(a2Core, 255, 255, 255),
+                Color.argb(a2Edge, 225, 195, 255),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.34f, 0.50f, 0.66f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, w, h, p)
+
+        // LAYER 3: Traveling Chromatic Rim Flare (ignites the curved border where the beam hits)
+        val flareX = lerp(dp(12f), w - dp(12f), easeT1)
+        val flareR = max(h * 0.85f, dp(34f))
+        val flareA = (135f * boost).toInt().coerceIn(55, 215)
+
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(if (kc > 0.45f) 3.2f else 2.4f)
+        p.maskFilter = android.graphics.BlurMaskFilter(dp(2.4f), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        p.shader = android.graphics.RadialGradient(
+            flareX, dp(2f), flareR,
+            intArrayOf(
+                Color.argb(flareA, 255, 255, 255),
+                Color.argb((flareA * 0.82f).toInt(), Color.red(cPrimary), Color.green(cPrimary), Color.blue(cPrimary)),
+                Color.argb((flareA * 0.55f).toInt(), Color.red(cSecondary), Color.green(cSecondary), Color.blue(cSecondary)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.38f, 0.72f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawPath(clip, p)
+
+        // Bottom counter-flare for 3D optical lens symmetry
+        val botFlareX = lerp(w - dp(12f), dp(12f), easeT1)
+        p.shader = android.graphics.RadialGradient(
+            botFlareX, h - dp(2f), flareR * 0.9f,
+            intArrayOf(
+                Color.argb((flareA * 0.85f).toInt(), 255, 255, 255),
+                Color.argb((flareA * 0.70f).toInt(), Color.red(cSecondary), Color.green(cSecondary), Color.blue(cSecondary)),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawPath(clip, p)
+
+        c.restore()
+
+        p.maskFilter = prevMask
+        p.shader = prevShader
+        p.style = prevStyle
+
+        postInvalidateOnAnimation()
+    }
+
     override fun onDraw(c: Canvas) {
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
         var wave2DrawnThisFrame = false
@@ -4043,6 +4163,9 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
         drawReactiveIslandGlow(c, w, h, rad, acc, acc2, kc)
+        if (cfg.bg == "glass" || cfg.bg == "frosted" || cfg.bg == "art" || cfg.bg == "poster" || cfg.bg == "album") {
+            drawFabulousPrismaticBeam(c, w, h, rad, acc, acc2, kc)
+        }
 
         drawMetaballTwinBridge(c, w, h, kc, acc, dim)
 
