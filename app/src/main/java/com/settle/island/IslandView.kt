@@ -61,7 +61,7 @@ class IslandView(ctx: Context) : View(ctx) {
             invalidate()
         }
 
-    private companion object {
+    companion object {
 
         @Volatile var activeOtpCode: String = ""
         @Volatile var activeOtpSource: String = ""
