@@ -1125,12 +1125,12 @@ class SettleIslandService : NotificationListenerService() {
                     if (blurPx > 0) {
                         lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
                         lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = (cfg.glassBlurRadius.coerceIn(1, 60) * resources.displayMetrics.density * 1.25f).toInt().coerceIn(28, 150)
+                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
                         rvNow.background = null
                     } else {
                         lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
                         lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius =(cfg.glassBlurRadius.coerceIn(1, 60) * resources.displayMetrics.density * 1.25f).toInt().coerceIn(28, 150)
+                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius =0
                         rvNow.background = null
                     }
                     val lpSig = lp.flags * 31 + blurPx
