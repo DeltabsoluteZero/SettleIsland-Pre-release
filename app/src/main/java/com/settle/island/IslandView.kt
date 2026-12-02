@@ -1739,7 +1739,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off()
         val localX = ev.x - bLeft
         val seekTop = o + dp(76f)
-        val ctrlTop = o + dp(138f)
+        val ctrlTop = o + dp(133f)
         val dockStripTop = bh - dp(54f)
         val hasMediaTrack = playing || demo || title.isNotEmpty() || artist.isNotEmpty() || duration > 0L || playerPkg.isNotEmpty()
 
@@ -1748,8 +1748,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 touchHeld = true
                 swipeDownX = ev.x
                 swipeDownY = ev.y
-                val volTop = o + dp(114f)
-                val volBot = o + dp(139f)
+                val volTop = o + dp(111f)
+                val volBot = o + dp(132f)
                 if (hasMediaTrack && !quickDockOpen && ev.y in volTop..volBot && localX in dp(18f)..(bw - dp(18f))) {
                     scrubbingVolume = true
                     val trackL = bLeft + dp(42f)
@@ -3028,8 +3028,8 @@ class IslandView(ctx: Context) : View(ctx) {
         if (!(playing || demo || title.isNotEmpty() || duration > 0L)) return
 
         val alphaFrac = ((kc - 0.78f) / 0.22f).coerceIn(0f, 1f)
-        val top = o + dp(115f)
-        val bot = o + dp(137f)
+        val top = o + dp(112f)
+        val bot = o + dp(131f)
         val left = dp(18f)
         val right = w - dp(18f)
         val cy = (top + bot) * 0.5f
@@ -3368,6 +3368,34 @@ class IslandView(ctx: Context) : View(ctx) {
 
         c.restore()
         postInvalidateOnAnimation()
+    }
+
+
+    private fun dispatchPlayPauseFallback(wasPlaying: Boolean) {
+        try {
+            dispatchPlayPauseFallback(playing)
+        } catch (_: Throwable) {}
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val code = if (wasPlaying) {
+                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+            } else {
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, code, 0))
+            am.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, code, 0))
+            if (!wasPlaying) {
+                // Also send toggle key if player ignores explicit KEYCODE_MEDIA_PLAY
+                postDelayed({
+                    if (!playing) {
+                        val t = android.os.SystemClock.uptimeMillis()
+                        am.dispatchMediaKeyEvent(android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0))
+                        am.dispatchMediaKeyEvent(android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0))
+                    }
+                }, 160L)
+            }
+        } catch (_: Throwable) {}
     }
 
     override fun onDraw(c: Canvas) {

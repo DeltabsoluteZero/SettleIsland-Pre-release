@@ -1089,6 +1089,10 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
+        fun postRefreshDelayed(delayMs: Long) {
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refresh() }, delayMs)
+    }
+
     fun refresh() {
         updateForegroundGameState()
         val latestCfg = Prefs.read(this)
