@@ -313,9 +313,11 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        startWave5Systems()
         registerWave3HardwareReceiver(); h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
+        stopWave5Systems()
         unregisterWave3HardwareReceiver()
         try { unregisterReceiver(sysEventsReceiver) } catch (_: Throwable) {}
         AudioSyncEngine.stop()
@@ -350,6 +352,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (sbn?.notification?.category == android.app.Notification.CATEGORY_CALL) IslandView.clearActiveCall()
         LiveActivityHub.onNotificationRemoved(sbn)
         SettleIslandService.instance?.clearLive()
         if (sbn == null) return
@@ -404,6 +407,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        parseActiveCallNotification(sbn)
         parseLiveActivityNotification(sbn)
         scanNotificationForOtp(sbn)
         LiveActivityHub.onNotificationPosted(this, sbn)
@@ -1102,6 +1106,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun refresh() {
+        updateBatteryTemperature()
         IslandView.forceReloadConfig(this)
         updateForegroundGameState()
         val latestCfg = if (::cfg.isInitialized) cfg else Prefs.read(this)
@@ -1522,6 +1527,174 @@ class SettleIslandService : NotificationListenerService() {
                 val maneuver = title.ifEmpty { text }.take(24)
                 IslandView.publishNavigation(maneuver, dist, eta)
             }
+        } catch (_: Throwable) {}
+    }
+
+
+
+    private var audioVisualizer: android.media.audiofx.Visualizer? = null
+    private var clipListenerRegistered = false
+    private val primaryClipListener = android.content.ClipboardManager.OnPrimaryClipChangedListener {
+        try {
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val item = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            if (item.isNotBlank()) {
+                IslandView.pushClipboardStash(item)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun startWave5Systems() {
+        if (!clipListenerRegistered) {
+            try {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.addPrimaryClipChangedListener(primaryClipListener)
+                clipListenerRegistered = true
+            } catch (_: Throwable) {}
+        }
+        startAudioFftVisualizer()
+    }
+
+    private fun stopWave5Systems() {
+        if (clipListenerRegistered) {
+            try {
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.removePrimaryClipChangedListener(primaryClipListener)
+            } catch (_: Throwable) {}
+            clipListenerRegistered = false
+        }
+        try {
+            audioVisualizer?.enabled = false
+            audioVisualizer?.release()
+        } catch (_: Throwable) {}
+        audioVisualizer = null
+    }
+
+    private fun startAudioFftVisualizer() {
+        if (audioVisualizer != null) return
+        try {
+            val hasPerm = if (android.os.Build.VERSION.SDK_INT >= 23) {
+                checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            } else true
+            if (!hasPerm) return
+
+            val vis = android.media.audiofx.Visualizer(0)
+            vis.captureSize = android.media.audiofx.Visualizer.getCaptureSizeRange()[0]
+            vis.setDataCaptureListener(object : android.media.audiofx.Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(v: android.media.audiofx.Visualizer?, wf: ByteArray?, sr: Int) {}
+                override fun onFftDataCapture(v: android.media.audiofx.Visualizer?, fft: ByteArray?, sr: Int) {
+                    if (fft == null || fft.size < 16) return
+                    var bassSum = 0f
+                    var midSum = 0f
+                    var trebSum = 0f
+                    for (i in 2 until minOf(10, fft.size - 1) step 2) {
+                        val mag = kotlin.math.hypot(fft[i].toFloat(), fft[i + 1].toFloat())
+                        bassSum += mag
+                    }
+                    for (i in 10 until minOf(32, fft.size - 1) step 2) {
+                        val mag = kotlin.math.hypot(fft[i].toFloat(), fft[i + 1].toFloat())
+                        midSum += mag
+                    }
+                    for (i in 32 until minOf(64, fft.size - 1) step 2) {
+                        val mag = kotlin.math.hypot(fft[i].toFloat(), fft[i + 1].toFloat())
+                        trebSum += mag
+                    }
+                    IslandView.fftBass = (bassSum / 480f).coerceIn(0f, 1f)
+                    IslandView.fftMid = (midSum / 960f).coerceIn(0f, 1f)
+                    IslandView.fftTreble = (trebSum / 1200f).coerceIn(0f, 1f)
+                }
+            }, android.media.audiofx.Visualizer.getMaxCaptureRate() / 2, false, true)
+            vis.enabled = true
+            audioVisualizer = vis
+        } catch (_: Throwable) {}
+    }
+
+    private fun updateBatteryTemperature() {
+        try {
+            val bi = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            val tenths = bi?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+            if (tenths > 0) {
+                IslandView.batteryTempC = tenths / 10f
+            }
+        } catch (_: Throwable) {}
+    }
+
+    fun performShizukuQuickAction(action: String) {
+        val cmd = when (action) {
+            "lock" -> "input keyevent 26"
+            "screenshot" -> "mkdir -p /sdcard/Pictures/Screenshots && screencap -p /sdcard/Pictures/Screenshots/SettleIsland_${System.currentTimeMillis()}.png"
+            else -> return
+        }
+        try {
+            val shizukuCls = Class.forName("rikka.shizuku.Shizuku")
+            val pingBinder = shizukuCls.getMethod("pingBinder").invoke(null) as? Boolean ?: false
+            if (!pingBinder) {
+                android.widget.Toast.makeText(this, "Start Shizuku service first to use $action", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            val perm = shizukuCls.getMethod("checkSelfPermission").invoke(null) as? Int ?: -1
+            if (perm != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                shizukuCls.getMethod("requestPermission", Int::class.javaPrimitiveType).invoke(null, 4091)
+                return
+            }
+            val newProc = shizukuCls.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            )
+            newProc.isAccessible = true
+            newProc.invoke(null, arrayOf("sh", "-c", cmd), null, null)
+            IslandView.triggerHardwarePopIn("SHIZUKU", action.uppercase(), android.graphics.Color.rgb(168, 85, 247), -1f)
+        } catch (_: Throwable) {
+            android.widget.Toast.makeText(this, "Shizuku API not linked in build", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun parseActiveCallNotification(sbn: android.service.notification.StatusBarNotification?) {
+        try {
+            if (sbn == null || sbn.packageName == packageName) return
+            val n = sbn.notification ?: return
+            val pkg = sbn.packageName.lowercase()
+            val isCall = (n.category == android.app.Notification.CATEGORY_CALL ||
+                (sbn.isOngoing && (pkg.contains("dialer") || pkg.contains("telecom") || pkg.contains("whatsapp") || pkg.contains("discord") || pkg.contains("line"))))
+            if (!isCall) return
+
+            val extras = n.extras ?: return
+            val caller = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            var mutePi: android.app.PendingIntent? = null
+            var speakerPi: android.app.PendingIntent? = null
+            var endPi: android.app.PendingIntent? = null
+
+            n.actions?.forEach { act ->
+                val lbl = act.title?.toString()?.lowercase().orEmpty()
+                when {
+                    lbl.contains("mute") || lbl.contains("ปิดไมค์") -> mutePi = act.actionIntent
+                    lbl.contains("speaker") || lbl.contains("ลำโพง") -> speakerPi = act.actionIntent
+                    lbl.contains("hang") || lbl.contains("end") || lbl.contains("decline") || lbl.contains("วางสาย") -> endPi = act.actionIntent
+                }
+            }
+            val appLabel = try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString()
+            } catch (_: Throwable) { "Call" }
+
+            IslandView.publishActiveCall(caller, appLabel, 0L, mutePi, speakerPi, endPi)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        try {
+            val isLand = (newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+            IslandView.isLandscapeMode = isLand
+            val rv = rootView ?: return
+            val lp = rv.layoutParams as? android.view.WindowManager.LayoutParams ?: return
+            if (isLand) {
+                lp.x = -(resources.displayMetrics.widthPixels / 4)
+            } else {
+                lp.x = 0
+            }
+            windowManager?.updateViewLayout(rv, lp)
         } catch (_: Throwable) {}
     }
 

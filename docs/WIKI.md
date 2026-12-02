@@ -47,3 +47,14 @@
 | **Expanded Media** | Drag Waveform / Volume | Scrubs track timeline or adjusts media volume |
 | **Expanded Dock** | Tap `☀ AWAKE / SLEEP` | Toggles screen keep-awake mode |
 | **Drag Mode** | Drag Pill | Adjusts `X / Y` position with cutout alignment reticle HUD |
+
+
+---
+
+## 5. Deep System, Audio & Release Capabilities
+
+* **Active Call Pill & Quick Actions:** Automatically detects `CATEGORY_CALL` notifications (Phone, WhatsApp, Discord, LINE) to display a live `MM:SS` timer, pulsing voice waveform, and one-tap **Mute**, **Speaker**, and **End** buttons.
+* **Real-Time FFT Visualizer:** Captures global output audio frequencies via `android.media.audiofx.Visualizer` to drive bass-reactive outer glow and orbiting sparks.
+* **Shizuku Quick Actions & Telemetry:** Optional reflective Shizuku bridge supporting one-tap **🔒 LOCK**, **📸 SHOT**, and live battery temperature (`°C`) in the expanded utility dock.
+* **Landscape Auto-Shift:** Automatically tucks the compact island pill toward the side edge in landscape orientation so fullscreen games and videos remain unobstructed.
+* **3-Slot Clipboard Stash & Preset Share Codes:** Stores recent clipboard snippets for instant re-copying, plus `SI1:` Base64 preset codes and an in-app GitHub Release changelog & APK installer in `MainActivity`.

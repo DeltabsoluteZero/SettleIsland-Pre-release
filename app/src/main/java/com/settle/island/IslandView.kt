@@ -63,6 +63,78 @@ class IslandView(ctx: Context) : View(ctx) {
 
     companion object {
 
+        @Volatile var callActive: Boolean = false
+        @Volatile var callCaller: String = ""
+        @Volatile var callApp: String = ""
+        @Volatile var callStartMs: Long = 0L
+        @Volatile var callMuted: Boolean = false
+        @Volatile var callSpeaker: Boolean = false
+        @Volatile var callMuteIntent: android.app.PendingIntent? = null
+        @Volatile var callSpeakerIntent: android.app.PendingIntent? = null
+        @Volatile var callEndIntent: android.app.PendingIntent? = null
+
+        @Volatile var fftBass: Float = 0f
+        @Volatile var fftMid: Float = 0f
+        @Volatile var fftTreble: Float = 0f
+
+        @Volatile var shizukuGranted: Boolean = false
+        @Volatile var batteryTempC: Float = 0f
+        @Volatile var isLandscapeMode: Boolean = false
+
+        val clipStash = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        fun pushClipboardStash(raw: String) {
+            val clean = raw.trim().replace("\n", " ")
+            if (clean.isEmpty() || clean.length > 64) return
+            clipStash.remove(clean)
+            clipStash.add(0, clean)
+            while (clipStash.size > 3) {
+                clipStash.removeAt(clipStash.size - 1)
+            }
+        }
+
+        fun publishActiveCall(
+            caller: String,
+            appName: String,
+            startElapsedMs: Long,
+            mutePi: android.app.PendingIntent?,
+            speakerPi: android.app.PendingIntent?,
+            endPi: android.app.PendingIntent?
+        ) {
+            callActive = true
+            callCaller = caller.ifEmpty { "Active Call" }
+            callApp = appName
+            if (callStartMs <= 0L) {
+                callStartMs = if (startElapsedMs > 0L) startElapsedMs else SystemClock.elapsedRealtime()
+            }
+            if (mutePi != null) callMuteIntent = mutePi
+            if (speakerPi != null) callSpeakerIntent = speakerPi
+            if (endPi != null) callEndIntent = endPi
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun clearActiveCall() {
+            callActive = false
+            callCaller = ""
+            callApp = ""
+            callStartMs = 0L
+            callMuted = false
+            callSpeaker = false
+            callMuteIntent = null
+            callSpeakerIntent = null
+            callEndIntent = null
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun formatCallDuration(): String {
+            if (!callActive || callStartMs <= 0L) return "00:00"
+            val sec = ((SystemClock.elapsedRealtime() - callStartMs) / 1000L).coerceAtLeast(0L)
+            val m = sec / 60L
+            val s = sec % 60L
+            return String.format("%02d:%02d", m, s)
+        }
+
+
         @Volatile var navManeuver: String = ""
         @Volatile var navDistance: String = ""
         @Volatile var navEta: String = ""
@@ -1583,6 +1655,52 @@ class IslandView(ctx: Context) : View(ctx) {
 
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (expanded && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (callActive) {
+                if (callMuteRect.contains(ev.x, ev.y)) {
+                    callMuted = !callMuted
+                    try { callMuteIntent?.send() } catch (_: Throwable) {}
+                    try {
+                        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                        am?.isMicrophoneMute = callMuted
+                    } catch (_: Throwable) {}
+                    invalidate()
+                    return true
+                }
+                if (callSpeakerRect.contains(ev.x, ev.y)) {
+                    callSpeaker = !callSpeaker
+                    try { callSpeakerIntent?.send() } catch (_: Throwable) {}
+                    try {
+                        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                        am?.isSpeakerphoneOn = callSpeaker
+                    } catch (_: Throwable) {}
+                    invalidate()
+                    return true
+                }
+                if (callEndRect.contains(ev.x, ev.y)) {
+                    try { callEndIntent?.send() } catch (_: Throwable) {}
+                    clearActiveCall()
+                    return true
+                }
+            }
+            if (lockBtnRect.contains(ev.x, ev.y)) {
+                SettleIslandService.instance?.performShizukuQuickAction("lock")
+                return true
+            }
+            if (shotBtnRect.contains(ev.x, ev.y)) {
+                SettleIslandService.instance?.performShizukuQuickAction("screenshot")
+                return true
+            }
+            if (clipSlotRects[0].contains(ev.x, ev.y) && clipStash.isNotEmpty()) {
+                val txt = clipStash[0]
+                try {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("SettleIsland", txt))
+                    triggerPoofBurst(clipSlotRects[0].centerX(), clipSlotRects[0].centerY(), Color.rgb(56, 189, 248))
+                } catch (_: Throwable) {}
+                return true
+            }
+        }
         if (expanded && ev.actionMasked == MotionEvent.ACTION_DOWN && keepAwakeBtnRect.contains(ev.x, ev.y)) {
             keepScreenOnActive = !keepScreenOnActive
             SettleIslandService.instance?.setKeepScreenOn(keepScreenOnActive)
@@ -3721,7 +3839,7 @@ class IslandView(ctx: Context) : View(ctx) {
         // Subtle breathing pulse when music is playing or expanded
         val now = SystemClock.elapsedRealtime()
         val pulse = if (playing || demo) {
-            0.84f + 0.16f * kotlin.math.sin((now % 2400L) / 2400.0 * Math.PI * 2.0).toFloat()
+            (0.80f + 0.14f * kotlin.math.sin((now % 2400L) / 2400.0 * Math.PI * 2.0).toFloat() + fftBass * 0.24f).coerceIn(0.75f, 1.25f)
         } else {
             0.90f
         }
@@ -4150,6 +4268,173 @@ class IslandView(ctx: Context) : View(ctx) {
         val tag = if (keepScreenOnActive) "☀ AWAKE" else "☀ SLEEP"
         val tw = p.measureText(tag)
         c.drawText(tag, left + (chipW - tw) * 0.5f, top + dp(13.2f), p)
+        p.style = prevStyle
+    }
+
+
+    private val callMuteRect = android.graphics.RectF()
+    private val callSpeakerRect = android.graphics.RectF()
+    private val callEndRect = android.graphics.RectF()
+    private val lockBtnRect = android.graphics.RectF()
+    private val shotBtnRect = android.graphics.RectF()
+    private val clipClearRect = android.graphics.RectF()
+    private val clipSlotRects = arrayOf(
+        android.graphics.RectF(),
+        android.graphics.RectF(),
+        android.graphics.RectF()
+    )
+
+    private fun drawActiveCallOverlay(c: Canvas, w: Float, h: Float, o: Float, kc: Float) {
+        if (!callActive) return
+        c.save()
+        c.clipPath(clip)
+
+        val emerald = Color.rgb(52, 211, 153)
+        val crimson = Color.rgb(248, 113, 113)
+        val sky = Color.rgb(56, 189, 248)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(242, 9, 20, 18)
+        c.drawRect(0f, 0f, w, h, p)
+
+        if (kc < 0.45f) {
+            val cy = h * 0.5f
+            p.color = Color.argb(65, 52, 211, 153)
+            c.drawCircle(dp(19f), cy, dp(10.5f), p)
+            p.color = emerald
+            c.drawCircle(dp(19f), cy, dp(4.2f), p)
+
+            p.textSize = dp(11.5f)
+            p.color = Color.WHITE
+            val maxW = (w - dp(95f)).coerceAtLeast(dp(40f))
+            val trimmed = android.text.TextUtils.ellipsize(
+                callCaller, android.text.TextPaint(p), maxW, android.text.TextUtils.TruncateAt.END
+            ).toString()
+            c.drawText(trimmed, dp(34f), cy + dp(4f), p)
+
+            val dur = formatCallDuration()
+            p.color = emerald
+            c.drawText(dur, w - p.measureText(dur) - dp(13f), cy + dp(4f), p)
+        } else {
+            val alphaFrac = ((kc - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val topY = o + dp(14f)
+
+            // Pulsing call avatar ring
+            p.color = Color.argb((68f * alphaFrac).toInt(), 52, 211, 153)
+            c.drawCircle(dp(34f), topY + dp(20f), dp(18f), p)
+            p.color = Color.argb((240f * alphaFrac).toInt(), 52, 211, 153)
+            c.drawCircle(dp(34f), topY + dp(20f), dp(7f), p)
+
+            p.textSize = dp(15f)
+            p.color = Color.argb((255f * alphaFrac).toInt(), 255, 255, 255)
+            c.drawText(callCaller, dp(60f), topY + dp(17f), p)
+
+            p.textSize = dp(11.5f)
+            p.color = Color.argb((235f * alphaFrac).toInt(), 52, 211, 153)
+            val sub = "${callApp.ifEmpty { "Voice Call" }}  •  ${formatCallDuration()}"
+            c.drawText(sub, dp(60f), topY + dp(34f), p)
+
+            // Live voice waveform bars
+            val waveY = topY + dp(56f)
+            val now = SystemClock.elapsedRealtime()
+            for (b in 0 until 14) {
+                val bx = dp(24f) + b * ((w - dp(48f)) / 14f)
+                val amp = (0.28f + 0.72f * kotlin.math.abs(kotlin.math.sin((now / 190.0) + b * 0.65)).toFloat()) *
+                    (0.55f + fftBass * 0.65f)
+                val bh = dp(14f) * amp.coerceIn(0.2f, 1.25f)
+                p.color = Color.argb((195f * alphaFrac).toInt(), 52, 211, 153)
+                c.drawRoundRect(bx, waveY - bh * 0.5f, bx + dp(4.5f), waveY + bh * 0.5f, dp(2.2f), dp(2.2f), p)
+            }
+
+            // Interactive Call Action Buttons: Mute | Speaker | End Call
+            val btnY = h - dp(44f)
+            val btnH = dp(30f)
+            val gap = dp(10f)
+            val btnW = (w - dp(32f) - gap * 2f) / 3f
+
+            callMuteRect.set(dp(16f), btnY, dp(16f) + btnW, btnY + btnH)
+            callSpeakerRect.set(callMuteRect.right + gap, btnY, callMuteRect.right + gap + btnW, btnY + btnH)
+            callEndRect.set(callSpeakerRect.right + gap, btnY, callSpeakerRect.right + gap + btnW, btnY + btnH)
+
+            fun drawCallBtn(rect: android.graphics.RectF, label: String, active: Boolean, activeCol: Int) {
+                p.color = if (active) {
+                    Color.argb((185f * alphaFrac).toInt(), Color.red(activeCol), Color.green(activeCol), Color.blue(activeCol))
+                } else {
+                    Color.argb((42f * alphaFrac).toInt(), 255, 255, 255)
+                }
+                c.drawRoundRect(rect, dp(15f), dp(15f), p)
+                p.textSize = dp(11f)
+                p.color = Color.argb((250f * alphaFrac).toInt(), 255, 255, 255)
+                val tw = p.measureText(label)
+                c.drawText(label, rect.centerX() - tw * 0.5f, rect.centerY() + dp(3.8f), p)
+            }
+
+            drawCallBtn(callMuteRect, if (callMuted) "Muted" else "Mute", callMuted, sky)
+            drawCallBtn(callSpeakerRect, if (callSpeaker) "Speaker ✓" else "Speaker", callSpeaker, emerald)
+            drawCallBtn(callEndRect, "End", true, crimson)
+        }
+
+        c.restore()
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawClipboardStashAndShizukuDock(c: Canvas, w: Float, h: Float, kc: Float) {
+        if (kc < 0.78f || callActive) return
+        val alphaFrac = ((kc - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        val prevStyle = p.style
+        p.style = Paint.Style.FILL
+
+        val dockBottom = h - dp(10f)
+        val dockTop = dockBottom - dp(20f)
+        var cursorRight = w - dp(84f) // Leave room for ☀ AWAKE on far right
+
+        // 1. Shizuku Screenshot & Lock Chips
+        val shotW = dp(52f)
+        shotBtnRect.set(cursorRight - shotW, dockTop, cursorRight, dockBottom)
+        p.color = Color.argb((38f * alphaFrac).toInt(), 56, 189, 248)
+        c.drawRoundRect(shotBtnRect, dp(10f), dp(10f), p)
+        p.textSize = dp(8.5f)
+        p.color = Color.argb((235f * alphaFrac).toInt(), 186, 230, 253)
+        c.drawText("📸 SHOT", shotBtnRect.left + dp(6f), dockTop + dp(13f), p)
+        cursorRight = shotBtnRect.left - dp(6f)
+
+        val lockW = dp(50f)
+        lockBtnRect.set(cursorRight - lockW, dockTop, cursorRight, dockBottom)
+        p.color = Color.argb((38f * alphaFrac).toInt(), 192, 132, 252)
+        c.drawRoundRect(lockBtnRect, dp(10f), dp(10f), p)
+        p.color = Color.argb((235f * alphaFrac).toInt(), 233, 213, 255)
+        c.drawText("🔒 LOCK", lockBtnRect.left + dp(6f), dockTop + dp(13f), p)
+        cursorRight = lockBtnRect.left - dp(6f)
+
+        // 2. Live Battery Temperature Pill (if available)
+        if (batteryTempC > 5f) {
+            val tempTxt = String.format("%.1f°C", batteryTempC)
+            val tempW = dp(40f)
+            p.color = Color.argb((34f * alphaFrac).toInt(), 52, 211, 153)
+            c.drawRoundRect(cursorRight - tempW, dockTop, cursorRight, dockBottom, dp(10f), dp(10f), p)
+            p.color = Color.argb((235f * alphaFrac).toInt(), 167, 243, 208)
+            c.drawText(tempTxt, cursorRight - tempW + dp(5.5f), dockTop + dp(13f), p)
+            cursorRight -= (tempW + dp(6f))
+        }
+
+        // 3. 3-Slot Clipboard Stash Chip (shows latest copied snippet on left side of dock)
+        for (r in clipSlotRects) r.setEmpty()
+        clipClearRect.setEmpty()
+        if (clipStash.isNotEmpty() && cursorRight > dp(74f)) {
+            val latest = clipStash[0]
+            val maxChipW = (cursorRight - dp(16f)).coerceAtMost(dp(110f))
+            if (maxChipW > dp(44f)) {
+                clipSlotRects[0].set(dp(16f), dockTop, dp(16f) + maxChipW, dockBottom)
+                p.color = Color.argb((42f * alphaFrac).toInt(), 255, 255, 255)
+                c.drawRoundRect(clipSlotRects[0], dp(10f), dp(10f), p)
+                p.color = Color.argb((235f * alphaFrac).toInt(), 248, 250, 252)
+                val label = android.text.TextUtils.ellipsize(
+                    "📋 $latest", android.text.TextPaint(p), maxChipW - dp(10f), android.text.TextUtils.TruncateAt.END
+                ).toString()
+                c.drawText(label, dp(21f), dockTop + dp(13f), p)
+            }
+        }
+
         p.style = prevStyle
     }
 
@@ -5025,6 +5310,8 @@ class IslandView(ctx: Context) : View(ctx) {
         drawKeepScreenOnChip(c, w, h, kc)
         drawLiveDownloadOverlay(c, w, h, kc)
         drawLiveNavigationOverlay(c, w, h, kc)
+        drawClipboardStashAndShizukuDock(c, w, h, kc)
+        drawActiveCallOverlay(c, w, h, o, kc)
         c.restore()
         }
 
@@ -5171,6 +5458,8 @@ class IslandView(ctx: Context) : View(ctx) {
         drawKeepScreenOnChip(c, w, h, kc)
         drawLiveDownloadOverlay(c, w, h, kc)
         drawLiveNavigationOverlay(c, w, h, kc)
+        drawClipboardStashAndShizukuDock(c, w, h, kc)
+        drawActiveCallOverlay(c, w, h, o, kc)
         c.restore()
             }
         }
@@ -5410,6 +5699,8 @@ class IslandView(ctx: Context) : View(ctx) {
         drawKeepScreenOnChip(c, w, h, kc)
         drawLiveDownloadOverlay(c, w, h, kc)
         drawLiveNavigationOverlay(c, w, h, kc)
+        drawClipboardStashAndShizukuDock(c, w, h, kc)
+        drawActiveCallOverlay(c, w, h, o, kc)
         c.restore()
         }
 

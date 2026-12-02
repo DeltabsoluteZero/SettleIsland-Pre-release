@@ -267,6 +267,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         attachOemHealthCardIfNeeded()
+        attachWave5ToolsCardIfNeeded()
         super.onResume()
         refreshHeaderState()
     }
@@ -1712,7 +1713,8 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
 
-    private fun attachOemHealthCardIfNeeded() {
+    private fun attachOemHealthCardIfNeeded()
+        attachWave5ToolsCardIfNeeded() {
         try {
             val content = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
             fun findFirstLinear(vg: android.view.ViewGroup): android.widget.LinearLayout? {
@@ -1792,6 +1794,163 @@ class MainActivity : AppCompatActivity() {
             }
 
             targetContainer.addView(card, 0)
+        } catch (_: Throwable) {}
+    }
+
+
+
+    private fun exportPresetShareCode(): String {
+        val sp = getSharedPreferences("settle_island_prefs", android.content.Context.MODE_PRIVATE)
+        val json = org.json.JSONObject()
+        for ((k, v) in sp.all) {
+            if (v != null) json.put(k, v)
+        }
+        return "SI1:" + android.util.Base64.encodeToString(
+            json.toString().toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP
+        )
+    }
+
+    private fun importPresetShareCode(rawCode: String): Boolean {
+        return try {
+            val trimmed = rawCode.trim()
+            val b64 = if (trimmed.startsWith("SI1:")) trimmed.removePrefix("SI1:") else trimmed
+            val decoded = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            val json = org.json.JSONObject(decoded)
+            val ed = getSharedPreferences("settle_island_prefs", android.content.Context.MODE_PRIVATE).edit()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                when (val v = json.get(k)) {
+                    is Boolean -> ed.putBoolean(k, v)
+                    is Int -> ed.putInt(k, v)
+                    is Long -> ed.putLong(k, v)
+                    is Double -> ed.putFloat(k, v.toFloat())
+                    is String -> ed.putString(k, v)
+                }
+            }
+            ed.apply()
+            SettleIslandService.instance?.refresh()
+            IslandView.forceReloadConfig(this)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun showPresetShareCodeDialog() {
+        val currentCode = exportPresetShareCode()
+        val input = android.widget.EditText(this).apply {
+            setText(currentCode)
+            setSelectAllOnFocus(true)
+            maxLines = 4
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Preset Share Code (Export / Import)")
+            .setMessage("Copy your code to share your layout & Prismatic Glass settings, or paste a code below and tap Import.")
+            .setView(input)
+            .setPositiveButton("Import Code") { _, _ ->
+                val ok = importPresetShareCode(input.text.toString())
+                android.widget.Toast.makeText(
+                    this,
+                    if (ok) "Preset imported & applied!" else "Invalid preset code",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNeutralButton("Copy Code") { _, _ ->
+                val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("SettleIsland Preset", currentCode))
+                android.widget.Toast.makeText(this, "Preset code copied!", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun checkGitHubOtaChangelogAndInstall() {
+        android.widget.Toast.makeText(this, "Checking GitHub Releases...", android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            try {
+                val url = java.net.URL("https://api.github.com/repos/DeltabsoluteZero/SettleIsland-Pre-release/releases/latest")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = org.json.JSONObject(body)
+                val tag = json.optString("tag_name", "Latest")
+                val notes = json.optString("body", "No changelog notes provided.").ifBlank { "Bug fixes and visual improvements." }
+                val assets = json.optJSONArray("assets")
+                var apkUrl = json.optString("html_url", "")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        val name = a.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = a.optString("browser_download_url", apkUrl)
+                            break
+                        }
+                    }
+                }
+                runOnUiThread {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Release $tag")
+                        .setMessage(notes)
+                        .setPositiveButton("Download & Install APK") { _, _ ->
+                            if (apkUrl.isNotEmpty()) {
+                                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(apkUrl)))
+                            }
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    android.widget.Toast.makeText(this, "OTA check failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun attachWave5ToolsCardIfNeeded() {
+        try {
+            val content = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+            fun findFirstLinear(vg: android.view.ViewGroup): android.widget.LinearLayout? {
+                for (i in 0 until vg.childCount) {
+                    val ch = vg.getChildAt(i)
+                    if (ch is android.widget.LinearLayout && ch.orientation == android.widget.LinearLayout.VERTICAL) return ch
+                    if (ch is android.view.ViewGroup) findFirstLinear(ch)?.let { return it }
+                }
+                return null
+            }
+            val container = findFirstLinear(content) ?: return
+            if (container.findViewWithTag<android.view.View>("wave5_tools_row") != null) return
+
+            val row = android.widget.LinearLayout(this).apply {
+                tag = "wave5_tools_row"
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                val m = (10 * resources.displayMetrics.density).toInt()
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(m, 0, m, m) }
+            }
+
+            val shareBtn = android.widget.Button(this).apply {
+                text = "Preset Share Code"
+                isAllCaps = false
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { showPresetShareCodeDialog() }
+            }
+            val otaBtn = android.widget.Button(this).apply {
+                text = "OTA Changelog"
+                isAllCaps = false
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { checkGitHubOtaChangelogAndInstall() }
+            }
+            row.addView(shareBtn)
+            row.addView(otaBtn)
+            container.addView(row, minOf(1, container.childCount))
         } catch (_: Throwable) {}
     }
 
