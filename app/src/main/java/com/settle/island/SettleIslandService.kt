@@ -1089,10 +1089,6 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
-        fun postRefreshDelayed(delayMs: Long) {
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refresh() }, delayMs)
-    }
-
     fun refresh() {
         IslandView.forceReloadConfig(this)
         updateForegroundGameState()
@@ -1360,6 +1356,10 @@ class SettleIslandService : NotificationListenerService() {
         h.post { island?.setCastSession(active, target) }
     }
 
+
+    fun postRefreshDelayed(delayMs: Long) {
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ refresh() }, delayMs)
+    }
 
     private var wave3ReceiverRegistered = false
     private val wave3HardwareReceiver = object : android.content.BroadcastReceiver() {

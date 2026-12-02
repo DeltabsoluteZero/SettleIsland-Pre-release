@@ -543,11 +543,26 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     override fun onAttachedToWindow() {
+        activeInstance = this
+        reloadDesignConfigNow()
+        try {
+            val sp = context.getSharedPreferences("settle_island_prefs", Context.MODE_PRIVATE)
+            sp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
+            boundPrefs = sp
+        } catch (_: Throwable) {}
+        try {
+            val defSp = android.preference.PreferenceManager.getDefaultSharedPreferences(context)
+            defSp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
+        } catch (_: Throwable) {}
         super.onAttachedToWindow()
         updateFpsLoop()
     }
 
     override fun onDetachedFromWindow() {
+        if (activeInstance === this) activeInstance = null
+        try {
+            boundPrefs?.unregisterOnSharedPreferenceChangeListener(liveDesignPrefListener)
+        } catch (_: Throwable) {}
         fpsRunning = false
         Choreographer.getInstance().removeFrameCallback(frameCb)
         super.onDetachedFromWindow()
@@ -3423,35 +3438,16 @@ class IslandView(ctx: Context) : View(ctx) {
 
     fun reloadDesignConfigNow() {
         try {
-            cfg = Prefs.read(ctx)
+            cfg = Prefs.read(context)
             frostedGrainShader = null
             requestLayout()
             invalidate()
         } catch (_: Throwable) {}
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        activeInstance = this
-        reloadDesignConfigNow()
-        try {
-            val sp = context.getSharedPreferences("settle_island_prefs", Context.MODE_PRIVATE)
-            sp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
-            boundPrefs = sp
-        } catch (_: Throwable) {}
-        try {
-            val defSp = android.preference.PreferenceManager.getDefaultSharedPreferences(context)
-            defSp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
-        } catch (_: Throwable) {}
-    }
+    
 
-    override fun onDetachedFromWindow() {
-        if (activeInstance === this) activeInstance = null
-        try {
-            boundPrefs?.unregisterOnSharedPreferenceChangeListener(liveDesignPrefListener)
-        } catch (_: Throwable) {}
-        super.onDetachedFromWindow()
-    }
+    
 
     private fun triggerTouchReleaseWobble() {
         // Volume-preserving counter-phase jelly impulse (expands X while compressing Y, then oscillates)
