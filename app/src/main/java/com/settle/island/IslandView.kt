@@ -62,6 +62,166 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
     private companion object {
+
+        @Volatile var activeOtpCode: String = ""
+        @Volatile var activeOtpSource: String = ""
+        @Volatile var activeOtpStartMs: Long = 0L
+        @Volatile var activeOtpExpiresMs: Long = 0L
+        @Volatile var otpCopiedUntilMs: Long = 0L
+
+        // Built-in interactive Timer / Stopwatch state (0 = off, 1 = countdown timer, 2 = stopwatch)
+        @Volatile var timerMode: Int = 0
+        @Volatile var timerRunning: Boolean = false
+        @Volatile var timerTotalMs: Long = 300_000L
+        @Volatile var timerRemainingMs: Long = 300_000L
+        @Volatile var timerEndElapsedMs: Long = 0L
+        @Volatile var swAccumulatedMs: Long = 0L
+        @Volatile var swStartElapsedMs: Long = 0L
+
+        fun publishOtpCode(code: String, source: String) {
+            val now = SystemClock.elapsedRealtime()
+            activeOtpCode = code
+            activeOtpSource = source
+            activeOtpStartMs = now
+            activeOtpExpiresMs = now + 25_000L
+            otpCopiedUntilMs = 0L
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun clearOtpCode() {
+            activeOtpCode = ""
+            activeOtpSource = ""
+            activeOtpExpiresMs = 0L
+            otpCopiedUntilMs = 0L
+        }
+
+        fun hasValidOtp(): Boolean {
+            if (activeOtpCode.isEmpty()) return false
+            val now = SystemClock.elapsedRealtime()
+            if (otpCopiedUntilMs > 0L && now >= otpCopiedUntilMs) {
+                clearOtpCode()
+                return false
+            }
+            if (now >= activeOtpExpiresMs) {
+                clearOtpCode()
+                return false
+            }
+            return true
+        }
+
+        fun startQuickTimer(minutes: Int = 5) {
+            val now = SystemClock.elapsedRealtime()
+            val dur = (minutes.coerceAtLeast(1) * 60_000L)
+            timerMode = 1
+            timerRunning = true
+            timerTotalMs = dur
+            timerRemainingMs = dur
+            timerEndElapsedMs = now + dur
+        }
+
+        fun startStopwatch() {
+            val now = SystemClock.elapsedRealtime()
+            timerMode = 2
+            timerRunning = true
+            swAccumulatedMs = 0L
+            swStartElapsedMs = now
+        }
+
+        fun addTimerMinute() {
+            if (timerMode != 1) {
+                startQuickTimer(1)
+                return
+            }
+            timerTotalMs += 60_000L
+            if (timerRunning) {
+                timerEndElapsedMs += 60_000L
+            } else {
+                timerRemainingMs += 60_000L
+            }
+        }
+
+        fun toggleTimerPause() {
+            val now = SystemClock.elapsedRealtime()
+            when (timerMode) {
+                1 -> {
+                    if (timerRunning) {
+                        timerRemainingMs = (timerEndElapsedMs - now).coerceAtLeast(0L)
+                        timerRunning = false
+                    } else {
+                        if (timerRemainingMs <= 0L) timerRemainingMs = timerTotalMs
+                        timerEndElapsedMs = now + timerRemainingMs
+                        timerRunning = true
+                    }
+                }
+                2 -> {
+                    if (timerRunning) {
+                        swAccumulatedMs += (now - swStartElapsedMs).coerceAtLeast(0L)
+                        timerRunning = false
+                    } else {
+                        swStartElapsedMs = now
+                        timerRunning = true
+                    }
+                }
+            }
+        }
+
+        fun resetTimer() {
+            timerMode = 0
+            timerRunning = false
+            timerRemainingMs = 0L
+            timerEndElapsedMs = 0L
+            swAccumulatedMs = 0L
+            swStartElapsedMs = 0L
+        }
+
+        fun getCurrentTimerMs(): Long {
+            val now = SystemClock.elapsedRealtime()
+            return when (timerMode) {
+                1 -> {
+                    if (timerRunning) {
+                        val rem = timerEndElapsedMs - now
+                        if (rem <= 0L) {
+                            timerRunning = false
+                            timerRemainingMs = 0L
+                            0L
+                        } else rem
+                    } else timerRemainingMs
+                }
+                2 -> {
+                    if (timerRunning) swAccumulatedMs + (now - swStartElapsedMs).coerceAtLeast(0L)
+                    else swAccumulatedMs
+                }
+                else -> 0L
+            }
+        }
+
+        fun formatTimerText(): String {
+            val ms = getCurrentTimerMs()
+            val totalSec = (ms / 1000L).coerceAtLeast(0L)
+            val hrs = totalSec / 3600L
+            val mins = (totalSec % 3600L) / 60L
+            val secs = totalSec % 60L
+            return if (timerMode == 2 && hrs == 0L) {
+                val tenths = ((ms % 1000L) / 100L).toInt()
+                String.format("%02d:%02d.%d", mins, secs, tenths)
+            } else if (hrs > 0L) {
+                String.format("%d:%02d:%02d", hrs, mins, secs)
+            } else {
+                String.format("%02d:%02d", mins, secs)
+            }
+        }
+
+        fun getTimerProgress(): Float {
+            return when (timerMode) {
+                1 -> {
+                    val tot = timerTotalMs.coerceAtLeast(1L).toFloat()
+                    (getCurrentTimerMs().toFloat() / tot).coerceIn(0f, 1f)
+                }
+                2 -> ((getCurrentTimerMs() % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
+                else -> 0f
+            }
+        }
+
         const val Z_BODY = 0
         const val Z_BAR = 1
         const val Z_CTRL = 2
@@ -2651,19 +2811,19 @@ class IslandView(ctx: Context) : View(ctx) {
 
         lyricRect.set(padX, stripTop, w - padX, stripBot)
         p.style = Paint.Style.FILL
-        p.color = Color.argb((125 * alphaFrac).toInt(), 255, 255, 255).let {
-            Color.argb((42 * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+        p.color = Color.argb((125f * alphaFrac).toInt(), 255, 255, 255).let {
+            Color.argb((42f * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
         }
         c.drawRoundRect(lyricRect, dp(8f), dp(8f), p)
 
         p.style = Paint.Style.STROKE
         p.strokeWidth = dp(0.8f)
-        p.color = Color.argb((65 * alphaFrac).toInt(), 255, 255, 255)
+        p.color = Color.argb((65f * alphaFrac).toInt(), 255, 255, 255)
         c.drawRoundRect(lyricRect, dp(8f), dp(8f), p)
         p.style = Paint.Style.FILL
 
         // Pulsing lyric indicator dot
-        p.color = Color.argb((235 * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+        p.color = Color.argb((235f * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
         c.drawCircle(padX + dp(10f), (stripTop + stripBot) * 0.5f, dp(3.0f), p)
 
         val fallbackLine = buildString {
@@ -2674,7 +2834,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val line = currentLyricLine.ifEmpty { fallbackLine }
 
         p.textSize = dp(10.5f)
-        p.color = Color.argb((235 * alphaFrac).toInt(), 245, 248, 255)
+        p.color = Color.argb((235f * alphaFrac).toInt(), 245, 248, 255)
         val textLeft = padX + dp(18f)
         val textRight = w - padX - dp(8f)
         c.save()
@@ -2833,11 +2993,11 @@ class IslandView(ctx: Context) : View(ctx) {
 
         volBarRect.set(left, top, right, bot)
         p.style = Paint.Style.FILL
-        p.color = Color.argb((42 * alphaFrac).toInt(), 255, 255, 255)
+        p.color = Color.argb((42f * alphaFrac).toInt(), 255, 255, 255)
         c.drawRoundRect(volBarRect, dp(11f), dp(11f), p)
 
         // Speaker icon
-        p.color = Color.argb((220 * alphaFrac).toInt(), 240, 246, 255)
+        p.color = Color.argb((220f * alphaFrac).toInt(), 240, 246, 255)
         val spX = left + dp(11f)
         c.drawRect(spX - dp(2.5f), cy - dp(2.5f), spX, cy + dp(2.5f), p)
         metaballPath.reset()
@@ -2854,20 +3014,20 @@ class IslandView(ctx: Context) : View(ctx) {
         val trackW = (trackR - trackL).coerceAtLeast(dp(20f))
 
         // Track background
-        p.color = Color.argb((55 * alphaFrac).toInt(), 255, 255, 255)
+        p.color = Color.argb((55f * alphaFrac).toInt(), 255, 255, 255)
         c.drawRoundRect(trackL, cy - dp(2.4f), trackR, cy + dp(2.4f), dp(2.4f), dp(2.4f), p)
 
         // Active fill
-        p.color = Color.argb((240 * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+        p.color = Color.argb((240f * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
         c.drawRoundRect(trackL, cy - dp(2.4f), trackL + trackW * volFrac, cy + dp(2.4f), dp(2.4f), dp(2.4f), p)
 
         // Thumb knob
-        p.color = Color.argb((255 * alphaFrac).toInt(), 255, 255, 255)
+        p.color = Color.argb((255f * alphaFrac).toInt(), 255, 255, 255)
         c.drawCircle(trackL + trackW * volFrac, cy, if (scrubbingVolume) dp(5.8f) else dp(4.4f), p)
 
         // Percentage text
         p.textSize = dp(9.8f)
-        p.color = Color.argb((225 * alphaFrac).toInt(), 240, 246, 255)
+        p.color = Color.argb((225f * alphaFrac).toInt(), 240, 246, 255)
         drawShadowedText(c, "${(volFrac * 100f).roundToInt()}%", trackR + dp(7f), cy + dp(3.4f), p)
     }
 
@@ -2983,15 +3143,15 @@ class IslandView(ctx: Context) : View(ctx) {
 
             timerBtnRect.set(pad, btnY, midX - dp(6f), btnY + btnH)
             p.style = Paint.Style.FILL
-            p.color = Color.argb((48 * alphaFrac).toInt(), 251, 146, 60)
+            p.color = Color.argb((48f * alphaFrac).toInt(), 251, 146, 60)
             c.drawRoundRect(timerBtnRect, dp(12f), dp(12f), p)
             p.textSize = dp(11.5f)
-            p.color = Color.argb((245 * alphaFrac).toInt(), 255, 255, 255)
+            p.color = Color.argb((245f * alphaFrac).toInt(), 255, 255, 255)
             val t1 = "⏱ 5m TIMER"
             drawShadowedText(c, t1, timerBtnRect.centerX() - p.measureText(t1) * 0.5f, timerBtnRect.centerY() + dp(4f), p)
 
             timerBtnRect.set(midX + dp(6f), btnY, w - pad, btnY + btnH)
-            p.color = Color.argb((46 * alphaFrac).toInt(), 56, 189, 248)
+            p.color = Color.argb((46f * alphaFrac).toInt(), 56, 189, 248)
             c.drawRoundRect(timerBtnRect, dp(12f), dp(12f), p)
             val t2 = "⏱ STOPWATCH"
             drawShadowedText(c, t2, timerBtnRect.centerX() - p.measureText(t2) * 0.5f, timerBtnRect.centerY() + dp(4f), p)
@@ -3005,9 +3165,9 @@ class IslandView(ctx: Context) : View(ctx) {
 
         p.style = Paint.Style.STROKE
         p.strokeWidth = dp(3f)
-        p.color = Color.argb((55 * alphaFrac).toInt(), 255, 255, 255)
+        p.color = Color.argb((55f * alphaFrac).toInt(), 255, 255, 255)
         c.drawCircle(ringCx, ringCy, ringR, p)
-        p.color = Color.argb((245 * alphaFrac).toInt(), 251, 146, 60)
+        p.color = Color.argb((245f * alphaFrac).toInt(), 251, 146, 60)
         c.drawArc(
             ringCx - ringR, ringCy - ringR, ringCx + ringR, ringCy + ringR,
             -90f, 360f * getTimerProgress(), false, p
@@ -3015,7 +3175,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
         p.style = Paint.Style.FILL
         p.textSize = dp(22f)
-        p.color = Color.argb((250 * alphaFrac).toInt(), 255, 255, 255)
+        p.color = Color.argb((250f * alphaFrac).toInt(), 255, 255, 255)
         drawShadowedText(c, formatTimerText(), dp(64f), ringCy + dp(7.5f), p)
 
         // Three direct control buttons: [+1m] | [PAUSE/RESUME] | [RESET]
@@ -3030,16 +3190,16 @@ class IslandView(ctx: Context) : View(ctx) {
             "RESET"
         )
         for (i in 0..2) {
-            val bx = pad + i * (eachW + gap)
+            val bx = pad + i.toFloat() * (eachW + gap)
             timerBtnRect.set(bx, ctrlY, bx + eachW, ctrlY + ctrlH)
             p.color = if (i == 1) {
-                Color.argb((72 * alphaFrac).toInt(), 251, 146, 60)
+                Color.argb((72f * alphaFrac).toInt(), 251, 146, 60)
             } else {
-                Color.argb((42 * alphaFrac).toInt(), 255, 255, 255)
+                Color.argb((42f * alphaFrac).toInt(), 255, 255, 255)
             }
             c.drawRoundRect(timerBtnRect, dp(10f), dp(10f), p)
             p.textSize = dp(10.5f)
-            p.color = Color.argb((245 * alphaFrac).toInt(), 255, 255, 255)
+            p.color = Color.argb((245f * alphaFrac).toInt(), 255, 255, 255)
             val lw = p.measureText(labels[i])
             drawShadowedText(c, labels[i], timerBtnRect.centerX() - lw * 0.5f, timerBtnRect.centerY() + dp(3.8f), p)
         }
