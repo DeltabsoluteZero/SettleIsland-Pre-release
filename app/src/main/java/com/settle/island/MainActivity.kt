@@ -92,6 +92,7 @@ class MainActivity : AppCompatActivity() {
             prevHandler?.uncaughtException(thread, throwable)
         }
         super.onCreate(savedInstanceState)
+        LiquidGlassAppTheme.apply(this)
         try {
 
         val spInit = getSharedPreferences("island", Context.MODE_PRIVATE)
@@ -270,6 +271,7 @@ class MainActivity : AppCompatActivity() {
         attachOemHealthCardIfNeeded()
         attachWave5ToolsCardIfNeeded()
         super.onResume()
+        LiquidGlassAppTheme.apply(this)
         refreshHeaderState()
     }
 
