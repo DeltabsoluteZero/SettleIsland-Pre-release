@@ -1284,6 +1284,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var carouselVelX = 0f
     private var lastFrameNano = 0L
     private var wasExpandedLayout = false
+    private var touchHeld = false
     private var smoothHE = 0f
     private var velHE = 0f
     private var notifSpring = 1f
@@ -1340,6 +1341,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val bRight = bLeft + bw + splitExtraW()
 
         fun resetTouchState() {
+            touchHeld = false
             scrubbingTrack = false
             scrubFrac = -1f
             swipeDownX = -1f
@@ -1416,7 +1418,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     swipeDownX = ev.x
                     swipeDownY = ev.y
                     isSwipingCarousel = false
-                    press = 0.85f
+                    touchHeld = true
                     jellyX = 0.032f
                     jellyY = -0.022f
                     postInvalidateOnAnimation()
@@ -1522,6 +1524,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                touchHeld = true
                 swipeDownX = ev.x
                 swipeDownY = ev.y
                 if (hasMediaTrack && ev.y in seekTop..ctrlTop && localX in dp(16f)..(bw - dp(16f))) {
@@ -2466,7 +2469,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val frameDt = if (rawDtSec > 0.05f) 0.008f else rawDtSec.coerceIn(0.001f, 0.033f)
 
         val targetK = if (expanded) 1f else 0f
-        val subSteps = 4
+        val subSteps = 6
         val subDt = frameDt / subSteps
 
         val activeAnim = abs(targetK - k) > 0.0005f ||
@@ -2478,12 +2481,12 @@ class IslandView(ctx: Context) : View(ctx) {
 
         if (activeAnim) {
             // Width blooms first on open; height tucks in first on close
-            val stiffW = if (expanded) 310f else 285f
-            val dampW  = if (expanded) 22.0f else 25.5f
-            val stiffH = if (expanded) 245f else 345f
-            val dampH  = if (expanded) 19.8f else 27.5f
-            val stiffK = if (expanded) 275f else 315f
-            val dampK  = if (expanded) 21.0f else 26.5f
+            val stiffW = if (expanded) 295f else 270f
+            val dampW  = if (expanded) 21.2f else 24.2f
+            val stiffH = if (expanded) 232f else 325f
+            val dampH  = if (expanded) 18.8f else 26.2f
+            val stiffK = if (expanded) 265f else 300f
+            val dampK  = if (expanded) 20.2f else 25.2f
 
             for (step in 0 until subSteps) {
                 val aW = (targetK - kW) * stiffW - velKW * dampW
@@ -2529,12 +2532,13 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
-        // Smooth touch press & jelly squash-and-stretch recovery
-        val jellyDecay = (1f - kotlin.math.exp(-24f * frameDt)).coerceIn(0.06f, 0.55f)
-        if (abs(press) > 0.001f || abs(jellyX) > 0.001f || abs(jellyY) > 0.001f) {
-            if (!scrubbingTrack && swipeDownX < 0f) {
-                press += (0f - press) * jellyDecay
-            }
+        // Cushioned touch compression & jelly squash-and-stretch recovery
+        val targetPress = if (touchHeld || scrubbingTrack) 1f else 0f
+        val pressRate = (1f - kotlin.math.exp(-32f * frameDt)).coerceIn(0.10f, 0.65f)
+        val jellyDecay = (1f - kotlin.math.exp(-22f * frameDt)).coerceIn(0.06f, 0.50f)
+        if (abs(targetPress - press) > 0.001f || abs(jellyX) > 0.001f || abs(jellyY) > 0.001f) {
+            press += (targetPress - press) * pressRate
+            if (abs(targetPress - press) < 0.002f) press = targetPress
             jellyX += (0f - jellyX) * jellyDecay
             jellyY += (0f - jellyY) * jellyDecay
             postInvalidateOnAnimation()
@@ -2622,7 +2626,7 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         val acc2 = if (callActive || navActive || torchActive || sysAlertActive) acc else baseAcc2
         val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
-        val rad = lerp(dp(sh.cr), dp(34f), kc).coerceAtMost(min(w, h) / 2)
+        val rad = lerp(dp(sh.cr), dp(34f), min(kW, kH).coerceIn(0f, 1f)).coerceAtMost(min(w, h) / 2)
         val nowMs = SystemClock.elapsedRealtime()
         val rawDtMs = nowMs - lastFrameMs
         val dt = if (lastFrameMs == 0L || rawDtMs > 64L) 0.008f else (rawDtMs / 1000f).coerceIn(0.001f, 0.033f)
