@@ -36,3 +36,4 @@ jobs:
           name: SettleIsland v2.0.${{ github.run_number }}
           body: Automated build #${{ github.run_number }} (${{ github.sha }})
           files: SettleIsland-v2.0.${{ github.run_number }}.apk
+          body_path: CHANGELOG.md

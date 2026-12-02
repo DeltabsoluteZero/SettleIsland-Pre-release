@@ -304,7 +304,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshHeaderState() {
         val running = SettleIslandService.isOverlayActive || (SettleIslandService.instance?.isViewAttached() == true)
-        statusSubtitle.text = if (running) "Overlay active • Material 3" else "Overlay stopped • Tap Start to enable"
+        statusSubtitle.text = if (running) "Overlay active - Material 3" else "Overlay stopped - Tap Start to enable"
         powerButton.text = if (running) "Stop" else "Start"
     }
 
@@ -348,7 +348,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
         val previewTitle = TextView(this).apply {
-            text = "SettleIsland  •  ${c.bg.uppercase()}  •  ${c.viz.uppercase()}"
+            text = "SettleIsland  |  ${c.bg.uppercase()}  |  ${c.viz.uppercase()}"
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
             setTextColor(
                 if (c.bg == "glass" || c.bg == "frosted")
@@ -363,7 +363,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val previewSub = TextView(this).apply {
-            text = "Blur ${c.glassBlurRadius}dp • Opacity ${c.glassOpacity}% • Accent: ${c.accent.uppercase()} • Tap to collapse"
+            text = "Blur ${c.glassBlurRadius}dp - Opacity ${c.glassOpacity}% - Accent: ${c.accent.uppercase()} - Tap to collapse"
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
             setTextColor(
                 if (c.bg == "glass" || c.bg == "frosted")
@@ -662,9 +662,9 @@ class MainActivity : AppCompatActivity() {
             text = when {
                 NearbyDeviceScanner.isScanning -> "Scanning nearby devices..."
                 foundList.isNotEmpty() -> foundList.joinToString("\n") { d ->
-                    val bat = if (d.battery >= 0) " • ${d.battery}%" else ""
+                    val bat = if (d.battery >= 0) " - ${d.battery}%" else ""
                     val tag = if (d.connected) "Connected" else "${d.rssi} dBm"
-                    "• ${d.name} (${d.kind})$bat — $tag"
+                    "- ${d.name} (${d.kind})$bat — $tag"
                 }
                 else -> "No nearby devices scanned yet"
             }
@@ -857,7 +857,7 @@ class MainActivity : AppCompatActivity() {
 
         val updCard = addM3Card(
             "SettleIsland Updates",
-            "Installed version: $installedVer • Repo: DeltabsoluteZero/SettleIsland-Pre-release"
+            "Installed version: $installedVer - Repo: DeltabsoluteZero/SettleIsland-Pre-release"
         )
 
         addM3Switch(updCard, "Auto-Check Updates on Launch", "Scan GitHub Releases automatically when opening app", c.autoScanUpdates) {
@@ -1242,8 +1242,8 @@ class MainActivity : AppCompatActivity() {
         if (code == "nav") {
             LiveActivityHub.navItem = LiveActivityHub.LiveItem(
                 kind = LiveActivityHub.ActivityKind.NAVIGATION,
-                title = "↱ 250m • Turn right",
-                subtitle = "Sukhumvit Rd • 6 min ETA",
+                title = "↱ 250m - Turn right",
+                subtitle = "Sukhumvit Rd - 6 min ETA",
                 badge = "NAV",
                 accentHex = "#34D399"
             )
@@ -1270,7 +1270,7 @@ class MainActivity : AppCompatActivity() {
         when (code) {
             "boom" -> svc.testPixelBoom()
             "otp" -> svc.showOtp("Security", "849201")
-            "live" -> svc.updateLiveActivity("AMD Radeon Overlay", "84 FPS • 60°C", "LIVE")
+            "live" -> svc.updateLiveActivity("AMD Radeon Overlay", "84 FPS - 60°C", "LIVE")
             "rec" -> svc.setScreenRec(true)
             "focus" -> svc.startPomodoro(25)
         }
@@ -1763,7 +1763,7 @@ class MainActivity : AppCompatActivity() {
 
             val titleTv = android.widget.TextView(this).apply {
                 text = if (overlayOk && notifOk && batteryOk) {
-                    "System Health: All Permissions & Battery Unrestricted ✓"
+                    "System Health: All Permissions & Battery Ready"
                 } else {
                     "System Health Check (Tap to Fix Missing Items)"
                 }
@@ -1774,7 +1774,7 @@ class MainActivity : AppCompatActivity() {
             card.addView(titleTv)
 
             val statusTv = android.widget.TextView(this).apply {
-                text = "Overlay: ${if (overlayOk) "✓" else "Missing"}  •  Notifications: ${if (notifOk) "✓" else "Missing"}  •  Battery: ${if (batteryOk) "Unrestricted ✓" else "Restricted"}"
+                text = "Overlay: ${if (overlayOk) "OK" else "Missing"}  |  Notifications: ${if (notifOk) "OK" else "Missing"}  |  Battery: ${if (batteryOk) "Unrestricted" else "Restricted"}"
                 textSize = 12f
                 setTextColor(android.graphics.Color.rgb(203, 213, 225))
             }

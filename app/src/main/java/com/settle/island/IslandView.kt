@@ -3056,8 +3056,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
         val fallbackLine = buildString {
             append(title.ifEmpty { "Now Playing" })
-            if (artist.isNotEmpty()) append("  •  ").append(artist)
-            else if (albumName.isNotEmpty()) append("  •  ").append(albumName)
+            if (artist.isNotEmpty()) append("  |  ").append(artist)
+            else if (albumName.isNotEmpty()) append("  |  ").append(albumName)
         }
         val line = currentLyricLine.ifEmpty { fallbackLine }
 
@@ -3287,7 +3287,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
         p.textSize = dp(9.5f)
         p.color = accent
-        val label = if (isCopied) "COPIED ✓" else "COPY"
+        val label = if (isCopied) "COPIED" else "COPY"
         val lw = p.measureText(label)
         drawShadowedText(c, label, badgeL + (badgeW - lw) * 0.5f, cy + dp(3.4f), p)
 
@@ -4265,7 +4265,7 @@ class IslandView(ctx: Context) : View(ctx) {
         } else {
             Color.argb((210f * alphaFrac).toInt(), 235, 242, 255)
         }
-        val tag = if (keepScreenOnActive) "☀ AWAKE" else "☀ SLEEP"
+        val tag = if (keepScreenOnActive) "AWAKE" else "SLEEP"
         val tw = p.measureText(tag)
         c.drawText(tag, left + (chipW - tw) * 0.5f, top + dp(13.2f), p)
         p.style = prevStyle
@@ -4331,7 +4331,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
             p.textSize = dp(11.5f)
             p.color = Color.argb((235f * alphaFrac).toInt(), 52, 211, 153)
-            val sub = "${callApp.ifEmpty { "Voice Call" }}  •  ${formatCallDuration()}"
+            val sub = "${callApp.ifEmpty { "Voice Call" }}  |  ${formatCallDuration()}"
             c.drawText(sub, dp(60f), topY + dp(34f), p)
 
             // Live voice waveform bars
@@ -4370,7 +4370,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
 
             drawCallBtn(callMuteRect, if (callMuted) "Muted" else "Mute", callMuted, sky)
-            drawCallBtn(callSpeakerRect, if (callSpeaker) "Speaker ✓" else "Speaker", callSpeaker, emerald)
+            drawCallBtn(callSpeakerRect, if (callSpeaker) "Speaker On" else "Speaker", callSpeaker, emerald)
             drawCallBtn(callEndRect, "End", true, crimson)
         }
 
@@ -4386,7 +4386,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
         val dockBottom = h - dp(10f)
         val dockTop = dockBottom - dp(20f)
-        var cursorRight = w - dp(84f) // Leave room for ☀ AWAKE on far right
+        var cursorRight = w - dp(84f) // Leave room for AWAKE on far right
 
         // 1. Shizuku Screenshot & Lock Chips
         val shotW = dp(52f)
@@ -4395,7 +4395,7 @@ class IslandView(ctx: Context) : View(ctx) {
         c.drawRoundRect(shotBtnRect, dp(10f), dp(10f), p)
         p.textSize = dp(8.5f)
         p.color = Color.argb((235f * alphaFrac).toInt(), 186, 230, 253)
-        c.drawText("📸 SHOT", shotBtnRect.left + dp(6f), dockTop + dp(13f), p)
+        c.drawText("SHOT", shotBtnRect.centerX() - p.measureText("SHOT") * 0.5f, dockTop + dp(13f), p)
         cursorRight = shotBtnRect.left - dp(6f)
 
         val lockW = dp(50f)
@@ -4403,7 +4403,7 @@ class IslandView(ctx: Context) : View(ctx) {
         p.color = Color.argb((38f * alphaFrac).toInt(), 192, 132, 252)
         c.drawRoundRect(lockBtnRect, dp(10f), dp(10f), p)
         p.color = Color.argb((235f * alphaFrac).toInt(), 233, 213, 255)
-        c.drawText("🔒 LOCK", lockBtnRect.left + dp(6f), dockTop + dp(13f), p)
+        c.drawText("LOCK", lockBtnRect.centerX() - p.measureText("LOCK") * 0.5f, dockTop + dp(13f), p)
         cursorRight = lockBtnRect.left - dp(6f)
 
         // 2. Live Battery Temperature Pill (if available)
@@ -4429,7 +4429,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(clipSlotRects[0], dp(10f), dp(10f), p)
                 p.color = Color.argb((235f * alphaFrac).toInt(), 248, 250, 252)
                 val label = android.text.TextUtils.ellipsize(
-                    "📋 $latest", android.text.TextPaint(p), maxChipW - dp(10f), android.text.TextUtils.TruncateAt.END
+                    "CLIP: $latest", android.text.TextPaint(p), maxChipW - dp(10f), android.text.TextUtils.TruncateAt.END
                 ).toString()
                 c.drawText(label, dp(21f), dockTop + dp(13f), p)
             }
@@ -4978,7 +4978,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(dp(12f), h / 2f - dp(5f), dp(24f), h / 2f + dp(5f), dp(2f), dp(2f), p)
                 p.style = Paint.Style.FILL
                 p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
-                val lbl = if (castTargetName.isNotEmpty()) "CAST • $castTargetName" else "CASTING"
+                val lbl = if (castTargetName.isNotEmpty()) "CAST - $castTargetName" else "CASTING"
                 drawShadowedText(c, fitText(lbl, max(0f, w - dp(42f))), dp(30f), h / 2f + dp(4f), p)
             }
             applyTextShadow(false)
@@ -5005,7 +5005,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 rightReserve = bw + dp(18f)
             }
             p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
-            val txt = if (liveActivitySub.isNotEmpty()) "$liveActivityTitle • $liveActivitySub" else liveActivityTitle
+            val txt = if (liveActivitySub.isNotEmpty()) "$liveActivityTitle - $liveActivitySub" else liveActivityTitle
             drawShadowedText(c, fitText(txt, max(0f, w - dp(14f) - rightReserve)), dp(14f), h / 2f + dp(4f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -5018,7 +5018,7 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
             p.textAlign = Paint.Align.CENTER
-            drawShadowedText(c, "DRAG • PINCH (${(cfg.scale * 100).roundToInt()}%)", w / 2f, h / 2f + dp(4f), p)
+            drawShadowedText(c, "DRAG - PINCH (${(cfg.scale * 100).roundToInt()}%)", w / 2f, h / 2f + dp(4f), p)
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -5122,7 +5122,7 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(true)
             if (kc < 0.35f) {
                 p.typeface = boldTypeface; p.textSize = dp(12.5f); p.color = Color.WHITE
-                val compactTxt = if (navDistance.isNotEmpty()) "$navDistance • $navStreet" else navStreet
+                val compactTxt = if (navDistance.isNotEmpty()) "$navDistance - $navStreet" else navStreet
                 drawShadowedText(c, fitText(compactTxt, maxW), tx, h / 2f + dp(4.5f), p)
             } else {
                 p.typeface = boldTypeface; p.textSize = dp(16f); p.color = acc
@@ -5181,7 +5181,7 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(10.5f)
             p.color = acc
-            val topHeader = if (notifCustomTag.isNotEmpty()) "${notifApp.uppercase()} • $notifCustomTag" else notifApp.uppercase()
+            val topHeader = if (notifCustomTag.isNotEmpty()) "${notifApp.uppercase()} - $notifCustomTag" else notifApp.uppercase()
             drawShadowedText(c, fitText(topHeader, maxW), tx, ay + dp(11f), p)
 
             p.typeface = boldTypeface; p.textSize = dp(14.5f)
@@ -5332,7 +5332,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
             p.typeface = baseTypeface; p.textSize = dp(11f); p.color = Color.argb(210, 255, 255, 255)
             p.textAlign = Paint.Align.RIGHT
-            drawShadowedText(c, if (localStopwatchRunning) "Focus • Tap pause" else "Paused • Swipe reset", w - dp(12f), h / 2f + dp(4f), p)
+            drawShadowedText(c, if (localStopwatchRunning) "Focus - Tap pause" else "Paused - Swipe reset", w - dp(12f), h / 2f + dp(4f), p)
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -5542,10 +5542,10 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 var bx = tx
                 if (cfg.showDeviceBadge) {
-                    val codecPart = if (deviceKind == "bt" && deviceCodec.isNotEmpty()) " • $deviceCodec" else ""
+                    val codecPart = if (deviceKind == "bt" && deviceCodec.isNotEmpty()) " - $deviceCodec" else ""
                     val btBatStr = if (deviceKind == "bt") formatBtBatteryText() else ""
-                    val btBatPart = if (btBatStr.isNotEmpty()) " • $btBatStr" else ""
-                    val volSuffix = "$codecPart$btBatPart • $volumePct%"
+                    val btBatPart = if (btBatStr.isNotEmpty()) " - $btBatStr" else ""
+                    val volSuffix = "$codecPart$btBatPart - $volumePct%"
                     val fixedDevW = dp(13f) + p.measureText(volSuffix) + dp(8f)
                     val availForName = max(0f, rightLimit - bx - batW - fpsW - netW - fixedDevW)
                     p.color = Color.argb((aa * 240).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
@@ -5604,8 +5604,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 applyTextShadow(true)
                 val infoLine = when {
                     liveLyricLine.isNotBlank() -> liveLyricLine
-                    albumName.isNotBlank() -> "Album: $albumName • ${playerAppName.ifEmpty { "Media" }}"
-                    else -> "Playing on ${playerAppName.ifEmpty { "Media Player" }} • ${fmt(pos())} / ${fmt(duration)}"
+                    albumName.isNotBlank() -> "Album: $albumName - ${playerAppName.ifEmpty { "Media" }}"
+                    else -> "Playing on ${playerAppName.ifEmpty { "Media Player" }} - ${fmt(pos())} / ${fmt(duration)}"
                 }
                 p.color = Color.argb(al, Color.red(acc), Color.green(acc), Color.blue(acc))
                 drawMusicNoteIcon(c, bx0 + dp(14f), py + dp(2f), dp(5.5f))

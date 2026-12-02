@@ -289,7 +289,7 @@ class SettleIslandService : NotificationListenerService() {
                     if (lastRingerMode != -1 && mode != lastRingerMode) {
                         val (title, sub, col) = when (mode) {
                             AudioManager.RINGER_MODE_SILENT -> Triple("Silent Mode", "Calls & alerts muted", Color.rgb(255, 107, 107))
-                            AudioManager.RINGER_MODE_VIBRATE -> Triple("Vibrate Mode", "Ring muted • Vibrate on", Color.rgb(255, 212, 59))
+                            AudioManager.RINGER_MODE_VIBRATE -> Triple("Vibrate Mode", "Ring muted - Vibrate on", Color.rgb(255, 212, 59))
                             else -> Triple("Ring Mode", "Sound alerts active", Color.rgb(77, 171, 247))
                         }
                         island?.showSystemAlert(title, sub, col, "bell", 2400L)
@@ -693,7 +693,7 @@ class SettleIslandService : NotificationListenerService() {
             setOnClickListener { submitInlineReply() }
         }
         val closeBtn = TextView(this).apply {
-            text = "✕"
+            text = ""
             setTextColor(Color.argb(190, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(dpI(6f), dpI(6f), dpI(6f), dpI(6f))
