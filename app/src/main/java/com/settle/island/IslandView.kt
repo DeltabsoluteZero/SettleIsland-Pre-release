@@ -531,7 +531,11 @@ class IslandView(ctx: Context) : View(ctx) {
     private var dlApp = ""; private var dlTitle = ""; private var dlPct = 0; private var dlIcon: Bitmap? = null
     private val clearDownload = Runnable {
         hasDownloadProgress = false
-        requestLayout()
+        val wantBig = expanded || k > 0.003f || kW > 0.003f || kH > 0.003f || particles.isNotEmpty()
+        if (wantBig != wasExpandedLayout) {
+            wasExpandedLayout = wantBig
+            requestLayout()
+        }
         invalidate()
     }
 
@@ -1548,14 +1552,16 @@ class IslandView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(w: Int, h: Int) {
         val activeBig = expanded || k > 0.003f || kW > 0.003f || kH > 0.003f || particles.isNotEmpty()
+        val tightGlass = particles.isEmpty() && (cfg.bg == "glass" || cfg.bg == "frosted") && cfg.glassBlurRadius > 0
         if (activeBig) {
-            val tightBlur = particles.isEmpty() && (cfg.bg == "glass" || cfg.bg == "frosted") && cfg.glassBlurRadius > 0
-            val padX = if (tightBlur) dp(18f) else dp(32f)
-            val padY = if (tightBlur) dp(14f) else dp(40f)
+            val padX = if (tightGlass) dp(4f) else dp(32f)
+            val padY = if (tightGlass) dp(4f) else dp(40f)
             setMeasuredDimension((wE() + padX).roundToInt(), (hE() + padY).roundToInt())
         } else {
             val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
-            setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt())
+            val padX = if (tightGlass) dp(2f) else dp(8f)
+            val padY = if (tightGlass) dp(2f) else dp(6f)
+            setMeasuredDimension((wC() + padX).roundToInt() + splitPad, (hC() + padY + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt())
         }
     }
 
@@ -1727,17 +1733,20 @@ class IslandView(ctx: Context) : View(ctx) {
 
         fun collapseNow() {
             quickDockOpen = false; lyricsDrawerOpen = false; expanded = false
+            touchHeld = false
+            wobblyX = 0f; wobblyY = 0f; wobblyVelX = 0f; wobblyVelY = 0f
+            jellyX = 0f; jellyY = 0f
             springVelK = -0.35f
             velKW = -0.25f
             velKH = -0.45f
-            collapseCooldownUntil = now + 160L
+            collapseCooldownUntil = now + 180L
             if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
             postInvalidateOnAnimation()
-            SettleIslandService.instance?.refresh()
         }
 
         // 0A. Outside Touch Escape: tapping anywhere outside an expanded island closes it immediately
         if (ev.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            touchHeld = false
             resetTouchState()
             if (expanded && !cfg.dragMode) {
                 collapseNow()

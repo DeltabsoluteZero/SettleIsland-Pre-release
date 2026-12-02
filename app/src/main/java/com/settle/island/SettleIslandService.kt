@@ -901,17 +901,18 @@ class SettleIslandService : NotificationListenerService() {
         val d = resources.displayMetrics.density
         lp.x = (cfg.x * d).toInt()
         lp.y = if (cfg.shape.attached) 0 else (cfg.y * d).toInt()
-        if (Build.VERSION.SDK_INT >= 31) {
-            try {
-                if (cfg.bg == "glass") {
-                    lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
-                    lp.dimAmount = 0f
-                lp.blurBehindRadius = (22 * d).toInt()
-                } else {
-                    lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
-                    lp.blurBehindRadius = 0
-                }
-            } catch (_: Throwable) {}
+        val isGlass = (cfg.bg == "glass" || cfg.bg == "frosted" || Prefs.sp(this).getBoolean("liquidGlass", false))
+        val blurPx = if (isGlass && cfg.glassBlurRadius > 0) {
+            (cfg.glassBlurRadius * d * 1.45f).toInt().coerceIn(8, 180)
+        } else 0
+        if (blurPx > 0) {
+            lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
+            lp.dimAmount = 0f
+            if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = blurPx
+        } else {
+            lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
+            lp.dimAmount = 0f
+            if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
         }
     }
 
