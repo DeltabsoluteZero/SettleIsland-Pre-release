@@ -345,6 +345,7 @@ class MainActivity : AppCompatActivity() {
             3 -> renderUpdatesTab(c)
             4 -> renderSystemTab(c)
         }
+        LiquidGlassAppTheme.apply(this)
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1881,7 +1882,7 @@ class MainActivity : AppCompatActivity() {
 
 
     private fun exportPresetShareCode(): String {
-        val sp = getSharedPreferences("settle_island_prefs", android.content.Context.MODE_PRIVATE)
+        val sp = Prefs.sp(this)
         val json = org.json.JSONObject()
         for ((k, v) in sp.all) {
             if (v != null) json.put(k, v)
@@ -1898,7 +1899,7 @@ class MainActivity : AppCompatActivity() {
             val b64 = if (trimmed.startsWith("SI1:")) trimmed.removePrefix("SI1:") else trimmed
             val decoded = String(android.util.Base64.decode(b64, android.util.Base64.DEFAULT), Charsets.UTF_8)
             val json = org.json.JSONObject(decoded)
-            val ed = getSharedPreferences("settle_island_prefs", android.content.Context.MODE_PRIVATE).edit()
+            val ed = Prefs.sp(this).edit()
             val keys = json.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
@@ -1911,6 +1912,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             ed.apply()
+            renderActiveTab()
             SettleIslandService.instance?.refresh()
             IslandView.forceReloadConfig(this)
             true

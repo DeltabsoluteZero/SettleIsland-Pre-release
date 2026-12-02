@@ -16,6 +16,7 @@ object AudioSyncEngine {
 
     private var visualizer: Visualizer? = null
     private var lastStartAttemptMs = 0L
+    private var consecutiveFailures = 0
 
     fun hasMicPermission(ctx: Context): Boolean {
         return ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
@@ -30,7 +31,8 @@ object AudioSyncEngine {
             }
             return
         }
-        if (now - lastStartAttemptMs < 2000L) return
+        val backoffMs = (2000L shl consecutiveFailures.coerceAtMost(3))
+        if (now - lastStartAttemptMs < backoffMs) return
         lastStartAttemptMs = now
 
         if (!hasMicPermission(ctx)) {
@@ -89,7 +91,9 @@ object AudioSyncEngine {
                 enabled = true
             }
             visualizer = v
+            consecutiveFailures = 0
         } catch (_: Throwable) {
+            consecutiveFailures = (consecutiveFailures + 1).coerceAtMost(4)
             isRealFftActive = false
             stop()
         }

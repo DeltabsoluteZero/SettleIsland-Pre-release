@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="updates" path="." />
+    <cache-path name="ota_updates" path="ota/" />
+    <external-cache-path name="ext_ota_updates" path="." />
     <files-path name="files" path="." />
 </paths>

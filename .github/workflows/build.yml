@@ -34,6 +34,5 @@ jobs:
         with:
           tag_name: v3.0.${{ github.run_number }}
           name: SettleIsland v3.0.${{ github.run_number }} — The Promising
-          body: Automated build #${{ github.run_number }} (${{ github.sha }})
           files: SettleIsland-v3.0.${{ github.run_number }}.apk
           body_path: CHANGELOG.md

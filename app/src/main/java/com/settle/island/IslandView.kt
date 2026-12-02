@@ -649,19 +649,27 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     })
 
+    private val fpsPulseRunnable = Runnable {
+        if (!fpsRunning) return@Runnable
+        fpsFrames = 0
+        fpsWindowStart = 0L
+        Choreographer.getInstance().postFrameCallback(frameCb)
+    }
+
     private val frameCb = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!fpsRunning) return
             if (fpsWindowStart == 0L) fpsWindowStart = frameTimeNanos
             fpsFrames++
             val elapsed = frameTimeNanos - fpsWindowStart
-            if (elapsed >= 500_000_000L) {
+            if (elapsed >= 120_000_000L && fpsFrames >= 4) {
                 currentFps = ((fpsFrames * 1_000_000_000.0) / elapsed).roundToInt().coerceIn(1, 240)
-                fpsFrames = 0
-                fpsWindowStart = frameTimeNanos
                 invalidate()
+                removeCallbacks(fpsPulseRunnable)
+                postDelayed(fpsPulseRunnable, 880L)
+            } else {
+                Choreographer.getInstance().postFrameCallback(this)
             }
-            Choreographer.getInstance().postFrameCallback(this)
         }
     }
 
@@ -673,13 +681,9 @@ class IslandView(ctx: Context) : View(ctx) {
         activeInstance = this
         reloadDesignConfigNow()
         try {
-            val sp = context.getSharedPreferences("settle_island_prefs", Context.MODE_PRIVATE)
+            val sp = Prefs.sp(context)
             sp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
             boundPrefs = sp
-        } catch (_: Throwable) {}
-        try {
-            val defSp = android.preference.PreferenceManager.getDefaultSharedPreferences(context)
-            defSp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
         } catch (_: Throwable) {}
         super.onAttachedToWindow()
         updateFpsLoop()
@@ -689,21 +693,25 @@ class IslandView(ctx: Context) : View(ctx) {
         if (activeInstance === this) activeInstance = null
         try {
             boundPrefs?.unregisterOnSharedPreferenceChangeListener(liveDesignPrefListener)
+            boundPrefs = null
         } catch (_: Throwable) {}
         fpsRunning = false
+        removeCallbacks(fpsPulseRunnable)
         Choreographer.getInstance().removeFrameCallback(frameCb)
         super.onDetachedFromWindow()
     }
 
     private fun updateFpsLoop() {
-        val want = isAttachedToWindow && windowVisibility == VISIBLE && cfg.showFpsPill && !expanded && !playing
+        val want = isAttachedToWindow && windowVisibility == VISIBLE && !deviceLocked && cfg.showFpsPill && !expanded && !playing
         if (want && !fpsRunning) {
             fpsRunning = true
             fpsFrames = 0
             fpsWindowStart = 0L
+            removeCallbacks(fpsPulseRunnable)
             Choreographer.getInstance().postFrameCallback(frameCb)
         } else if (!want && fpsRunning) {
             fpsRunning = false
+            removeCallbacks(fpsPulseRunnable)
             Choreographer.getInstance().removeFrameCallback(frameCb)
         }
     }
@@ -1201,6 +1209,7 @@ class IslandView(ctx: Context) : View(ctx) {
         if (deviceLocked != locked) {
             deviceLocked = locked
             if (locked) setExpanded(false)
+            updateFpsLoop()
             invalidate()
         }
     }
@@ -1415,7 +1424,10 @@ class IslandView(ctx: Context) : View(ctx) {
         if (now >= optimisticUntil || nextPlaying == playing) {
             val was = playing
             playing = nextPlaying
-            if (was != playing) popButton()
+            if (was != playing) {
+                popButton()
+                updateFpsLoop()
+            }
         }
         if (now >= seekLockUntil) {
             basePos = s.position
@@ -2910,6 +2922,10 @@ class IslandView(ctx: Context) : View(ctx) {
         return path
     }
 
+    private var lastMeasuredLayoutSig: String = ""
+    private fun computeLayoutSig(): String =
+        "${cfg.shape.key}:${cfg.scale}:${cfg.gap}:${cfg.dragMode}:${isExpandedLayoutBounds()}:${hasSplitBubble()}"
+
     fun applyConfig(newCfg: Prefs.Cfg) {
         cfg = newCfg
         cachedFontKey = ""
@@ -2947,7 +2963,11 @@ class IslandView(ctx: Context) : View(ctx) {
         } else {
             pageSlideOffset = 0f
         }
-        requestLayout()
+        val sig = computeLayoutSig()
+        if (sig != lastMeasuredLayoutSig) {
+            lastMeasuredLayoutSig = sig
+            requestLayout()
+        }
         invalidate()
     }
 
@@ -3838,7 +3858,12 @@ class IslandView(ctx: Context) : View(ctx) {
         try {
             cfg = Prefs.read(context)
             frostedGrainShader = null
-            requestLayout()
+            updateFpsLoop()
+            val sig = computeLayoutSig()
+            if (sig != lastMeasuredLayoutSig) {
+                lastMeasuredLayoutSig = sig
+                requestLayout()
+            }
             invalidate()
         } catch (_: Throwable) {}
     }
@@ -4817,8 +4842,8 @@ class IslandView(ctx: Context) : View(ctx) {
             if (abs(targetHE - smoothHE) < 0.5f && abs(velHE) < 1.5f) {
                 smoothHE = targetHE
                 velHE = 0f
+                if (expanded) requestLayout()
             }
-            if (expanded) requestLayout()
             postInvalidateOnAnimation()
         } else {
             smoothHE = targetHE
@@ -4910,11 +4935,14 @@ class IslandView(ctx: Context) : View(ctx) {
         val liveExt = if (nowMs - extTime < 450L) ext else null
         val attack = if (liveExt != null) 0.72f else 0.55f
         val release = if (liveExt != null) 0.24f else 0.16f
-        for (i in 0..3) {
+        for (i in bars.indices) {
             val beatPulse = (0.5f + 0.5f * sin(t * 7.8f + i * 1.15f)).pow(2.2f)
-            val sim = if (playing || demo) (0.22f + 0.74f * beatPulse * cfg.vizGain.coerceAtLeast(0.6f)).coerceIn(0.16f, 1f) else 0.06f
-            val target = liveExt?.get(i) ?: sim
+            val sim = if ((playing || demo) && !deviceLocked) {
+                (0.22f + 0.74f * beatPulse * cfg.vizGain.coerceAtLeast(0.6f)).coerceIn(0.16f, 1f)
+            } else 0.04f
+            val target = if (liveExt != null && i < liveExt.size) liveExt[i] else sim
             bars[i] += (target - bars[i]) * (if (target > bars[i]) attack else release)
+            if (!playing && !demo && bars[i] < 0.045f) bars[i] = 0.04f
         }
         val rawBass = max(bars[0], (bars[0] + bars[1]) * 0.55f)
         bass += (rawBass - bass) * (if (rawBass > bass) 0.65f else 0.22f)
@@ -6294,8 +6322,14 @@ class IslandView(ctx: Context) : View(ctx) {
         drawDragAlignmentHud(c, w, h)
         c.restore() // end burn-in translate
         val isVis = isAttachedToWindow && visibility == VISIBLE && windowVisibility == VISIBLE
-        val hasActiveAnim = particles.isNotEmpty() || boomFlash > 0.01f || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }
-        val hasAmbientShader = (cfg.movingGradient || cfg.borderBeam) && (expanded || notifActive || callActive || navActive || torchActive || sysAlertActive)
+        val hasActiveAnim = particles.isNotEmpty() ||
+            boomFlash > 0.01f ||
+            (!deviceLocked && (playing || marqueeActive || bars.any { it > .08f })) ||
+            hasActiveTimer ||
+            localStopwatchRunning
+        val hasAmbientShader = !deviceLocked &&
+            (cfg.movingGradient || cfg.borderBeam) &&
+            (expanded || notifActive || callActive || navActive || torchActive || sysAlertActive)
         if (isVis && (hasActiveAnim || hasAmbientShader)) postInvalidateOnAnimation()
     
 

@@ -137,31 +137,50 @@ object UpdateChecker {
     }
 
     fun downloadAndInstallApk(ctx: Context, urlStr: String, onProgress: (Int) -> Unit) {
-        val outFile = File(ctx.cacheDir, "SettleIsland-update.apk")
-        if (outFile.exists()) outFile.delete()
+        val otaDir = File(ctx.cacheDir, "ota").apply { mkdirs() }
+        otaDir.listFiles()?.forEach { it.delete() }
+        val outFile = File(otaDir, "SettleIsland-update.apk")
 
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 15000
-            readTimeout = 30000
-            setRequestProperty("User-Agent", "SettleIsland-Android")
+        var currentUrl = urlStr
+        var conn: HttpURLConnection? = null
+        for (redirect in 0 until 6) {
+            val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15000
+                readTimeout = 30000
+                setRequestProperty("User-Agent", "SettleIsland-Android")
+            }
+            val code = c.responseCode
+            if (code in 301..308) {
+                val loc = c.getHeaderField("Location") ?: break
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                c.disconnect()
+            } else {
+                conn = c
+                break
+            }
         }
+
+        val activeConn = conn ?: throw IllegalStateException("Redirect loop")
         try {
-            val total = conn.contentLength.coerceAtLeast(1)
-            conn.inputStream.use { input ->
+            if (activeConn.responseCode !in 200..299) {
+                throw IllegalStateException("HTTP ${activeConn.responseCode}")
+            }
+            val total = activeConn.contentLengthLong.coerceAtLeast(1L)
+            activeConn.inputStream.use { input ->
                 FileOutputStream(outFile).use { output ->
-                    val buf = ByteArray(8192)
+                    val buf = ByteArray(16 * 1024)
                     var readTotal = 0L
                     var n: Int
                     while (input.read(buf).also { n = it } != -1) {
                         output.write(buf, 0, n)
                         readTotal += n
-                        onProgress(((readTotal * 100) / total).toInt().coerceIn(0, 100))
+                        onProgress(((readTotal * 100L) / total).toInt().coerceIn(0, 100))
                     }
                 }
             }
         } finally {
-            conn.disconnect()
+            activeConn.disconnect()
         }
 
         val uri: Uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)

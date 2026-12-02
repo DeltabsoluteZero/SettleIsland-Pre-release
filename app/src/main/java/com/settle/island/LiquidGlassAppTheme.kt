@@ -31,7 +31,8 @@ import androidx.core.view.WindowCompat
 
 object LiquidGlassAppTheme {
 
-    private const val PREFS_NAME = "settle_island_prefs"
+    private const val PREFS_NAME = "island"
+    private const val LEGACY_PREFS_NAME = "settle_island_prefs"
     private const val KEY_ENABLED = "app_liquid_glass_theme"
     private const val TAG_STYLED = 0x53494C47
     private const val TAG_ORIG_BG = 0x53494C48
@@ -40,8 +41,16 @@ object LiquidGlassAppTheme {
     private const val TAG_BLUR_LAYER = "si_liquid_glass_blur_layer"
 
     fun isEnabled(ctx: Context): Boolean {
-        return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, false)
+        val sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!sp.contains(KEY_ENABLED)) {
+            val legacy = ctx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            if (legacy.contains(KEY_ENABLED)) {
+                val migrated = legacy.getBoolean(KEY_ENABLED, false)
+                sp.edit().putBoolean(KEY_ENABLED, migrated).apply()
+                return migrated
+            }
+        }
+        return sp.getBoolean(KEY_ENABLED, false)
     }
 
     fun setEnabled(ctx: Context, enabled: Boolean) {

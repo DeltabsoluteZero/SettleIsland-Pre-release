@@ -415,16 +415,15 @@ class SettleIslandService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         startWave5Systems()
-        registerWave3HardwareReceiver(); h.removeCallbacks(loop); loop.run() }
+        registerWave3HardwareReceiver()
+        h.removeCallbacks(loop)
+        loop.run()
+    }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
-        stopWave5Systems()
-        unregisterWave3HardwareReceiver()
-        try { unregisterReceiver(sysEventsReceiver) } catch (_: Throwable) {}
-        AudioSyncEngine.stop()
-        NearbyDeviceScanner.stopScan()
         instance = null
         cleanup()
+        super.onDestroy()
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
         try {
@@ -1475,26 +1474,33 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     private fun cleanup() {
-        h.removeCallbacks(loop); h.removeCallbacks(hideRun)
+        h.removeCallbacks(loop)
+        h.removeCallbacks(hideRun)
+        stopWave5Systems()
+        unregisterWave3HardwareReceiver()
         releaseViz()
-        ctl?.unregisterCallback(cb); ctl = null
-        if (rootView != null) {
-            try { Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(spl) } catch (_: Exception) {}
-            try { msm.removeOnActiveSessionsChangedListener(sessionsCb) } catch (_: Exception) {}
-            try { am.unregisterAudioDeviceCallback(audioCb) } catch (_: Exception) {}
-            try { am.unregisterAudioPlaybackCallback(playbackCb) } catch (_: Exception) {}
-            try { am.unregisterAudioRecordingCallback(recordingCb) } catch (_: Exception) {}
-            try { cm?.unregisterTorchCallback(torchCb) } catch (_: Exception) {}
-            try { cm?.unregisterAvailabilityCallback(camAvailCb) } catch (_: Exception) {}
-            try { unregisterReceiver(sysReceiver) } catch (_: Exception) {}
-            try { unregisterReceiver(sysEventsReceiver) } catch (_: Exception) {}
-            try { wm.removeView(rootView)
-            isOverlayActive = false } catch (_: Exception) {}
-            rootView = null
-            island = null
-            replyBar = null
-            replyInput = null
+        AudioSyncEngine.stop()
+        NearbyDeviceScanner.stopScan()
+        try { ctl?.unregisterCallback(cb) } catch (_: Throwable) {}
+        ctl = null
+        try { Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(spl) } catch (_: Throwable) {}
+        try { msm.removeOnActiveSessionsChangedListener(sessionsCb) } catch (_: Throwable) {}
+        try { am.unregisterAudioDeviceCallback(audioCb) } catch (_: Throwable) {}
+        try { am.unregisterAudioPlaybackCallback(playbackCb) } catch (_: Throwable) {}
+        try { am.unregisterAudioRecordingCallback(recordingCb) } catch (_: Throwable) {}
+        try { cm?.unregisterTorchCallback(torchCb) } catch (_: Throwable) {}
+        try { cm?.unregisterAvailabilityCallback(camAvailCb) } catch (_: Throwable) {}
+        try { unregisterReceiver(sysReceiver) } catch (_: Throwable) {}
+        try { unregisterReceiver(sysEventsReceiver) } catch (_: Throwable) {}
+        val rv = rootView
+        if (rv != null) {
+            try { wm.removeView(rv) } catch (_: Throwable) {}
         }
+        isOverlayActive = false
+        rootView = null
+        island = null
+        replyBar = null
+        replyInput = null
     }
 
     fun testPixelBoom() {
