@@ -10,6 +10,7 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -21,6 +22,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -31,12 +33,15 @@ object LiquidGlassAppTheme {
 
     private const val PREFS_NAME = "settle_island_prefs"
     private const val KEY_ENABLED = "app_liquid_glass_theme"
-    private const val TAG_APPLIED = 0x53494C47
+    private const val TAG_STYLED = 0x53494C47
+    private const val TAG_ORIG_BG = 0x53494C48
+    private const val TAG_ORIG_ELEV = 0x53494C49
     private const val TAG_TOGGLE_ROW = "si_liquid_glass_toggle_row"
+    private const val TAG_BLUR_LAYER = "si_liquid_glass_blur_layer"
 
     fun isEnabled(ctx: Context): Boolean {
         return ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, true)
+            .getBoolean(KEY_ENABLED, false)
     }
 
     fun setEnabled(ctx: Context, enabled: Boolean) {
@@ -67,13 +72,18 @@ object LiquidGlassAppTheme {
 
         if (enabled) {
             try {
+                // Required so SurfaceFlinger actually renders behind-window wallpaper blur
+                w.setFormat(PixelFormat.TRANSLUCENT)
+                if (Build.VERSION.SDK_INT >= 30) {
+                    activity.setTranslucent(true)
+                }
                 w.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
                 if (Build.VERSION.SDK_INT >= 31) {
                     w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
                     w.attributes = w.attributes.apply {
-                        blurBehindRadius = 48
+                        blurBehindRadius = 64
                     }
-                    w.setBackgroundBlurRadius(64)
+                    w.setBackgroundBlurRadius(88)
                 }
             } catch (_: Throwable) {}
             w.setBackgroundDrawable(LiquidBackdropDrawable())
@@ -82,15 +92,26 @@ object LiquidGlassAppTheme {
                 w.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
                 if (Build.VERSION.SDK_INT >= 31) {
                     w.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    w.attributes = w.attributes.apply {
+                        blurBehindRadius = 0
+                    }
                     w.setBackgroundBlurRadius(0)
                 }
+                if (Build.VERSION.SDK_INT >= 30) {
+                    activity.setTranslucent(false)
+                }
+                w.setFormat(PixelFormat.OPAQUE)
             } catch (_: Throwable) {}
             w.setBackgroundDrawable(ColorDrawable(Color.rgb(11, 14, 20)))
         }
     }
 
     private fun injectToggleBannerIfNeeded(activity: Activity, root: ViewGroup) {
-        if (root.findViewWithTag<View>(TAG_TOGGLE_ROW) != null) return
+        val existing = root.findViewWithTag<ViewGroup>(TAG_TOGGLE_ROW)
+        if (existing != null) {
+            updateBannerAppearance(activity, existing, isEnabled(activity))
+            return
+        }
 
         val scroll = findFirstScrollView(root) ?: return
         val host = scroll.getChildAt(0) as? ViewGroup ?: return
@@ -107,12 +128,6 @@ object LiquidGlassAppTheme {
                 val m = dp(activity, 12)
                 setMargins(m, dp(activity, 8), m, dp(activity, 8))
             }
-            background = LiquidGlassCardDrawable(
-                cornerRadiusPx = dpF(activity, 20f),
-                tintColor = Color.argb(42, 130, 195, 255),
-                rimAlpha = 135
-            )
-            setTag(TAG_APPLIED, true)
         }
 
         val textCol = LinearLayout(activity).apply {
@@ -128,7 +143,7 @@ object LiquidGlassAppTheme {
         }
 
         val sub = TextView(activity).apply {
-            text = "Translucent optical cards, specular rim highlights, and wallpaper refraction"
+            text = "Translucent wallpaper blur, frosted glass cards & specular rims"
             setTextColor(Color.argb(195, 226, 236, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         }
@@ -141,13 +156,33 @@ object LiquidGlassAppTheme {
             setOnCheckedChangeListener { _, checked ->
                 setEnabled(activity, checked)
                 configureWindow(activity, checked)
+                updateBannerAppearance(activity, row, checked)
                 styleViewTree(activity, root, checked, depth = 0)
             }
         }
 
         row.addView(textCol)
         row.addView(toggle)
+        updateBannerAppearance(activity, row, isEnabled(activity))
         host.addView(row, 0)
+    }
+
+    private fun updateBannerAppearance(ctx: Context, row: ViewGroup, enabled: Boolean) {
+        if (enabled) {
+            row.background = LiquidGlassCardDrawable(
+                cornerRadiusPx = dpF(ctx, 20f),
+                tintColor = Color.argb(46, 130, 195, 255),
+                rimAlpha = 145
+            )
+            applyCardBlurEffect(row, true)
+        } else {
+            row.background = GradientDrawable().apply {
+                setColor(Color.rgb(24, 29, 40))
+                cornerRadius = dpF(ctx, 18f)
+                setStroke(dp(ctx, 1), Color.argb(42, 255, 255, 255))
+            }
+            applyCardBlurEffect(row, false)
+        }
     }
 
     private fun findFirstScrollView(vg: ViewGroup): ScrollView? {
@@ -163,50 +198,97 @@ object LiquidGlassAppTheme {
     }
 
     private fun styleViewTree(ctx: Context, view: View, enabled: Boolean, depth: Int) {
-        if (view.tag == TAG_TOGGLE_ROW) return
+        if (view.tag == TAG_TOGGLE_ROW || view.tag == TAG_BLUR_LAYER) return
 
         val bg = view.background
-        val alreadyStyled = (view.getTag(TAG_APPLIED) as? Boolean) == true
+        val isStyled = (view.getTag(TAG_STYLED) as? Boolean) == true
 
         if (enabled) {
-            if (bg is ColorDrawable && depth in 1..4) {
-                if (Color.alpha(bg.color) > 180) {
+            if (!isStyled) {
+                if (bg is ColorDrawable && depth in 1..4 && Color.alpha(bg.color) > 160) {
+                    saveOriginalState(view)
                     view.setBackgroundColor(Color.TRANSPARENT)
+                    view.setTag(TAG_STYLED, true)
+                } else if (bg is GradientDrawable && view !is Button) {
+                    saveOriginalState(view)
+                    val isPill = view.height in 1..dp(ctx, 48)
+                    val radius = if (isPill) dpF(ctx, 999f) else dpF(ctx, 22f)
+                    view.background = LiquidGlassCardDrawable(
+                        cornerRadiusPx = radius,
+                        tintColor = if (isPill) Color.argb(44, 255, 255, 255) else Color.argb(34, 215, 236, 255),
+                        rimAlpha = if (isPill) 135 else 118
+                    )
+                    if (Build.VERSION.SDK_INT >= 21) view.elevation = 0f
+                    applyCardBlurEffect(view, !isPill)
+                    view.setTag(TAG_STYLED, true)
+                } else if (view is ViewGroup && bg == null && depth in 3..6 && view.childCount >= 2 && view.paddingLeft >= dp(ctx, 10)) {
+                    saveOriginalState(view)
+                    view.background = LiquidGlassCardDrawable(
+                        cornerRadiusPx = dpF(ctx, 22f),
+                        tintColor = Color.argb(32, 210, 232, 255),
+                        rimAlpha = 112
+                    )
+                    if (Build.VERSION.SDK_INT >= 21) view.elevation = 0f
+                    applyCardBlurEffect(view, true)
+                    view.setTag(TAG_STYLED, true)
                 }
-            } else if (bg is GradientDrawable && !alreadyStyled && view !is Button) {
-                val isPill = view.height in 1..dp(ctx, 48)
-                val radius = if (isPill) dpF(ctx, 999f) else dpF(ctx, 22f)
-                view.background = LiquidGlassCardDrawable(
-                    cornerRadiusPx = radius,
-                    tintColor = if (isPill) Color.argb(38, 255, 255, 255) else Color.argb(26, 220, 238, 255),
-                    rimAlpha = if (isPill) 125 else 105
-                )
-                view.setTag(TAG_APPLIED, true)
-                if (Build.VERSION.SDK_INT >= 21) {
-                    view.elevation = 0f
-                }
-            } else if (view is ViewGroup && bg == null && depth in 3..6 && view.childCount >= 2 && view.paddingLeft >= dp(ctx, 10)) {
-                view.background = LiquidGlassCardDrawable(
-                    cornerRadiusPx = dpF(ctx, 22f),
-                    tintColor = Color.argb(24, 215, 235, 255),
-                    rimAlpha = 98
-                )
-                view.setTag(TAG_APPLIED, true)
             }
-        } else if (alreadyStyled && bg is LiquidGlassCardDrawable) {
-            val fallback = GradientDrawable().apply {
-                setColor(Color.rgb(22, 27, 38))
-                cornerRadius = dpF(ctx, 18f)
-                setStroke(dp(ctx, 1), Color.argb(36, 255, 255, 255))
-            }
-            view.background = fallback
-            view.setTag(TAG_APPLIED, false)
+        } else if (isStyled) {
+            restoreOriginalState(view)
+            applyCardBlurEffect(view, false)
+            view.setTag(TAG_STYLED, false)
         }
 
         if (view is ViewGroup) {
             for (i in 0 until view.childCount) {
                 styleViewTree(ctx, view.getChildAt(i), enabled, depth + 1)
             }
+        }
+    }
+
+    private fun saveOriginalState(view: View) {
+        view.setTag(TAG_ORIG_BG, view.background)
+        if (Build.VERSION.SDK_INT >= 21) {
+            view.setTag(TAG_ORIG_ELEV, view.elevation)
+        }
+    }
+
+    private fun restoreOriginalState(view: View) {
+        val origBg = view.getTag(TAG_ORIG_BG) as? Drawable
+        view.background = origBg
+        view.setTag(TAG_ORIG_BG, null)
+        if (Build.VERSION.SDK_INT >= 21) {
+            val origElev = view.getTag(TAG_ORIG_ELEV) as? Float
+            if (origElev != null) view.elevation = origElev
+            view.setTag(TAG_ORIG_ELEV, null)
+        }
+    }
+
+    private fun applyCardBlurEffect(view: View, enable: Boolean) {
+        if (Build.VERSION.SDK_INT < 31 || view !is ViewGroup) return
+        val existingBlur = view.findViewWithTag<View>(TAG_BLUR_LAYER)
+        if (!enable) {
+            if (existingBlur != null) {
+                existingBlur.setRenderEffect(null)
+                view.removeView(existingBlur)
+            }
+            return
+        }
+        if (view is FrameLayout && existingBlur == null) {
+            val frostLayer = View(view.context).apply {
+                tag = TAG_BLUR_LAYER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                background = LiquidGlassCardDrawable(
+                    cornerRadiusPx = dpF(view.context, 22f),
+                    tintColor = Color.argb(36, 220, 240, 255),
+                    rimAlpha = 110
+                )
+                setRenderEffect(RenderEffect.createBlurEffect(26f, 26f, Shader.TileMode.CLAMP))
+            }
+            view.addView(frostLayer, 0)
         }
     }
 
@@ -227,9 +309,9 @@ object LiquidGlassAppTheme {
             paint.shader = LinearGradient(
                 0f, 0f, w, h,
                 intArrayOf(
-                    Color.argb(176, 8, 12, 22),
-                    Color.argb(188, 13, 19, 34),
-                    Color.argb(198, 7, 10, 18)
+                    Color.argb(128, 10, 15, 28),
+                    Color.argb(145, 16, 24, 44),
+                    Color.argb(162, 9, 13, 24)
                 ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
@@ -237,10 +319,22 @@ object LiquidGlassAppTheme {
             canvas.drawRect(bounds, paint)
 
             paint.shader = RadialGradient(
-                w * 0.25f, h * 0.12f, maxOf(w, h) * 0.65f,
+                w * 0.22f, h * 0.14f, maxOf(w, h) * 0.55f,
                 intArrayOf(
-                    Color.argb(46, 86, 182, 255),
-                    Color.argb(18, 138, 118, 255),
+                    Color.argb(72, 72, 185, 255),
+                    Color.argb(28, 125, 110, 255),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(bounds, paint)
+
+            paint.shader = RadialGradient(
+                w * 0.82f, h * 0.62f, maxOf(w, h) * 0.50f,
+                intArrayOf(
+                    Color.argb(56, 150, 105, 255),
+                    Color.argb(20, 56, 189, 248),
                     Color.TRANSPARENT
                 ),
                 floatArrayOf(0f, 0.55f, 1f),
@@ -258,15 +352,15 @@ object LiquidGlassAppTheme {
 
     class LiquidGlassCardDrawable(
         private val cornerRadiusPx: Float,
-        private val tintColor: Int = Color.argb(28, 220, 238, 255),
-        private val rimAlpha: Int = 115
+        private val tintColor: Int = Color.argb(34, 220, 238, 255),
+        private val rimAlpha: Int = 120
     ) : Drawable() {
 
         private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.2f
+            strokeWidth = 2.4f
         }
         private val rect = RectF()
 
@@ -285,11 +379,11 @@ object LiquidGlassAppTheme {
             sheenPaint.shader = LinearGradient(
                 rect.left, rect.top, rect.left, rect.bottom,
                 intArrayOf(
-                    Color.argb(38, 255, 255, 255),
-                    Color.argb(10, 255, 255, 255),
-                    Color.argb(20, 120, 190, 255)
+                    Color.argb(48, 255, 255, 255),
+                    Color.argb(12, 255, 255, 255),
+                    Color.argb(26, 120, 195, 255)
                 ),
-                floatArrayOf(0f, 0.48f, 1f),
+                floatArrayOf(0f, 0.45f, 1f),
                 Shader.TileMode.CLAMP
             )
             canvas.drawRoundRect(rect, r, r, sheenPaint)
@@ -299,9 +393,9 @@ object LiquidGlassAppTheme {
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
                     Color.argb(rimAlpha, 255, 255, 255),
-                    Color.argb((rimAlpha * 0.35f).toInt(), 165, 215, 255),
+                    Color.argb((rimAlpha * 0.38f).toInt(), 165, 215, 255),
                     Color.argb((rimAlpha * 0.18f).toInt(), 255, 255, 255),
-                    Color.argb((rimAlpha * 0.55f).toInt(), 190, 225, 255)
+                    Color.argb((rimAlpha * 0.62f).toInt(), 190, 225, 255)
                 ),
                 floatArrayOf(0f, 0.35f, 0.72f, 1f),
                 Shader.TileMode.CLAMP
