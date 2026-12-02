@@ -311,9 +311,113 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
-    override fun onListenerConnected() { h.removeCallbacks(loop); loop.run() }
+    
+    private var wave3ReceiverRegistered = false
+    private val wave3HardwareReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(ctx: android.content.Context?, intent: android.content.Intent?) {
+            val act = intent?.action ?: return
+            try {
+                when (act) {
+                    android.content.Intent.ACTION_POWER_CONNECTED,
+                    android.content.Intent.ACTION_POWER_DISCONNECTED -> {
+                        val bm = getSystemService(android.content.Context.BATTERY_SERVICE) as? android.os.BatteryManager
+                        val pct = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                            ?.takeIf { it in 1..100 }
+                            ?: run {
+                                val bi = registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                                val lvl = bi?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                                val sc = bi?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+                                if (lvl >= 0 && sc > 0) (lvl * 100 / sc) else 100
+                            }
+                        val plugged = act == android.content.Intent.ACTION_POWER_CONNECTED
+                        IslandView.triggerHardwarePopIn(
+                            if (plugged) "CHARGING" else "UNPLUGGED",
+                            "${pct}%",
+                            if (plugged) android.graphics.Color.rgb(52, 211, 153) else android.graphics.Color.rgb(251, 191, 36),
+                            (pct / 100f).coerceIn(0f, 1f)
+                        )
+                    }
+                    android.media.AudioManager.RINGER_MODE_CHANGED_ACTION -> {
+                        val am = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                        when (am?.ringerMode) {
+                            android.media.AudioManager.RINGER_MODE_SILENT ->
+                                IslandView.triggerHardwarePopIn("SILENT", "Muted", android.graphics.Color.rgb(248, 113, 113), -1f)
+                            android.media.AudioManager.RINGER_MODE_VIBRATE ->
+                                IslandView.triggerHardwarePopIn("VIBRATE", "Haptic", android.graphics.Color.rgb(192, 132, 252), -1f)
+                            android.media.AudioManager.RINGER_MODE_NORMAL ->
+                                IslandView.triggerHardwarePopIn("RING", "Sound On", android.graphics.Color.rgb(56, 189, 248), -1f)
+                        }
+                    }
+                    android.bluetooth.device.BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                        val dev: android.bluetooth.BluetoothDevice? =
+                            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                intent.getParcelableExtra(
+                                    android.bluetooth.device.BluetoothDevice.EXTRA_DEVICE,
+                                    android.bluetooth.BluetoothDevice::class.java
+                                )
+                            } else {
+                                @Suppress("DEPRECATION")
+                                intent.getParcelableExtra(android.bluetooth.device.BluetoothDevice.EXTRA_DEVICE)
+                            }
+                        val devName = try {
+                            dev?.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
+                        } catch (_: SecurityException) {
+                            "Bluetooth Audio"
+                        }
+                        IslandView.triggerHardwarePopIn("BT CONNECTED", devName, android.graphics.Color.rgb(96, 165, 250), -1f)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun registerWave3HardwareReceiver() {
+        if (wave3ReceiverRegistered) return
+        try {
+            val f = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_POWER_CONNECTED)
+                addAction(android.content.Intent.ACTION_POWER_DISCONNECTED)
+                addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(android.bluetooth.device.BluetoothDevice.ACTION_ACL_CONNECTED)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(wave3HardwareReceiver, f, android.content.Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(wave3HardwareReceiver, f)
+            }
+            wave3ReceiverRegistered = true
+        } catch (_: Throwable) {}
+    }
+
+    private fun unregisterWave3HardwareReceiver() {
+        if (!wave3ReceiverRegistered) return
+        try {
+            unregisterReceiver(wave3HardwareReceiver)
+        } catch (_: Throwable) {}
+        wave3ReceiverRegistered = false
+    }
+
+    private fun updateForegroundGameState() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 26) return
+            val usm = getSystemService(android.content.Context.USAGE_STATS_SERVICE) as? android.app.usage.UsageStatsManager ?: return
+            val now = System.currentTimeMillis()
+            val stats = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, now - 60_000L, now)
+            val topPkg = stats?.maxByOrNull { it.lastTimeUsed }?.packageName ?: return
+            if (topPkg == packageName) {
+                IslandView.isGameForeground = false
+                return
+            }
+            val ai = packageManager.getApplicationInfo(topPkg, 0)
+            IslandView.isGameForeground = (ai.category == android.content.pm.ApplicationInfo.CATEGORY_GAME)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onListenerConnected() {
+        registerWave3HardwareReceiver() h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
+        unregisterWave3HardwareReceiver()
         try { unregisterReceiver(sysEventsReceiver) } catch (_: Throwable) {}
         AudioSyncEngine.stop()
         NearbyDeviceScanner.stopScan()
@@ -1088,6 +1192,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun refresh() {
+        updateForegroundGameState()
         val latestCfg = Prefs.read(this)
         island?.let { v ->
             isOverlayActive = true
@@ -1107,17 +1212,10 @@ class SettleIslandService : NotificationListenerService() {
                     val blurPx = if (isGlass && latestCfg.glassBlurRadius > 0) {
                         (latestCfg.glassBlurRadius * resources.displayMetrics.density * 1.45f).toInt().coerceIn(4, 180)
                     } else 0
-                    if (blurPx > 0) {
-                        lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
-                        lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = (cfg.glassBlurRadius.coerceIn(1, 60) * resources.displayMetrics.density * 1.25f).toInt().coerceIn(28, 150)
-                        rvNow.background = null
-                    } else {
-                        lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
-                        lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius =(cfg.glassBlurRadius.coerceIn(1, 60) * resources.displayMetrics.density * 1.25f).toInt().coerceIn(28, 150)
-                        rvNow.background = null
-                    }
+                    lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                    lp.dimAmount = 0f
+                    if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+                    rvNow.background = null
                     wm.updateViewLayout(rvNow, lp)
                 }
             } catch (_: Throwable) {}

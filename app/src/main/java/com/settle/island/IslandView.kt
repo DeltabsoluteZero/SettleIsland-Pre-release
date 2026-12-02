@@ -63,6 +63,37 @@ class IslandView(ctx: Context) : View(ctx) {
 
     companion object {
 
+        @Volatile var hwPopTitle: String = ""
+        @Volatile var hwPopSub: String = ""
+        @Volatile var hwPopColor: Int = Color.rgb(56, 189, 248)
+        @Volatile var hwPopProgress: Float = -1f
+        @Volatile var hwPopStartMs: Long = 0L
+        @Volatile var hwPopUntilMs: Long = 0L
+        @Volatile var isGameForeground: Boolean = false
+
+        fun triggerHardwarePopIn(title: String, sub: String, color: Int, progress: Float = -1f) {
+            val now = SystemClock.elapsedRealtime()
+            hwPopTitle = title
+            hwPopSub = sub
+            hwPopColor = color
+            hwPopProgress = progress
+            hwPopStartMs = now
+            hwPopUntilMs = now + 2_800L
+            SettleIslandService.instance?.refresh()
+        }
+
+        fun hasValidHardwarePopIn(): Boolean {
+            if (hwPopTitle.isEmpty()) return false
+            if (SystemClock.elapsedRealtime() >= hwPopUntilMs) {
+                hwPopTitle = ""
+                hwPopSub = ""
+                hwPopProgress = -1f
+                return false
+            }
+            return true
+        }
+
+
         @Volatile var activeOtpCode: String = ""
         @Volatile var activeOtpSource: String = ""
         @Volatile var activeOtpStartMs: Long = 0L
@@ -2562,42 +2593,43 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
-        val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
+        val shimmerFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
 
         c.save()
         c.clipPath(clip)
 
-        // 1. Thick curved-lens inner chromatic refraction band (bright white + ice-cyan + soft lavender)
-        val lensWidth = dp(5.0f + blurFrac * 3.2f)
+        // 1. Prismatic chromatic dispersion band inside the curved glass wall
+        val bandW = dp(4.2f + shimmerFrac * 2.6f)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = lensWidth
+        p.strokeWidth = bandW
         p.maskFilter = android.graphics.BlurMaskFilter(
-            dp((2.0f + blurFrac * 2.2f).coerceIn(1.6f, 5.5f)),
+            dp((1.8f + shimmerFrac * 1.8f).coerceIn(1.5f, 4.5f)),
             android.graphics.BlurMaskFilter.Blur.NORMAL
         )
         p.shader = LinearGradient(
             0f, 0f, w, h,
             intArrayOf(
-                Color.argb(215, 255, 255, 255),
-                Color.argb(120, 140, 228, 255),
-                Color.argb(105, 218, 190, 255),
-                Color.argb(175, 225, 242, 255)
+                Color.argb(210, 255, 255, 255),
+                Color.argb(145, 110, 225, 255),
+                Color.argb(135, 210, 175, 255),
+                Color.argb(120, 255, 195, 230),
+                Color.argb(185, 195, 238, 255)
             ),
-            floatArrayOf(0f, 0.35f, 0.68f, 1f),
+            floatArrayOf(0f, 0.28f, 0.55f, 0.78f, 1f),
             Shader.TileMode.CLAMP
         )
         c.drawPath(clip, p)
         p.maskFilter = null
         p.shader = null
 
-        // 2. Convex upper glass caustic sheen (smooth glossy top meniscus)
-        val sheenH = min(h * 0.46f, dp(19f))
+        // 2. Sculpted upper convex glass meniscus reflection
+        val sheenH = min(h * 0.44f, dp(17f))
         p.style = Paint.Style.FILL
         p.shader = LinearGradient(
             0f, 0f, 0f, sheenH,
             intArrayOf(
-                Color.argb(145, 255, 255, 255),
-                Color.argb(42, 238, 248, 255),
+                Color.argb(128, 255, 255, 255),
+                Color.argb(34, 225, 245, 255),
                 Color.TRANSPARENT
             ),
             floatArrayOf(0f, 0.52f, 1f),
@@ -2606,10 +2638,10 @@ class IslandView(ctx: Context) : View(ctx) {
         c.drawRect(0f, 0f, w, sheenH, p)
         p.shader = null
 
-        // 3. Lower internal glass bounce reflection (luminous silver-ice edge bounce)
+        // 3. Bottom internal prism bounce glow
         p.shader = LinearGradient(
             0f, h - dp(9f), 0f, h,
-            intArrayOf(Color.TRANSPARENT, Color.argb(85, 215, 236, 255)),
+            intArrayOf(Color.TRANSPARENT, Color.argb(85, 165, 215, 255)),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -2618,23 +2650,24 @@ class IslandView(ctx: Context) : View(ctx) {
 
         c.restore()
 
-        // 4. Dual Fresnel glass rim (outer specular edge + inner crystal halo)
+        // 4. Dual Fresnel specular crystal rim
         body(edge, dp(1.5f), dp(1.5f), w - dp(1.5f), h - dp(1.5f), rad)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(1.6f)
-        p.color = Color.argb(88, 185, 228, 255)
+        p.strokeWidth = dp(1.4f)
+        p.color = Color.argb(72, 160, 220, 255)
         c.drawPath(edge, p)
 
         body(edge, dp(0.65f), dp(0.65f), w - dp(0.65f), h - dp(0.65f), rad)
         p.strokeWidth = dp(1.25f)
         p.shader = LinearGradient(
-            0f, 0f, w * 0.3f, h,
+            0f, 0f, w, h,
             intArrayOf(
                 Color.argb(255, 255, 255, 255),
-                Color.argb(145, 210, 240, 255),
-                Color.argb(220, 235, 248, 255)
+                Color.argb(175, 145, 228, 255),
+                Color.argb(165, 222, 192, 255),
+                Color.argb(235, 235, 248, 255)
             ),
-            floatArrayOf(0f, 0.5f, 1f),
+            floatArrayOf(0f, 0.35f, 0.70f, 1f),
             Shader.TileMode.CLAMP
         )
         c.drawPath(edge, p)
@@ -3216,6 +3249,127 @@ class IslandView(ctx: Context) : View(ctx) {
         if (timerRunning) postInvalidateOnAnimation()
     }
 
+
+    private var w3LastNetBytes = 0L
+    private var w3LastNetMs = 0L
+    private var w3NetLabel = "0 KB/s"
+    private var w3SmoothedFps = 60f
+
+    private fun updateGameTelemetry(frameDt: Float) {
+        if (frameDt > 0.001f) {
+            val instFps = (1f / frameDt).coerceIn(15f, 144f)
+            w3SmoothedFps += (instFps - w3SmoothedFps) * 0.14f
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (w3LastNetMs == 0L) {
+            w3LastNetMs = now
+            w3LastNetBytes = android.net.TrafficStats.getTotalRxBytes() + android.net.TrafficStats.getTotalTxBytes()
+        } else if (now - w3LastNetMs >= 1_000L) {
+            val curBytes = android.net.TrafficStats.getTotalRxBytes() + android.net.TrafficStats.getTotalTxBytes()
+            val deltaBytes = (curBytes - w3LastNetBytes).coerceAtLeast(0L)
+            val dtSec = ((now - w3LastNetMs) / 1000f).coerceAtLeast(0.2f)
+            val bps = deltaBytes / dtSec
+            w3NetLabel = if (bps >= 1_048_576f) {
+                String.format("%.1fMB/s", bps / 1_048_576f)
+            } else {
+                "${(bps / 1024f).roundToInt()}KB/s"
+            }
+            w3LastNetBytes = curBytes
+            w3LastNetMs = now
+        }
+    }
+
+    private fun drawWave3HardwarePopIn(c: Canvas, w: Float, h: Float, kc: Float) {
+        if (!hasValidHardwarePopIn()) return
+        val now = SystemClock.elapsedRealtime()
+        val span = (hwPopUntilMs - hwPopStartMs).coerceAtLeast(1L).toFloat()
+        val elapsed = (now - hwPopStartMs).coerceAtLeast(0L).toFloat()
+        val remFrac = (1f - elapsed / span).coerceIn(0f, 1f)
+        val entryScale = (0.84f + (elapsed / 160f).coerceIn(0f, 1f) * 0.16f)
+
+        c.save()
+        c.clipPath(clip)
+        c.scale(entryScale, entryScale, w * 0.5f, h * 0.5f)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(234, 11, 15, 25)
+        c.drawRect(0f, 0f, w, h, p)
+
+        val cy = h * 0.5f
+        val col = hwPopColor
+        val ringCx = dp(20f)
+        val ringR = dp(10f)
+
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(2.3f)
+        p.color = Color.argb(60, Color.red(col), Color.green(col), Color.blue(col))
+        c.drawCircle(ringCx, cy, ringR, p)
+
+        val sweep = if (hwPopProgress >= 0f) 360f * hwPopProgress.coerceIn(0f, 1f) else 360f
+        p.color = col
+        c.drawArc(ringCx - ringR, cy - ringR, ringCx + ringR, cy + ringR, -90f, sweep, false, p)
+
+        p.style = Paint.Style.FILL
+        p.color = col
+        c.drawCircle(ringCx, cy, dp(3.5f), p)
+
+        p.textSize = if (kc > 0.5f) dp(14f) else dp(11.5f)
+        p.color = Color.WHITE
+        drawShadowedText(c, hwPopTitle, dp(36f), cy + dp(4f), p)
+
+        if (hwPopSub.isNotEmpty()) {
+            p.textSize = if (kc > 0.5f) dp(13f) else dp(10.8f)
+            p.color = col
+            val sw = p.measureText(hwPopSub)
+            drawShadowedText(c, hwPopSub, w - sw - dp(14f), cy + dp(3.8f), p)
+        }
+
+        p.color = col
+        c.drawRect(0f, h - dp(2.2f), w * remFrac, h, p)
+
+        c.restore()
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawWave3GameModeHud(c: Canvas, w: Float, h: Float, kc: Float) {
+        if (!isGameForeground || kc > 0.30f) return
+        if (playing || demo || notifActive || hasValidOtp() || hasValidHardwarePopIn() || timerMode != 0) return
+
+        c.save()
+        c.clipPath(clip)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(226, 10, 14, 24)
+        c.drawRect(0f, 0f, w, h, p)
+
+        val cy = h * 0.5f
+        val neonViolet = Color.rgb(168, 85, 247)
+
+        p.color = Color.argb(54, 168, 85, 247)
+        c.drawRoundRect(dp(8f), cy - dp(9f), dp(50f), cy + dp(9f), dp(9f), dp(9f), p)
+        p.textSize = dp(9.2f)
+        p.color = neonViolet
+        drawShadowedText(c, "GAME", dp(14.5f), cy + dp(3.2f), p)
+
+        val fpsInt = w3SmoothedFps.roundToInt()
+        val fpsColor = when {
+            fpsInt >= 55 -> Color.rgb(52, 211, 153)
+            fpsInt >= 38 -> Color.rgb(251, 191, 36)
+            else -> Color.rgb(248, 113, 113)
+        }
+        p.textSize = dp(10.5f)
+        p.color = fpsColor
+        val fpsTxt = "${fpsInt}fps"
+        drawShadowedText(c, fpsTxt, dp(57f), cy + dp(3.6f), p)
+
+        p.color = Color.rgb(56, 189, 248)
+        val nw = p.measureText(w3NetLabel)
+        drawShadowedText(c, w3NetLabel, w - nw - dp(12f), cy + dp(3.6f), p)
+
+        c.restore()
+        postInvalidateOnAnimation()
+    }
+
     override fun onDraw(c: Canvas) {
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
         var wave2DrawnThisFrame = false
@@ -3227,6 +3381,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val rawDtSec = if (lastFrameNano == 0L) 0.008f else ((nowNano - lastFrameNano) / 1_000_000_000f)
         lastFrameNano = nowNano
         val frameDt = if (rawDtSec > 0.05f) 0.008f else rawDtSec.coerceIn(0.001f, 0.033f)
+        updateGameTelemetry(frameDt)
 
         val targetK = if (expanded) 1f else 0f
         val subSteps = 6
@@ -3443,19 +3598,19 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             "glass", "frosted" -> {
                 val opFrac = (cfg.glassOpacity.coerceIn(5, 95) / 100f)
-                val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
+                val shimmerFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
 
-                // 1. Creamy frosted crystal base (stronger optical scattering so sharp edges diffuse)
-                val topAlpha = ((54f + opFrac * 78f + blurFrac * 44f) * dim).toInt().coerceIn(44, 188)
-                val midAlpha = ((40f + opFrac * 68f + blurFrac * 40f) * dim).toInt().coerceIn(34, 172)
-                val botAlpha = ((48f + opFrac * 74f + blurFrac * 42f) * dim).toInt().coerceIn(40, 182)
+                // 1. Sculpted smoked-crystal translucent base (deep optical depth, zero muddy blur)
+                val topAlpha = ((105f + opFrac * 95f) * dim).toInt().coerceIn(88, 224)
+                val midAlpha = ((128f + opFrac * 96f) * dim).toInt().coerceIn(108, 238)
+                val botAlpha = ((116f + opFrac * 94f) * dim).toInt().coerceIn(96, 230)
 
                 p.shader = LinearGradient(
                     0f, 0f, 0f, h,
                     intArrayOf(
-                        Color.argb(topAlpha, 248, 252, 255),
-                        Color.argb(midAlpha, 214, 230, 252),
-                        Color.argb(botAlpha, 196, 218, 246)
+                        Color.argb(topAlpha, 28, 36, 56),
+                        Color.argb(midAlpha, 11, 15, 26),
+                        Color.argb(botAlpha, 18, 25, 42)
                     ),
                     floatArrayOf(0f, 0.50f, 1f),
                     Shader.TileMode.CLAMP
@@ -3463,44 +3618,46 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
                 p.shader = null
 
-                // 2. Out-of-focus internal bokeh clouds (simulates refracted light blobs through frosted glass)
-                if (cfg.glassBlurRadius > 0) {
-                    c.save()
-                    c.clipPath(clip)
-
-                    val bokehBlur = dp((14f + blurFrac * 14f).coerceIn(10f, 32f))
-                    p.maskFilter = android.graphics.BlurMaskFilter(
-                        bokehBlur,
-                        android.graphics.BlurMaskFilter.Blur.NORMAL
+                // 2. Reactive ambient album-art prism glow inside the crystal
+                if (playing || demo || art != null) {
+                    val glowA = ((48f + shimmerFrac * 34f) * dim).toInt().coerceIn(32, 96)
+                    p.shader = android.graphics.RadialGradient(
+                        dp(28f), h * 0.48f, max(w * 0.68f, dp(48f)),
+                        intArrayOf(
+                            Color.argb(glowA, Color.red(acc), Color.green(acc), Color.blue(acc)),
+                            Color.argb((glowA * 0.50f).toInt(), Color.red(acc2), Color.green(acc2), Color.blue(acc2)),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
                     )
-
-                    val c1 = if (playing || demo || art != null) acc else Color.rgb(165, 212, 255)
-                    val c2 = if (playing || demo || art != null) acc2 else Color.rgb(205, 195, 255)
-                    val bokehA = ((46f + blurFrac * 40f) * dim).toInt().coerceIn(28, 98)
-
-                    p.color = Color.argb(bokehA, Color.red(c1), Color.green(c1), Color.blue(c1))
-                    c.drawCircle(w * 0.24f, h * 0.48f, max(h * 0.44f, dp(22f)), p)
-
-                    p.color = Color.argb((bokehA * 0.85f).toInt(), Color.red(c2), Color.green(c2), Color.blue(c2))
-                    c.drawCircle(w * 0.76f, h * 0.54f, max(h * 0.40f, dp(20f)), p)
-
-                    p.color = Color.argb(((36f + blurFrac * 30f) * dim).toInt().coerceIn(22, 76), 255, 255, 255)
-                    c.drawCircle(w * 0.50f, h * 0.25f, max(w * 0.28f, dp(24f)), p)
-
-                    p.maskFilter = null
-
-                    // 3. Visible dp-scaled frosted crystal micro-grain
-                    p.shader = getFrostedGrainShader()
-                    p.isFilterBitmap = true
-                    p.alpha = ((40f + blurFrac * 38f) * dim).toInt().coerceIn(26, 92)
-                    c.drawRect(0f, 0f, w, h, p)
+                    c.drawPath(clip, p)
                     p.shader = null
-                    p.alpha = 255
-
-                    c.restore()
                 }
 
-                // 4. Curved-lens optical edge refraction, top specular caustic, and Fresnel rim
+                // 3. Slow animated diagonal caustic light sweep across the crystal surface
+                if (shimmerFrac > 0.05f) {
+                    val phase = ((SystemClock.elapsedRealtime() % 6400L) / 6400f)
+                    val sweepX = lerp(-w * 0.35f, w * 1.35f, phase)
+                    val causticA = ((32f + shimmerFrac * 34f) * dim).toInt().coerceIn(18, 78)
+                    p.shader = LinearGradient(
+                        sweepX - w * 0.28f, 0f,
+                        sweepX + w * 0.28f, h,
+                        intArrayOf(
+                            Color.TRANSPARENT,
+                            Color.argb((causticA * 0.55f).toInt(), 165, 225, 255),
+                            Color.argb(causticA, 255, 255, 255),
+                            Color.argb((causticA * 0.50f).toInt(), 215, 195, 255),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.32f, 0.50f, 0.68f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    c.drawPath(clip, p)
+                    p.shader = null
+                }
+
+                // 4. Prismatic chromatic dispersion rim, glossy top meniscus & dual Fresnel edge
                 drawLiquidGlassLayer(c, w, h, rad, acc)
             }
             "neon" -> {
@@ -4107,6 +4264,8 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave2VolumeSlider(c, w, o, kc, acc)
             drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
             drawWave2OtpOverlay(c, w, h, kc)
+            drawWave3GameModeHud(c, w, h, kc)
+            drawWave3HardwarePopIn(c, w, h, kc)
         }
         c.restore()
         }
@@ -4245,6 +4404,8 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave2VolumeSlider(c, w, o, kc, acc)
             drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
             drawWave2OtpOverlay(c, w, h, kc)
+            drawWave3GameModeHud(c, w, h, kc)
+            drawWave3HardwarePopIn(c, w, h, kc)
         }
         c.restore()
             }
@@ -4474,6 +4635,8 @@ class IslandView(ctx: Context) : View(ctx) {
             drawWave2VolumeSlider(c, w, o, kc, acc)
             drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
             drawWave2OtpOverlay(c, w, h, kc)
+            drawWave3GameModeHud(c, w, h, kc)
+            drawWave3HardwarePopIn(c, w, h, kc)
         }
         c.restore()
         }
