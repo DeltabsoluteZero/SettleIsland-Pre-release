@@ -895,6 +895,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     fun setLyricLine(line: String) {
+        currentLyricLine = line.trim()
         liveLyricLine = line
         invalidate()
     }
@@ -2554,11 +2555,6 @@ class IslandView(ctx: Context) : View(ctx) {
     private val metaballPath = android.graphics.Path()
     private val lyricRect = android.graphics.RectF()
     private var currentLyricLine = ""
-
-    fun setLyricLine(line: String) {
-        currentLyricLine = line.trim()
-        postInvalidateOnAnimation()
-    }
 
     private fun drawMetaballTwinBridge(c: Canvas, w: Float, h: Float, kc: Float, acc: Int, dim: Float) {
         if (!hasSplitBubble()) return
