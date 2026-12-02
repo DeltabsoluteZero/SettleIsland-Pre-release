@@ -2025,7 +2025,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.style = Paint.Style.FILL
             p.typeface = boldTypeface; p.textSize = dp(8.5f); p.color = Color.argb(alpha, 255, 255, 255)
             p.textAlign = Paint.Align.CENTER
-            c.drawText("$dlPct", cx, cy + dp(3f), p)
+            drawShadowedText(c, "$dlPct", cx, cy + dp(3f), p)
             p.textAlign = Paint.Align.LEFT
         } else if (hasActiveTimer) {
             p.style = Paint.Style.FILL
@@ -2033,7 +2033,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
             p.textAlign = Paint.Align.CENTER
             val secsOnly = ((max(0L, timerTargetMs - System.currentTimeMillis()) / 1000L) % 60).toString().padStart(2, '0')
-            c.drawText(":$secsOnly", cx, cy + dp(3f), p)
+            drawShadowedText(c, ":$secsOnly", cx, cy + dp(3f), p)
             p.textAlign = Paint.Align.LEFT
         } else if (localStopwatchRunning) {
             p.style = Paint.Style.FILL
@@ -2041,7 +2041,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
             p.textAlign = Paint.Align.CENTER
             val secsOnly = ((localStopwatchMs() / 1000L) % 60).toString().padStart(2, '0')
-            c.drawText(":$secsOnly", cx, cy + dp(3f), p)
+            drawShadowedText(c, ":$secsOnly", cx, cy + dp(3f), p)
             p.textAlign = Paint.Align.LEFT
         }
         p.style = Paint.Style.FILL
@@ -2649,7 +2649,7 @@ class IslandView(ctx: Context) : View(ctx) {
         } else {
             textLeft
         }
-        c.drawText(line, scrollX, (stripTop + stripBot) * 0.5f + dp(3.6f), p)
+        drawShadowedText(c, line, scrollX, (stripTop + stripBot) * 0.5f + dp(3.6f), p)
         c.restore()
     }
 
@@ -2684,7 +2684,61 @@ class IslandView(ctx: Context) : View(ctx) {
 
         p.style = Paint.Style.FILL
         p.color = Color.WHITE
-        c.drawText(hudText, cx - tw * 0.5f, boxTop + dp(12.5f), p)
+        drawShadowedText(c, hudText, cx - tw * 0.5f, boxTop + dp(12.5f), p)
+    }
+
+
+    private fun applyLegibilityShadow(paint: Paint) {
+        val col = paint.color
+        val r = Color.red(col)
+        val g = Color.green(col)
+        val b = Color.blue(col)
+        val lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+        if (lum < 0.35f) {
+            paint.clearShadowLayer()
+            return
+        }
+        val textAlpha = (Color.alpha(col) / 255f).coerceIn(0f, 1f)
+        val isGlass = cfg.bg == "glass" || cfg.bg == "frosted"
+        val isPoster = cfg.bg == "art" || cfg.bg == "poster" || cfg.bg == "album"
+        when {
+            isGlass -> paint.setShadowLayer(
+                dp(2.6f), 0f, dp(1.0f),
+                Color.argb((195f * textAlpha).toInt(), 4, 8, 18)
+            )
+            isPoster -> paint.setShadowLayer(
+                dp(2.2f), 0f, dp(0.9f),
+                Color.argb((175f * textAlpha).toInt(), 0, 0, 0)
+            )
+            else -> paint.setShadowLayer(
+                dp(1.6f), 0f, dp(0.7f),
+                Color.argb((120f * textAlpha).toInt(), 0, 0, 0)
+            )
+        }
+    }
+
+    private fun drawShadowedText(c: Canvas, text: String, x: Float, y: Float, paint: Paint) {
+        applyLegibilityShadow(paint)
+        c.drawText(text, x, y, paint)
+        paint.clearShadowLayer()
+    }
+
+    private fun drawShadowedText(c: Canvas, text: String, start: Int, end: Int, x: Float, y: Float, paint: Paint) {
+        applyLegibilityShadow(paint)
+        c.drawText(text, start, end, x, y, paint)
+        paint.clearShadowLayer()
+    }
+
+    private fun drawShadowedText(c: Canvas, text: CharSequence, start: Int, end: Int, x: Float, y: Float, paint: Paint) {
+        applyLegibilityShadow(paint)
+        c.drawText(text, start, end, x, y, paint)
+        paint.clearShadowLayer()
+    }
+
+    private fun drawShadowedText(c: Canvas, text: CharArray, index: Int, count: Int, x: Float, y: Float, paint: Paint) {
+        applyLegibilityShadow(paint)
+        c.drawText(text, index, count, x, y, paint)
+        paint.clearShadowLayer()
     }
 
     override fun onDraw(c: Canvas) {
@@ -3120,12 +3174,12 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawRoundRect(bx, by, bx + badgeW, by + dp(20f), dp(10f), dp(10f), p)
             p.color = acc
             p.textAlign = Paint.Align.CENTER
-            c.drawText(badgeTxt, bx + badgeW / 2f, h / 2f + dp(3.8f), p)
+            drawShadowedText(c, badgeTxt, bx + badgeW / 2f, h / 2f + dp(3.8f), p)
             p.textAlign = Paint.Align.LEFT
 
             p.typeface = boldTypeface; p.textSize = dp(13f); p.color = Color.WHITE
             val maxCodeW = max(0f, bx - dp(18f))
-            c.drawText(fitText("OTP $otpCode", maxCodeW), dp(14f), h / 2f + dp(4.5f), p)
+            drawShadowedText(c, fitText("OTP $otpCode", maxCodeW), dp(14f), h / 2f + dp(4.5f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
             if (particles.isNotEmpty() || boomFlash > 0.01f) postInvalidateOnAnimation()
@@ -3136,10 +3190,10 @@ class IslandView(ctx: Context) : View(ctx) {
         if (clipPocketOpen && clipPocketPreview.isNotEmpty()) {
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(10f); p.color = acc
-            c.drawText("CLIP", dp(14f), h / 2f + dp(3.8f), p)
+            drawShadowedText(c, "CLIP", dp(14f), h / 2f + dp(3.8f), p)
             val cw = p.measureText("CLIP") + dp(8f)
             p.typeface = baseTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
-            c.drawText(fitText(clipPocketPreview, max(0f, w - dp(28f) - cw)), dp(14f) + cw, h / 2f + dp(4f), p)
+            drawShadowedText(c, fitText(clipPocketPreview, max(0f, w - dp(28f) - cw)), dp(14f) + cw, h / 2f + dp(4f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
             return
@@ -3177,7 +3231,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(pillL, pillT, pillR, pillT + dp(22f), dp(11f), dp(11f), p)
                 p.typeface = boldTypeface; p.textSize = dp(10f); p.color = if (idx == 0) acc else Color.WHITE
                 p.textAlign = Paint.Align.CENTER
-                c.drawText(labels[idx], (pillL + pillR) / 2f, h / 2f + dp(3.6f), p)
+                drawShadowedText(c, labels[idx], (pillL + pillR) / 2f, h / 2f + dp(3.6f), p)
             }
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
@@ -3189,7 +3243,7 @@ class IslandView(ctx: Context) : View(ctx) {
         if (volumeHudLevel >= 0) {
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = acc
-            c.drawText("VOL", dp(14f), h / 2f + dp(3.8f), p)
+            drawShadowedText(c, "VOL", dp(14f), h / 2f + dp(3.8f), p)
             val barL = dp(44f)
             val barR = w - dp(44f)
             val barY = h / 2f
@@ -3201,7 +3255,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.style = Paint.Style.FILL
             p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = Color.WHITE
             p.textAlign = Paint.Align.RIGHT
-            c.drawText("$volumeHudLevel%", w - dp(12f), h / 2f + dp(3.8f), p)
+            drawShadowedText(c, "$volumeHudLevel%", w - dp(12f), h / 2f + dp(3.8f), p)
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -3213,10 +3267,10 @@ class IslandView(ctx: Context) : View(ctx) {
             val rem = max(0L, pomodoroEndMs - System.currentTimeMillis())
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = acc
-            c.drawText("FOCUS", dp(14f), h / 2f + dp(3.8f), p)
+            drawShadowedText(c, "FOCUS", dp(14f), h / 2f + dp(3.8f), p)
             p.typeface = boldTypeface; p.textSize = dp(12f); p.color = Color.WHITE
             p.textAlign = Paint.Align.RIGHT
-            c.drawText(fmt(rem), w - dp(14f), h / 2f + dp(4f), p)
+            drawShadowedText(c, fmt(rem), w - dp(14f), h / 2f + dp(4f), p)
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -3235,11 +3289,11 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 val elapsed = max(0L, (System.currentTimeMillis() - screenRecStartMs) / 1000L)
                 p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.rgb(255, 95, 118)
-                c.drawText("REC", dp(26f), h / 2f + dp(4f), p)
+                drawShadowedText(c, "REC", dp(26f), h / 2f + dp(4f), p)
 
                 p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
                 p.textAlign = Paint.Align.RIGHT
-                c.drawText(fmt(elapsed * 1000L), w - dp(14f), h / 2f + dp(4f), p)
+                drawShadowedText(c, fmt(elapsed * 1000L), w - dp(14f), h / 2f + dp(4f), p)
                 p.textAlign = Paint.Align.LEFT
             } else {
                 p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.5f); p.color = acc
@@ -3247,7 +3301,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.style = Paint.Style.FILL
                 p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
                 val lbl = if (castTargetName.isNotEmpty()) "CAST • $castTargetName" else "CASTING"
-                c.drawText(fitText(lbl, max(0f, w - dp(42f))), dp(30f), h / 2f + dp(4f), p)
+                drawShadowedText(c, fitText(lbl, max(0f, w - dp(42f))), dp(30f), h / 2f + dp(4f), p)
             }
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -3268,13 +3322,13 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.color = Color.argb(60, Color.red(acc), Color.green(acc), Color.blue(acc))
                 c.drawRoundRect(bx, by, bx + bw, by + dp(18f), dp(9f), dp(9f), p)
                 p.color = acc; p.textAlign = Paint.Align.CENTER
-                c.drawText(liveActivityBadge, bx + bw / 2f, h / 2f + dp(3.6f), p)
+                drawShadowedText(c, liveActivityBadge, bx + bw / 2f, h / 2f + dp(3.6f), p)
                 p.textAlign = Paint.Align.LEFT
                 rightReserve = bw + dp(18f)
             }
             p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
             val txt = if (liveActivitySub.isNotEmpty()) "$liveActivityTitle • $liveActivitySub" else liveActivityTitle
-            c.drawText(fitText(txt, max(0f, w - dp(14f) - rightReserve)), dp(14f), h / 2f + dp(4f), p)
+            drawShadowedText(c, fitText(txt, max(0f, w - dp(14f) - rightReserve)), dp(14f), h / 2f + dp(4f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
             if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
@@ -3286,7 +3340,7 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.WHITE
             p.textAlign = Paint.Align.CENTER
-            c.drawText("DRAG • PINCH (${(cfg.scale * 100).roundToInt()}%)", w / 2f, h / 2f + dp(4f), p)
+            drawShadowedText(c, "DRAG • PINCH (${(cfg.scale * 100).roundToInt()}%)", w / 2f, h / 2f + dp(4f), p)
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -3306,9 +3360,9 @@ class IslandView(ctx: Context) : View(ctx) {
             val tx = ax + s + dp(10f)
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(14f); p.color = Color.WHITE
-            c.drawText("Flashlight On", tx, ay + s * 0.42f, p)
+            drawShadowedText(c, "Flashlight On", tx, ay + s * 0.42f, p)
             p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.rgb(255, 212, 59)
-            c.drawText("Tap to turn off", tx, ay + s * 0.82f, p)
+            drawShadowedText(c, "Tap to turn off", tx, ay + s * 0.82f, p)
             applyTextShadow(false)
             c.restore(); c.restore()
             if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
@@ -3333,16 +3387,16 @@ class IslandView(ctx: Context) : View(ctx) {
             val timerTag = if (callStartWallMs > 0L) fmt(elapsedSec * 1000L) else "CALL"
             p.typeface = boldTypeface; p.textSize = dp(11f); p.color = acc
             p.textAlign = Paint.Align.RIGHT
-            c.drawText(timerTag, w - dp(16f), ay + dp(16f), p)
+            drawShadowedText(c, timerTag, w - dp(16f), ay + dp(16f), p)
             val tagW = p.measureText(timerTag) + dp(8f)
             p.textAlign = Paint.Align.LEFT
 
             p.typeface = boldTypeface; p.textSize = dp(14.5f); p.color = Color.WHITE
-            c.drawText(fitText(callName, max(0f, maxW - tagW)), tx, ay + dp(20f), p)
+            drawShadowedText(c, fitText(callName, max(0f, maxW - tagW)), tx, ay + dp(20f), p)
 
             if (kc > 0.35f) {
                 p.typeface = baseTypeface; p.textSize = dp(12.5f); p.color = Color.argb(215, 255, 255, 255)
-                c.drawText(fitText(callSub.ifEmpty { "Voice Call" }, maxW), tx, ay + dp(38f), p)
+                drawShadowedText(c, fitText(callSub.ifEmpty { "Voice Call" }, maxW), tx, ay + dp(38f), p)
             }
 
             if (notifActions.isNotEmpty() && kc > 0.45f) {
@@ -3366,7 +3420,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     }
                     c.drawRoundRect(bl, btnTop, bl + btnW, btnTop + btnH, dp(15f), dp(15f), p)
                     p.color = Color.argb(actAlpha, 255, 255, 255)
-                    c.drawText(fitText(notifActions[i], btnW - dp(12f)), bl + btnW / 2f, btnTop + dp(19f), p)
+                    drawShadowedText(c, fitText(notifActions[i], btnW - dp(12f)), bl + btnW / 2f, btnTop + dp(19f), p)
                 }
                 p.textAlign = Paint.Align.LEFT
             }
@@ -3392,12 +3446,12 @@ class IslandView(ctx: Context) : View(ctx) {
             if (kc < 0.35f) {
                 p.typeface = boldTypeface; p.textSize = dp(12.5f); p.color = Color.WHITE
                 val compactTxt = if (navDistance.isNotEmpty()) "$navDistance • $navStreet" else navStreet
-                c.drawText(fitText(compactTxt, maxW), tx, h / 2f + dp(4.5f), p)
+                drawShadowedText(c, fitText(compactTxt, maxW), tx, h / 2f + dp(4.5f), p)
             } else {
                 p.typeface = boldTypeface; p.textSize = dp(16f); p.color = acc
-                c.drawText(fitText(navDistance.ifEmpty { "Navigation" }, maxW), tx, ay + dp(18f), p)
+                drawShadowedText(c, fitText(navDistance.ifEmpty { "Navigation" }, maxW), tx, ay + dp(18f), p)
                 p.typeface = baseTypeface; p.textSize = dp(13f); p.color = Color.WHITE
-                c.drawText(fitText(navStreet, maxW), tx, ay + dp(37f), p)
+                drawShadowedText(c, fitText(navStreet, maxW), tx, ay + dp(37f), p)
             }
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -3426,9 +3480,9 @@ class IslandView(ctx: Context) : View(ctx) {
             val maxW = max(0f, w - tx - dp(16f))
             applyTextShadow(true)
             p.typeface = boldTypeface; p.textSize = dp(15f); p.color = Color.WHITE
-            c.drawText(fitText(sysTitle, maxW), tx, cy - dp(2f), p)
+            drawShadowedText(c, fitText(sysTitle, maxW), tx, cy - dp(2f), p)
             p.typeface = boldTypeface; p.textSize = dp(12.5f); p.color = sysColor
-            c.drawText(fitText(sysSub, maxW), tx, cy + dp(15f), p)
+            drawShadowedText(c, fitText(sysSub, maxW), tx, cy + dp(15f), p)
             applyTextShadow(false)
             c.restore(); c.restore()
             if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
@@ -3451,11 +3505,11 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(10.5f)
             p.color = acc
             val topHeader = if (notifCustomTag.isNotEmpty()) "${notifApp.uppercase()} • $notifCustomTag" else notifApp.uppercase()
-            c.drawText(fitText(topHeader, maxW), tx, ay + dp(11f), p)
+            drawShadowedText(c, fitText(topHeader, maxW), tx, ay + dp(11f), p)
 
             p.typeface = boldTypeface; p.textSize = dp(14.5f)
             p.color = Color.WHITE
-            c.drawText(fitText(notifTitle, maxW), tx, ay + dp(28f), p)
+            drawShadowedText(c, fitText(notifTitle, maxW), tx, ay + dp(28f), p)
 
             if (notifText.isNotBlank() && maxW > dp(12f)) {
                 p.typeface = baseTypeface; p.textSize = dp(12.5f)
@@ -3467,12 +3521,12 @@ class IslandView(ctx: Context) : View(ctx) {
                     if (lastSpace > brk1 / 2) brk1 = lastSpace + 1
                 }
                 val line1 = cleanBody.substring(0, brk1).trimEnd()
-                c.drawText(line1, tx, ay + dp(45f), p)
+                drawShadowedText(c, line1, tx, ay + dp(45f), p)
 
                 if (brk1 < cleanBody.length) {
                     val rest = cleanBody.substring(brk1).trimStart()
                     if (rest.isNotEmpty()) {
-                        c.drawText(fitText(rest, maxW), tx, ay + dp(61f), p)
+                        drawShadowedText(c, fitText(rest, maxW), tx, ay + dp(61f), p)
                     }
                 }
             }
@@ -3496,7 +3550,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     }
                     c.drawRoundRect(bl, btnTop, bl + btnW, btnTop + btnH, dp(15f), dp(15f), p)
                     p.color = Color.argb(actAlpha, 255, 255, 255)
-                    c.drawText(fitText(notifActions[i], btnW - dp(12f)), bl + btnW / 2f, btnTop + dp(19f), p)
+                    drawShadowedText(c, fitText(notifActions[i], btnW - dp(12f)), bl + btnW / 2f, btnTop + dp(19f), p)
                 }
                 p.textAlign = Paint.Align.LEFT
             }
@@ -3538,7 +3592,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val pctStr = "$dlPct%"
             p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = acc
             p.textAlign = Paint.Align.RIGHT
-            c.drawText(pctStr, w - dp(12f), h / 2f + dp(4f), p)
+            drawShadowedText(c, pctStr, w - dp(12f), h / 2f + dp(4f), p)
             val pctW = p.measureText(pctStr)
             p.textAlign = Paint.Align.LEFT
 
@@ -3546,7 +3600,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val maxDlW = max(0f, w - tx0 - pctW - dp(18f))
             if (maxDlW > dp(12f)) {
                 p.typeface = boldTypeface; p.textSize = dp(12f); p.color = Color.WHITE
-                c.drawText(fitText(dlTitle, maxDlW), tx0, h / 2f + dp(4.2f), p)
+                drawShadowedText(c, fitText(dlTitle, maxDlW), tx0, h / 2f + dp(4.2f), p)
             }
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -3581,11 +3635,11 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(13f)
             p.color = acc
             val swStr = fmt(localStopwatchMs())
-            c.drawText(swStr, contentStartX, h / 2f + dp(4.5f), p)
+            drawShadowedText(c, swStr, contentStartX, h / 2f + dp(4.5f), p)
 
             p.typeface = baseTypeface; p.textSize = dp(11f); p.color = Color.argb(210, 255, 255, 255)
             p.textAlign = Paint.Align.RIGHT
-            c.drawText(if (localStopwatchRunning) "Focus • Tap pause" else "Paused • Swipe reset", w - dp(12f), h / 2f + dp(4f), p)
+            drawShadowedText(c, if (localStopwatchRunning) "Focus • Tap pause" else "Paused • Swipe reset", w - dp(12f), h / 2f + dp(4f), p)
             p.textAlign = Paint.Align.LEFT
             applyTextShadow(false)
             c.restore(); c.restore()
@@ -3600,7 +3654,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(13f)
             p.color = acc
             val tStr = timerDisplay()
-            c.drawText(tStr, contentStartX, h / 2f + dp(4.5f), p)
+            drawShadowedText(c, tStr, contentStartX, h / 2f + dp(4.5f), p)
             val tw0 = p.measureText(tStr)
 
             p.typeface = baseTypeface; p.textSize = dp(11.5f)
@@ -3609,14 +3663,14 @@ class IslandView(ctx: Context) : View(ctx) {
             val availLbl = max(0f, w - (contentStartX + tw0 + dp(10f)) - rightKeep)
             if (availLbl > dp(16f)) {
                 p.textAlign = Paint.Align.RIGHT
-                c.drawText(fitText(timerLabel, availLbl), w - rightKeep, h / 2f + dp(4.2f), p)
+                drawShadowedText(c, fitText(timerLabel, availLbl), w - rightKeep, h / 2f + dp(4.2f), p)
                 p.textAlign = Paint.Align.LEFT
             }
             if (((cfg.showFpsPill && !expanded && !playing) && !playing)) {
                 p.typeface = boldTypeface; p.textSize = dp(10.5f)
                 p.color = Color.rgb(80, 235, 160)
                 p.textAlign = Paint.Align.RIGHT
-                c.drawText("${currentFps}fps", w - dp(12f), h / 2f + dp(3.8f), p)
+                drawShadowedText(c, "${currentFps}fps", w - dp(12f), h / 2f + dp(3.8f), p)
                 p.textAlign = Paint.Align.LEFT
             }
             applyTextShadow(false)
@@ -3634,13 +3688,13 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.typeface = boldTypeface; p.textSize = dp(12f)
                 p.color = if (currentFps >= 55) Color.rgb(80, 235, 160) else Color.rgb(255, 180, 70)
                 val fpsStr = "$currentFps FPS"
-                c.drawText(fpsStr, curX, h / 2f + dp(4.3f), p)
+                drawShadowedText(c, fpsStr, curX, h / 2f + dp(4.3f), p)
                 curX += p.measureText(fpsStr) + dp(10f)
             }
             if ((cfg.showNetSpeed && !playing)) {
                 p.typeface = boldTypeface; p.textSize = dp(11.5f)
                 p.color = Color.rgb(77, 171, 247)
-                c.drawText("↓$netSpeedLabel", curX, h / 2f + dp(4.2f), p)
+                drawShadowedText(c, "↓$netSpeedLabel", curX, h / 2f + dp(4.2f), p)
                 curX += p.measureText("↓$netSpeedLabel") + dp(10f)
             }
 
@@ -3649,7 +3703,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val availDev = max(0f, w - curX - dp(14f))
             if (availDev > dp(18f)) {
                 p.textAlign = Paint.Align.RIGHT
-                c.drawText(fitText(deviceName, availDev), w - dp(14f), h / 2f + dp(4f), p)
+                drawShadowedText(c, fitText(deviceName, availDev), w - dp(14f), h / 2f + dp(4f), p)
                 p.textAlign = Paint.Align.LEFT
             }
             applyTextShadow(false)
@@ -3686,7 +3740,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val ty = lerp(h / 2 + dp(4.5f), ay + dp(22f), kc)
             val tw = p.measureText(displayTitle)
             if (tw <= maxW) {
-                c.drawText(displayTitle, tx, ty, p)
+                drawShadowedText(c, displayTitle, tx, ty, p)
             } else {
                 marqueeActive = true
                 val gapW = dp(32f)
@@ -3695,8 +3749,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 val fm = p.fontMetrics
                 c.save()
                 c.clipRect(tx, ty + fm.ascent - dp(4f), tx + maxW, ty + fm.descent + dp(4f))
-                c.drawText(displayTitle, tx - shift, ty, p)
-                c.drawText(displayTitle, tx - shift + span, ty, p)
+                drawShadowedText(c, displayTitle, tx - shift, ty, p)
+                drawShadowedText(c, displayTitle, tx - shift + span, ty, p)
                 c.restore()
             }
         }
@@ -3707,7 +3761,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.color = Color.argb(fa, 80, 235, 160)
             p.textAlign = Paint.Align.RIGHT
             val rightAnchor = if (cfg.showVizCompact) w - dp(42f) else w - dp(14f)
-            c.drawText(compactTag, rightAnchor, hc / 2f + dp(3.8f), p)
+            drawShadowedText(c, compactTag, rightAnchor, hc / 2f + dp(3.8f), p)
             p.textAlign = Paint.Align.LEFT
         }
 
@@ -3732,7 +3786,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.typeface = boldTypeface; p.textSize = dp(11f)
                 p.color = Color.argb((aa * 240).toInt(), 255, 255, 255)
                 p.textAlign = Paint.Align.CENTER
-                c.drawText("≡", lx0 + lChipW / 2f, ly0 + dp(14.5f), p)
+                drawShadowedText(c, "≡", lx0 + lChipW / 2f, ly0 + dp(14.5f), p)
                 p.textAlign = Paint.Align.LEFT
             }
 
@@ -3753,14 +3807,14 @@ class IslandView(ctx: Context) : View(ctx) {
                     p.typeface = boldTypeface; p.textSize = dp(9.5f)
                     p.color = Color.argb((aa * 235).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
                     p.textAlign = Paint.Align.RIGHT
-                    c.drawText("⇄", cx0 + playerChipW - dp(5f), cy0 + dp(14.5f), p)
+                    drawShadowedText(c, "⇄", cx0 + playerChipW - dp(5f), cy0 + dp(14.5f), p)
                     p.textAlign = Paint.Align.LEFT
                 }
             }
 
             p.typeface = baseTypeface; p.textSize = dp(13.5f); p.color = Color.argb((aa * 200).toInt(), 255, 255, 255)
             val showArtist = if (hasActiveTimer) "${timerLabel}: ${timerDisplay()}" else artist.ifEmpty { "Ready" }
-            c.drawText(fitText(showArtist, maxW), tx, ay + dp(40f), p)
+            drawShadowedText(c, fitText(showArtist, maxW), tx, ay + dp(40f), p)
 
             if (cfg.showDeviceBadge || ((cfg.showFpsPill && !expanded && !playing) && !playing) || cfg.showBattery || (cfg.showNetSpeed && !playing)) {
                 val badgeY = ay + dp(58f)
@@ -3790,17 +3844,17 @@ class IslandView(ctx: Context) : View(ctx) {
                     bx += dp(13f)
                     val fittedDev = if (availForName > dp(16f)) fitText(deviceName, availForName) else deviceName.take(6)
                     val devLabel = "$fittedDev$volSuffix"
-                    c.drawText(devLabel, bx, badgeY, p)
+                    drawShadowedText(c, devLabel, bx, badgeY, p)
                     bx += p.measureText(devLabel) + dp(8f)
                 }
                 if ((cfg.showNetSpeed && !playing) && bx + netW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 77, 171, 247)
-                    c.drawText(netTxt, bx, badgeY, p)
+                    drawShadowedText(c, netTxt, bx, badgeY, p)
                     bx += netW
                 }
                 if (((cfg.showFpsPill && !expanded && !playing) && !playing) && bx + fpsW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 80, 235, 160)
-                    c.drawText(fpsTxt, bx, badgeY, p)
+                    drawShadowedText(c, fpsTxt, bx, badgeY, p)
                     bx += fpsW
                 }
                 if (cfg.showBattery && bx + batW - dp(8f) <= rightLimit) {
@@ -3810,7 +3864,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         bx += boltW
                     }
                     p.color = Color.argb((aa * 185).toInt(), 255, 255, 255)
-                    c.drawText(batTxt, bx, badgeY, p)
+                    drawShadowedText(c, batTxt, bx, badgeY, p)
                 }
             }
         }
@@ -3847,7 +3901,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 p.color = Color.argb(al, Color.red(acc), Color.green(acc), Color.blue(acc))
                 drawMusicNoteIcon(c, bx0 + dp(14f), py + dp(2f), dp(5.5f))
                 p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.argb(al, 255, 255, 255)
-                c.drawText(fitText(infoLine, bx1 - bx0 - dp(32f)), bx0 + dp(24f), py + dp(6f), p)
+                drawShadowedText(c, fitText(infoLine, bx1 - bx0 - dp(32f)), bx0 + dp(24f), py + dp(6f), p)
                 applyTextShadow(false)
             } else {
                 val ps = if (scrub >= 0f) (scrub * duration).toLong() else pos()
@@ -3885,15 +3939,15 @@ class IslandView(ctx: Context) : View(ctx) {
                     p.color = Color.argb(235, 20, 22, 30)
                     c.drawRoundRect(txTip, tyTip, txTip + tw, tyTip + th, dp(10f), dp(10f), p)
                     p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER
-                    c.drawText(tip, txTip + tw / 2f, tyTip + dp(14f), p)
+                    drawShadowedText(c, tip, txTip + tw / 2f, tyTip + dp(14f), p)
                     p.textAlign = Paint.Align.LEFT
                 }
 
                 applyTextShadow(true)
                 p.typeface = baseTypeface; p.textSize = dp(10.5f); p.color = Color.argb(al * 3 / 4, 255, 255, 255)
-                c.drawText(fmt(ps), bx0, py + dp(18f), p)
+                drawShadowedText(c, fmt(ps), bx0, py + dp(18f), p)
                 val rightLabel = if (cfg.remainingTime && duration > 0) fmt(-(duration - ps)) else fmt(duration)
-                p.textAlign = Paint.Align.RIGHT; c.drawText(rightLabel, bx1, py + dp(18f), p); p.textAlign = Paint.Align.LEFT
+                p.textAlign = Paint.Align.RIGHT; drawShadowedText(c, rightLabel, bx1, py + dp(18f), p); p.textAlign = Paint.Align.LEFT
                 applyTextShadow(false)
             }
         }
@@ -3934,7 +3988,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(13f)
             p.color = Color.argb((rippleAlpha * 255).toInt(), 255, 255, 255)
             p.textAlign = Paint.Align.CENTER
-            c.drawText(if (rippleSide < 0) "-10s" else "+10s", rcx, rcy + dp(4.5f), p)
+            drawShadowedText(c, if (rippleSide < 0) "-10s" else "+10s", rcx, rcy + dp(4.5f), p)
             p.textAlign = Paint.Align.LEFT
         }
 
@@ -3955,7 +4009,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val bx = vx - bW - dp(8f); val by = (vFillY - bH / 2f).coerceIn(vy0, vy1 - bH)
             c.drawRoundRect(bx, by, bx + bW, by + bH, dp(10f), dp(10f), p)
             p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER
-            c.drawText("$volumePct%", bx + bW / 2f, by + dp(13.5f), p)
+            drawShadowedText(c, "$volumePct%", bx + bW / 2f, by + dp(13.5f), p)
             p.textAlign = Paint.Align.LEFT
         }
 
