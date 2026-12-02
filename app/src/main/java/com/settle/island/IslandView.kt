@@ -1611,7 +1611,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var velNotifSpring = 0f
     private var prevNotifActive = false
     private var dismissVelY = 0f
-                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
+                    triggerPoofBurst(width * 0.5f, height * 0.5f, Color.rgb(145, 228, 255))
     private var lastPreviewPref = false
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
@@ -1853,7 +1853,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         if (notifActive) {
                             dismissAnimY = -dp(6f)
                             dismissVelY = -620f
-                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
+                    triggerPoofBurst(width * 0.5f, height * 0.5f, Color.rgb(145, 228, 255))
                             carouselDragX = 0f
                             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             postInvalidateOnAnimation()
@@ -1865,7 +1865,7 @@ class IslandView(ctx: Context) : View(ctx) {
                             pendingDismissCard = cards[idx % cards.size]
                             dismissAnimY = -dp(6f)
                             dismissVelY = -620f
-                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
+                    triggerPoofBurst(width * 0.5f, height * 0.5f, Color.rgb(145, 228, 255))
                             carouselDragX = 0f
                             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             postInvalidateOnAnimation()
@@ -1962,7 +1962,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     if (notifActive) {
                         dismissAnimY = -dp(8f)
                         dismissVelY = -780f
-                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
+                    triggerPoofBurst(width * 0.5f, height * 0.5f, Color.rgb(145, 228, 255))
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                         postInvalidateOnAnimation()
                         return true
@@ -3619,8 +3619,6 @@ class IslandView(ctx: Context) : View(ctx) {
             kotlin.math.abs(wobblyVelX) > 0.002f || kotlin.math.abs(wobblyVelY) > 0.002f)
         if (!active) {
             wobblyX = 0f
-            wobblyY = 0f
-            wobblyVelX = 0f
             wobblyVelY = 0f
         }
         return active
@@ -4555,7 +4553,7 @@ class IslandView(ctx: Context) : View(ctx) {
             velNotifSpring = 3.2f
             dismissAnimY = 0f
             dismissVelY = 0f
-                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
+                    triggerPoofBurst(width * 0.5f, height * 0.5f, Color.rgb(145, 228, 255))
         }
         prevNotifActive = notifActive
         if (abs(1f - notifSpring) > 0.001f || abs(velNotifSpring) > 0.002f) {
@@ -4576,7 +4574,7 @@ class IslandView(ctx: Context) : View(ctx) {
             if (abs(dismissAnimY) > max(bodyH() * 0.72f, dp(34f))) {
                 dismissAnimY = 0f
                 dismissVelY = 0f
-                    triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, acc)
+                    triggerPoofBurst(width * 0.5f, height * 0.5f, Color.rgb(145, 228, 255))
                 if (notifActive) {
                     dismissNotification()
                 } else {
