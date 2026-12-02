@@ -902,9 +902,9 @@ class SettleIslandService : NotificationListenerService() {
                     lp.format = PixelFormat.TRANSLUCENT
                     lp.dimAmount = 0f
                     lp.flags = lp.flags and LP.FLAG_NOT_TOUCHABLE.inv()
-                    val isGlass = (latestCfg.bg == "glass" || latestCfg.bg == "frosted")
+                    val isGlass = (latestCfg.bg == "glass" || latestCfg.bg == "frosted" || Prefs.sp(this).getBoolean("liquidGlass", false))
                     val blurPx = if (isGlass && latestCfg.glassBlurRadius > 0) {
-                        (latestCfg.glassBlurRadius * resources.displayMetrics.density).toInt().coerceIn(1, 150)
+                        (latestCfg.glassBlurRadius * resources.displayMetrics.density * 1.45f).toInt().coerceIn(4, 180)
                     } else 0
                     if (blurPx > 0) {
                         lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND

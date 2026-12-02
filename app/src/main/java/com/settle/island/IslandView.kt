@@ -2274,78 +2274,90 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
-        val t = (cfg.glassOpacity.coerceIn(5, 90) / 100f)
-        val veilTop = (22 + t * 85f).toInt().coerceIn(18, 120)
-        val veilMid = (10 + t * 60f).toInt().coerceIn(8, 95)
-        val veilBot = (20 + t * 80f).toInt().coerceIn(16, 115)
+        val opFrac = (cfg.glassOpacity.coerceIn(4, 90) / 100f)
+        val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
 
-        // 1. Crystal-clear glass interior (lets wallpaper colors bleed right through)
+        c.save()
+        c.clipPath(clip)
+
+        // 1. Subtle center contrast pocket so white track titles stay crisp without fogging the glass
         p.style = Paint.Style.FILL
-        p.shader = android.graphics.LinearGradient(
-            0f, 0f, 0f, h,
-            intArrayOf(
-                Color.argb(veilTop, 255, 255, 255),
-                Color.argb(veilMid, 225, 242, 255),
-                Color.argb(veilBot, 200, 228, 255)
-            ),
-            floatArrayOf(0f, 0.5f, 1f),
-            android.graphics.Shader.TileMode.CLAMP
-        )
-        c.drawPath(edge, p)
-        p.shader = null
-
-        // 2. Subtle center legibility diffusion so white track text stays readable
         p.shader = android.graphics.RadialGradient(
-            w * 0.5f, h * 0.52f, max(w * 0.55f, dp(36f)),
-            intArrayOf(Color.argb(44, 8, 12, 22), Color.TRANSPARENT),
+            w * 0.5f, h * 0.52f, max(w * 0.58f, dp(34f)),
+            intArrayOf(
+                Color.argb((22 + opFrac * 36f).toInt().coerceIn(14, 62), 6, 10, 18),
+                Color.TRANSPARENT
+            ),
             floatArrayOf(0f, 1f),
-            android.graphics.Shader.TileMode.CLAMP
+            Shader.TileMode.CLAMP
         )
-        c.drawPath(edge, p)
+        c.drawPath(clip, p)
         p.shader = null
 
-        // 3. Thick curved 3D glass bevel wall around the capsule ends
+        // 2. Curved-lens inner chromatic refraction band (simulates light bending around glass edges)
+        val lensWidth = dp(4.2f + blurFrac * 3.2f)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(6.0f)
-        p.maskFilter = android.graphics.BlurMaskFilter(dp(2.2f), android.graphics.BlurMaskFilter.Blur.NORMAL)
-        p.shader = android.graphics.LinearGradient(
-            0f, 0f, w * 0.9f, h,
-            intArrayOf(
-                Color.argb(150, 255, 255, 255),
-                Color.argb(24, 255, 255, 255),
-                Color.argb(110, 6, 16, 42)
-            ),
-            floatArrayOf(0f, 0.46f, 1f),
-            android.graphics.Shader.TileMode.CLAMP
+        p.strokeWidth = lensWidth
+        p.maskFilter = android.graphics.BlurMaskFilter(
+            dp((1.6f + blurFrac * 2.2f).coerceIn(1.2f, 5.5f)),
+            android.graphics.BlurMaskFilter.Blur.NORMAL
         )
-        c.drawPath(edge, p)
+        p.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(
+                Color.argb(165, 255, 255, 255),
+                Color.argb(95, 140, 225, 255),
+                Color.argb(75, 210, 175, 255),
+                Color.argb(135, 8, 14, 28)
+            ),
+            floatArrayOf(0f, 0.34f, 0.68f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawPath(clip, p)
         p.maskFilter = null
         p.shader = null
 
-        // 4. Upper specular caustic highlight
-        val sheenH = min(h * 0.42f, dp(16f))
+        // 3. Upper curved glass caustic sheen (top specular reflection arc)
+        val sheenH = min(h * 0.44f, dp(18f))
         p.style = Paint.Style.FILL
-        p.shader = android.graphics.LinearGradient(
+        p.shader = LinearGradient(
             0f, 0f, 0f, sheenH,
-            intArrayOf(Color.argb(85, 255, 255, 255), Color.argb(16, 255, 255, 255), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.6f, 1f),
-            android.graphics.Shader.TileMode.CLAMP
+            intArrayOf(
+                Color.argb(96, 255, 255, 255),
+                Color.argb(22, 235, 248, 255),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.55f, 1f),
+            Shader.TileMode.CLAMP
         )
-        c.drawRoundRect(dp(2f), dp(1f), w - dp(2f), sheenH, rad, rad, p)
+        c.drawRect(0f, 0f, w, sheenH, p)
         p.shader = null
 
+        // 4. Lower internal depth shadow along bottom curvature
+        p.shader = LinearGradient(
+            0f, h - dp(10f), 0f, h,
+            intArrayOf(Color.TRANSPARENT, Color.argb(58, 2, 6, 14)),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, h - dp(10f), w, h, p)
+        p.shader = null
+
+        c.restore()
+
         // 5. Razor-sharp outer Fresnel glass rim
+        body(edge, dp(0.65f), dp(0.65f), w - dp(0.65f), h - dp(0.65f), rad)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(1.25f)
-        p.shader = android.graphics.LinearGradient(
-            0f, 0f, 0f, h,
+        p.strokeWidth = dp(1.15f)
+        p.shader = LinearGradient(
+            0f, 0f, w * 0.25f, h,
             intArrayOf(
-                Color.argb(230, 255, 255, 255),
-                Color.argb(85, 230, 246, 255),
-                Color.argb(175, 205, 232, 255)
+                Color.argb(240, 255, 255, 255),
+                Color.argb(90, 215, 240, 255),
+                Color.argb(175, 195, 228, 255)
             ),
             floatArrayOf(0f, 0.5f, 1f),
-            android.graphics.Shader.TileMode.CLAMP
+            Shader.TileMode.CLAMP
         )
         c.drawPath(edge, p)
         p.shader = null
@@ -2489,48 +2501,30 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
             }
             "glass", "frosted" -> {
-                val opFrac = (cfg.glassOpacity.coerceIn(5, 95) / 100f)
-                val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
-                val topAlpha = ((24f + opFrac * 115f + blurFrac * 58f) * dim).toInt().coerceIn(18, 225)
-                val midAlpha = ((14f + opFrac * 95f + blurFrac * 48f) * dim).toInt().coerceIn(12, 215)
-                val botAlpha = ((22f + opFrac * 110f + blurFrac * 54f) * dim).toInt().coerceIn(16, 220)
+                // Keep interior optically transparent so OS blurBehindRadius shows wallpaper through
+                val opFrac = (cfg.glassOpacity.coerceIn(4, 90) / 100f)
+                val baseFillAlpha = ((6f + opFrac * 52f) * dim).toInt().coerceIn(4, 72)
+                val tintAlpha = ((4f + opFrac * 34f) * dim).toInt().coerceIn(2, 48)
 
                 p.shader = LinearGradient(
                     0f, 0f, 0f, h,
                     intArrayOf(
-                        Color.argb(topAlpha, 232, 244, 255),
+                        Color.argb(baseFillAlpha, 245, 250, 255),
+                        Color.argb(tintAlpha, 14, 18, 28),
                         Color.argb(
-                            midAlpha,
-                            (18 + blurFrac * 24).toInt().coerceAtMost(85),
-                            (24 + blurFrac * 28).toInt().coerceAtMost(95),
-                            (38 + blurFrac * 36).toInt().coerceAtMost(115)
-                        ),
-                        Color.argb(
-                            botAlpha,
-                            (Color.red(acc) / 6 + blurFrac * 20).toInt().coerceAtMost(105),
-                            (Color.green(acc) / 6 + blurFrac * 22).toInt().coerceAtMost(110),
-                            (Color.blue(acc) / 5 + blurFrac * 28).toInt().coerceAtMost(125)
+                            (baseFillAlpha * 0.85f).toInt(),
+                            (Color.red(acc) / 5).coerceAtMost(55),
+                            (Color.green(acc) / 5).coerceAtMost(60),
+                            (Color.blue(acc) / 4).coerceAtMost(75)
                         )
                     ),
-                    floatArrayOf(0f, 0.48f, 1f),
+                    floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 c.drawPath(clip, p)
                 p.shader = null
 
-                // Frosted inner diffusion glow scaled directly by the Blur slider
-                if (cfg.glassBlurRadius > 0) {
-                    val oldMask = p.maskFilter
-                    p.maskFilter = android.graphics.BlurMaskFilter(
-                        dp((cfg.glassBlurRadius * 0.42f).coerceIn(2f, 24f)),
-                        android.graphics.BlurMaskFilter.Blur.NORMAL
-                    )
-                    p.color = Color.argb((blurFrac * 72f * dim).toInt().coerceIn(10, 110), 255, 255, 255)
-                    c.drawPath(clip, p)
-                    p.maskFilter = oldMask
-                }
-
-                // Specular top caustic sheen & outer Fresnel glass rim along the active shape path
+                // Draw curved-lens edge refraction, caustic highlight, and Fresnel glass rim
                 drawLiquidGlassLayer(c, w, h, rad, acc)
             }
             "neon" -> {
