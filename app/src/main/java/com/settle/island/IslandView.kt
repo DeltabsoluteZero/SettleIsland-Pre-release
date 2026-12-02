@@ -2535,20 +2535,30 @@ class IslandView(ctx: Context) : View(ctx) {
         frostedGrainShader?.let { return it }
         val size = 64
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        var seed = 4242
+        var seed = 7331
         val pixels = IntArray(size * size)
         for (i in pixels.indices) {
             seed = (seed * 1103515245 + 12345) and 0x7fffffff
-            val lum = 225 + ((seed shr 16) and 0x1F)
-            val a = ((seed shr 24) and 0x1B) + 10
-            pixels[i] = Color.argb(a, lum.coerceAtMost(255), (lum + 4).coerceAtMost(255), 255)
+            val bright = ((seed shr 15) and 1) == 1
+            val a = ((seed shr 23) and 0x1F) + 12
+            pixels[i] = if (bright) {
+                Color.argb(a, 248, 252, 255)
+            } else {
+                Color.argb((a * 0.65f).toInt(), 185, 208, 238)
+            }
         }
         bmp.setPixels(pixels, 0, size, 0, 0, size, size)
-        return android.graphics.BitmapShader(
+        val shader = android.graphics.BitmapShader(
             bmp,
             android.graphics.Shader.TileMode.REPEAT,
             android.graphics.Shader.TileMode.REPEAT
-        ).also { frostedGrainShader = it }
+        )
+        val m = android.graphics.Matrix()
+        val cellScale = dp(1.75f).coerceAtLeast(1.5f)
+        m.setScale(cellScale, cellScale)
+        shader.setLocalMatrix(m)
+        frostedGrainShader = shader
+        return shader
     }
 
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
@@ -3435,17 +3445,17 @@ class IslandView(ctx: Context) : View(ctx) {
                 val opFrac = (cfg.glassOpacity.coerceIn(5, 95) / 100f)
                 val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
 
-                // 1. Luminous frosted crystal fill (brightens & diffuses instead of dimming dark)
-                val topAlpha = ((30f + opFrac * 54f + blurFrac * 28f) * dim).toInt().coerceIn(24, 124)
-                val midAlpha = ((20f + opFrac * 44f + blurFrac * 24f) * dim).toInt().coerceIn(16, 106)
-                val botAlpha = ((26f + opFrac * 50f + blurFrac * 26f) * dim).toInt().coerceIn(22, 116)
+                // 1. Creamy frosted crystal base (stronger optical scattering so sharp edges diffuse)
+                val topAlpha = ((54f + opFrac * 78f + blurFrac * 44f) * dim).toInt().coerceIn(44, 188)
+                val midAlpha = ((40f + opFrac * 68f + blurFrac * 40f) * dim).toInt().coerceIn(34, 172)
+                val botAlpha = ((48f + opFrac * 74f + blurFrac * 42f) * dim).toInt().coerceIn(40, 182)
 
                 p.shader = LinearGradient(
                     0f, 0f, 0f, h,
                     intArrayOf(
-                        Color.argb(topAlpha, 255, 255, 255),
-                        Color.argb(midAlpha, 224, 238, 255),
-                        Color.argb(botAlpha, 204, 226, 252)
+                        Color.argb(topAlpha, 248, 252, 255),
+                        Color.argb(midAlpha, 214, 230, 252),
+                        Color.argb(botAlpha, 196, 218, 246)
                     ),
                     floatArrayOf(0f, 0.50f, 1f),
                     Shader.TileMode.CLAMP
@@ -3453,34 +3463,41 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
                 p.shader = null
 
-                // 2. Soft frosted milky diffusion veil across center
+                // 2. Out-of-focus internal bokeh clouds (simulates refracted light blobs through frosted glass)
                 if (cfg.glassBlurRadius > 0) {
-                    val veilA = ((14f + blurFrac * 26f) * dim).toInt().coerceIn(10, 48)
-                    p.color = Color.argb(veilA, 240, 248, 255)
-                    c.drawPath(clip, p)
+                    c.save()
+                    c.clipPath(clip)
 
-                    // White frosted crystal micro-grain
+                    val bokehBlur = dp((14f + blurFrac * 14f).coerceIn(10f, 32f))
+                    p.maskFilter = android.graphics.BlurMaskFilter(
+                        bokehBlur,
+                        android.graphics.BlurMaskFilter.Blur.NORMAL
+                    )
+
+                    val c1 = if (playing || demo || art != null) acc else Color.rgb(165, 212, 255)
+                    val c2 = if (playing || demo || art != null) acc2 else Color.rgb(205, 195, 255)
+                    val bokehA = ((46f + blurFrac * 40f) * dim).toInt().coerceIn(28, 98)
+
+                    p.color = Color.argb(bokehA, Color.red(c1), Color.green(c1), Color.blue(c1))
+                    c.drawCircle(w * 0.24f, h * 0.48f, max(h * 0.44f, dp(22f)), p)
+
+                    p.color = Color.argb((bokehA * 0.85f).toInt(), Color.red(c2), Color.green(c2), Color.blue(c2))
+                    c.drawCircle(w * 0.76f, h * 0.54f, max(h * 0.40f, dp(20f)), p)
+
+                    p.color = Color.argb(((36f + blurFrac * 30f) * dim).toInt().coerceIn(22, 76), 255, 255, 255)
+                    c.drawCircle(w * 0.50f, h * 0.25f, max(w * 0.28f, dp(24f)), p)
+
+                    p.maskFilter = null
+
+                    // 3. Visible dp-scaled frosted crystal micro-grain
                     p.shader = getFrostedGrainShader()
-                    p.alpha = ((24f + blurFrac * 30f) * dim).toInt().coerceIn(16, 62)
-                    c.drawPath(clip, p)
+                    p.isFilterBitmap = true
+                    p.alpha = ((40f + blurFrac * 38f) * dim).toInt().coerceIn(26, 92)
+                    c.drawRect(0f, 0f, w, h, p)
                     p.shader = null
                     p.alpha = 255
-                }
 
-                // 3. Subtle reactive album-art prism tint when music is playing
-                if (playing || demo || art != null) {
-                    val glowA = ((20f + blurFrac * 22f) * dim).toInt().coerceIn(14, 52)
-                    p.shader = android.graphics.RadialGradient(
-                        dp(26f), h * 0.5f, max(w * 0.62f, dp(44f)),
-                        intArrayOf(
-                            Color.argb(glowA, Color.red(acc), Color.green(acc), Color.blue(acc)),
-                            Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    c.drawPath(clip, p)
-                    p.shader = null
+                    c.restore()
                 }
 
                 // 4. Curved-lens optical edge refraction, top specular caustic, and Fresnel rim
