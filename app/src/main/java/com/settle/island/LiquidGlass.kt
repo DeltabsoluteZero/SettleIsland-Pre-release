@@ -294,4 +294,82 @@ object LiquidGlass {
         p.style = Paint.Style.FILL
         p.strokeCap = oldCap
     }
+
+    /**
+     * Fast separable 1D-pass 2D Gaussian blur on a downscaled bitmap so it stays smooth on mobile.
+     * Returns a newly blurred Bitmap, or null if input is invalid.
+     */
+    fun gaussianBlurBitmap(src: Bitmap?, blurRadiusDp: Float, density: Float): Bitmap? {
+        if (src == null || src.isRecycled || src.width <= 0 || src.height <= 0) return null
+        val rPx = (blurRadiusDp * density).coerceIn(2f, 48f)
+        val scale = (1f / (1f + rPx * 0.14f)).coerceIn(0.12f, 0.5f)
+        val sw = max(8, (src.width * scale).toInt())
+        val sh = max(8, (src.height * scale).toInt())
+        val small = Bitmap.createScaledBitmap(src, sw, sh, true)
+
+        val sigma = max(1.0, (rPx * scale).toDouble())
+        val rad = max(1, min(8, kotlin.math.ceil(sigma * 2.0).toInt()))
+        val kernel = FloatArray(rad * 2 + 1)
+        var sum = 0.0
+        for (i in -rad..rad) {
+            val w = kotlin.math.exp(-(i * i) / (2.0 * sigma * sigma))
+            kernel[i + rad] = w.toFloat()
+            sum += w
+        }
+        for (i in kernel.indices) kernel[i] = (kernel[i] / sum).toFloat()
+
+        val n = sw * sh
+        val inPix = IntArray(n)
+        val tmpPix = IntArray(n)
+        val outPix = IntArray(n)
+        small.getPixels(inPix, 0, sw, 0, 0, sw, sh)
+
+        // Horizontal Gaussian pass
+        for (y in 0 until sh) {
+            val row = y * sw
+            for (x in 0 until sw) {
+                var a = 0f; var r = 0f; var g = 0f; var b = 0f
+                for (k in -rad..rad) {
+                    val sx = (x + k).coerceIn(0, sw - 1)
+                    val c = inPix[row + sx]
+                    val kw = kernel[k + rad]
+                    a += ((c ushr 24) and 0xFF) * kw
+                    r += ((c ushr 16) and 0xFF) * kw
+                    g += ((c ushr 8) and 0xFF) * kw
+                    b += (c and 0xFF) * kw
+                }
+                tmpPix[row + x] = (a.toInt().coerceIn(0, 255) shl 24) or
+                    (r.toInt().coerceIn(0, 255) shl 16) or
+                    (g.toInt().coerceIn(0, 255) shl 8) or
+                    b.toInt().coerceIn(0, 255)
+            }
+        }
+
+        // Vertical Gaussian pass
+        for (y in 0 until sh) {
+            for (x in 0 until sw) {
+                var a = 0f; var r = 0f; var g = 0f; var b = 0f
+                for (k in -rad..rad) {
+                    val sy = (y + k).coerceIn(0, sh - 1)
+                    val c = tmpPix[sy * sw + x]
+                    val kw = kernel[k + rad]
+                    a += ((c ushr 24) and 0xFF) * kw
+                    r += ((c ushr 16) and 0xFF) * kw
+                    g += ((c ushr 8) and 0xFF) * kw
+                    b += (c and 0xFF) * kw
+                }
+                outPix[y * sw + x] = (a.toInt().coerceIn(0, 255) shl 24) or
+                    (r.toInt().coerceIn(0, 255) shl 16) or
+                    (g.toInt().coerceIn(0, 255) shl 8) or
+                    b.toInt().coerceIn(0, 255)
+            }
+        }
+
+        val blurredSmall = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+        blurredSmall.setPixels(outPix, 0, sw, 0, 0, sw, sh)
+        if (small !== src && !small.isRecycled) small.recycle()
+        return Bitmap.createScaledBitmap(blurredSmall, src.width.coerceAtMost(256), src.height.coerceAtMost(256), true).also {
+            if (!blurredSmall.isRecycled) blurredSmall.recycle()
+        }
+    }
 }
