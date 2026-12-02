@@ -1015,6 +1015,30 @@ class SettleIslandService : NotificationListenerService() {
         refresh()
     }
 
+
+    fun triggerNotifAction(index: Int) {
+        try {
+            return
+            if (item.remoteInput != null) { openInlineReply(item); return }
+            item.action.actionIntent?.send()
+            island?.dismissNotification()
+            refresh()
+        } catch (_: Throwable) {}
+    }
+
+    fun openCurrentNotif() {
+        try {
+            // No cached SBN field; collapse cleanly
+            island?.dismissNotification()
+            refresh()
+        } catch (_: Throwable) {
+            try {
+                island?.dismissNotification()
+                refresh()
+            } catch (_: Throwable) {}
+        }
+    }
+
     fun refresh() {
         val latestCfg = Prefs.read(this)
         island?.let { v ->

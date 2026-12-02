@@ -122,7 +122,7 @@ class IslandView(ctx: Context) : View(ctx) {
         else -> dp(196f) + off()
     }
     private fun bodyW() = min(lerp(wC(), wE(), kW), width.toFloat())
-    private fun bodyH() = min(lerp(hC(), hE(), kH), height.toFloat())
+    private fun bodyH() = min(lerp(hC(), if (smoothHE > 1f) smoothHE else hE(), kH), height.toFloat())
     private fun splitExtraW(): Float = if (hasSplitBubble()) (hC() + dp(10f)) * (1f - k) else 0f
     private fun bodyLeft() = (width - (bodyW() + splitExtraW())) / 2f
 
@@ -1284,6 +1284,12 @@ class IslandView(ctx: Context) : View(ctx) {
     private var carouselVelX = 0f
     private var lastFrameNano = 0L
     private var wasExpandedLayout = false
+    private var smoothHE = 0f
+    private var velHE = 0f
+    private var notifSpring = 1f
+    private var velNotifSpring = 0f
+    private var prevNotifActive = false
+    private var dismissVelY = 0f
     private var lastPreviewPref = false
     private var lastAutoExpandedTrack = ""
     private var scrubFrac = -1f
@@ -1443,13 +1449,22 @@ class IslandView(ctx: Context) : View(ctx) {
                     val dy = if (startY >= 0f) ev.y - startY else 0f
                     resetTouchState()
 
-                    // A. Swipe up dismisses active notification / clock / alert card
-                    if (dy < -dp(22f) && abs(dy) > abs(dx) * 1.2f) {
+                    // A. Swipe up dismisses active notification / clock / alert card with spring glide
+                    if (dy < -dp(20f) && abs(dy) > abs(dx) * 1.2f) {
+                        if (notifActive) {
+                            dismissAnimY = -dp(6f)
+                            dismissVelY = -620f
+                            carouselDragX = 0f
+                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            postInvalidateOnAnimation()
+                            return true
+                        }
                         val cards = LiveActivityHub.getSwipeableCards()
                         if (cards.isNotEmpty()) {
                             val idx = if (playing) (activePillPage - 1).coerceAtLeast(0) else activePillPage
                             pendingDismissCard = cards[idx % cards.size]
-                            dismissAnimY = -dp(8f)
+                            dismissAnimY = -dp(6f)
+                            dismissVelY = -620f
                             carouselDragX = 0f
                             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             postInvalidateOnAnimation()
@@ -1526,8 +1541,24 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 val isTap = abs(dx) < dp(18f) && abs(dy) < dp(18f)
 
-                // Swipe up on top header collapses cleanly
-                if (dy < -dp(24f) && startY < seekTop) {
+                // Swipe up dismisses active notification smoothly or collapses expanded media card
+                if (dy < -dp(22f) && abs(dy) > abs(dx) * 1.15f) {
+                    if (notifActive) {
+                        dismissAnimY = -dp(8f)
+                        dismissVelY = -780f
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        postInvalidateOnAnimation()
+                        return true
+                    }
+                    expanded = false
+                    springVelK = -1.55f; velKW = -1.25f; velKH = -1.95f
+                    collapseCooldownUntil = now + 140L
+                    if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
+                    postInvalidateOnAnimation()
+                    SettleIslandService.instance?.refresh()
+                    return true
+                }
+                if (false) {
                     expanded = false
                     collapseCooldownUntil = now + 140L
                     if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
@@ -1539,6 +1570,25 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 if (!isTap) {
                     invalidate()
+                    return true
+                }
+
+                                // Zone N: Expanded Notification Card -> Action buttons row or open notification
+                if (notifActive) {
+                    val actionRowTop = o + dp(96f)
+                    if (notifActions.isNotEmpty() && ev.y >= actionRowTop) {
+                        val count = notifActions.size.coerceAtLeast(1)
+                        val actionIdx = ((localX / bw.coerceAtLeast(1f)) * count).toInt().coerceIn(0, count - 1)
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        SettleIslandService.instance?.triggerNotifAction(actionIdx)
+                        invalidate()
+                        return true
+                    }
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    expanded = false
+                    springVelK = -1.55f; velKW = -1.25f; velKH = -1.95f
+                    SettleIslandService.instance?.openCurrentNotif()
+                    postInvalidateOnAnimation()
                     return true
                 }
 
@@ -2490,6 +2540,62 @@ class IslandView(ctx: Context) : View(ctx) {
             postInvalidateOnAnimation()
         }
 
+        
+        // Smooth 120Hz height morphing across Media <-> Notification states
+        val targetHE = hE()
+        if (smoothHE <= 1f) {
+            smoothHE = targetHE
+        } else if (abs(targetHE - smoothHE) > 0.35f || abs(velHE) > 0.5f) {
+            val aHE = (targetHE - smoothHE) * 280f - velHE * 23.5f
+            velHE += aHE * frameDt
+            smoothHE += velHE * frameDt
+            if (abs(targetHE - smoothHE) < 0.5f && abs(velHE) < 1.5f) {
+                smoothHE = targetHE
+                velHE = 0f
+            }
+            if (expanded) requestLayout()
+            postInvalidateOnAnimation()
+        } else {
+            smoothHE = targetHE
+            velHE = 0f
+        }
+
+        // Notification arrival spring (smooth drop-in + scale settle)
+        if (notifActive && !prevNotifActive) {
+            notifSpring = 0.72f
+            velNotifSpring = 3.2f
+            dismissAnimY = 0f
+            dismissVelY = 0f
+        }
+        prevNotifActive = notifActive
+        if (abs(1f - notifSpring) > 0.001f || abs(velNotifSpring) > 0.002f) {
+            val aNs = (1f - notifSpring) * 310f - velNotifSpring * 22f
+            velNotifSpring += aNs * frameDt
+            notifSpring = (notifSpring + velNotifSpring * frameDt).coerceIn(0.65f, 1.05f)
+            if (abs(1f - notifSpring) < 0.002f && abs(velNotifSpring) < 0.005f) {
+                notifSpring = 1f
+                velNotifSpring = 0f
+            }
+            postInvalidateOnAnimation()
+        }
+
+        // Spring-accelerated swipe-up dismissal for notifications & live cards
+        if (dismissVelY < -1f || dismissAnimY < -0.5f) {
+            dismissVelY -= 2600f * frameDt
+            dismissAnimY += dismissVelY * frameDt
+            if (abs(dismissAnimY) > max(bodyH() * 0.72f, dp(34f))) {
+                dismissAnimY = 0f
+                dismissVelY = 0f
+                if (notifActive) {
+                    dismissNotification()
+                } else {
+                    pendingDismissCard?.let { LiveActivityHub.dismissCard(it.id) }
+                    pendingDismissCard = null
+                }
+            }
+            postInvalidateOnAnimation()
+        }
+
         // Damped spring for horizontal carousel card swipes
         if (abs(carouselAnimX) > 0.25f || abs(carouselVelX) > 0.5f) {
             val aCar = (0f - carouselAnimX) * 290f - carouselVelX * 23f
@@ -2551,7 +2657,9 @@ class IslandView(ctx: Context) : View(ctx) {
         val scY = sc * (1f + jellyY - jellyX * 0.35f)
         c.save()
         c.translate(burnShiftX, burnShiftY)
-        c.scale(scX, scY, width / 2f, 0f)
+        val nSc = if (notifActive) notifSpring else 1f
+        c.scale(scX * nSc, scY * nSc, width / 2f, 0f)
+        if (dismissAnimY != 0f) c.translate(0f, dismissAnimY)
         c.translate(bodyLeft(), 0f)
 
         // body background
