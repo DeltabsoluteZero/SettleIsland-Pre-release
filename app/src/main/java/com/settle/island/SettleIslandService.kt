@@ -368,7 +368,40 @@ class SettleIslandService : NotificationListenerService() {
         }
     }
 
+
+    private fun scanNotificationForOtp(sbn: android.service.notification.StatusBarNotification?) {
+        try {
+            if (sbn == null || sbn.packageName == packageName) return
+            val extras = sbn.notification?.extras ?: return
+            val titleTxt = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val bodyTxt = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString().orEmpty()
+            val bigTxt = extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+            val combined = "$titleTxt $bodyTxt $bigTxt".trim()
+            if (combined.isEmpty()) return
+
+            val keywordRegex = Regex(
+                """\b(otp|code|verif(?:y|ication)|passcode|pin|2fa|auth|login|security|token|รหัส|ยืนยัน)\b""",
+                RegexOption.IGNORE_CASE
+            )
+            if (!keywordRegex.containsMatchIn(combined)) return
+
+            val codeRegex = Regex("""(?<!\d)(\d{4,8}|\d{3}[\s-]\d{3})(?!\d)""")
+            val match = codeRegex.find(combined) ?: return
+            val cleanDigits = match.groupValues[1].replace(Regex("""[\s-]"""), "")
+            if (cleanDigits.length !in 4..8) return
+
+            val appName = try {
+                val ai = packageManager.getApplicationInfo(sbn.packageName, 0)
+                packageManager.getApplicationLabel(ai).toString()
+            } catch (_: Throwable) {
+                titleTxt.ifEmpty { "Verification" }
+            }
+            IslandView.publishOtpCode(cleanDigits, appName)
+        } catch (_: Throwable) {}
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        scanNotificationForOtp(sbn)
         LiveActivityHub.onNotificationPosted(this, sbn)
         if (sbn == null || !::cfg.isInitialized || !cfg.enabled) return
         if (sbn.packageName == packageName || sbn.packageName == "android" || sbn.packageName == "com.android.systemui") return

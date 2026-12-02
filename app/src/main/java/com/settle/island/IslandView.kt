@@ -1344,6 +1344,8 @@ class IslandView(ctx: Context) : View(ctx) {
         fun resetTouchState() {
             touchHeld = false
             scrubbingTrack = false
+            scrubbingVolume = false
+            lastVolStep = -1
             scrubFrac = -1f
             swipeDownX = -1f
             swipeDownY = -1f
@@ -1514,6 +1516,12 @@ class IslandView(ctx: Context) : View(ctx) {
                         return true
                     }
 
+                    // OTP Pill 1-tap copy
+                    if (hasValidOtp() && abs(dx) < dp(16f) && abs(dy) < dp(16f)) {
+                        copyOtpToClipboard()
+                        return true
+                    }
+
                     // C. Tap anywhere on compact pill (including '....' dots) expands smoothly
                     carouselAnimX = carouselDragX
                     carouselDragX = 0f
@@ -1540,7 +1548,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off()
         val localX = ev.x - bLeft
         val seekTop = o + dp(76f)
-        val ctrlTop = o + dp(122f)
+        val ctrlTop = o + dp(141f)
         val dockStripTop = bh - dp(54f)
         val hasMediaTrack = playing || demo || title.isNotEmpty() || artist.isNotEmpty() || duration > 0L || playerPkg.isNotEmpty()
 
@@ -1549,7 +1557,15 @@ class IslandView(ctx: Context) : View(ctx) {
                 touchHeld = true
                 swipeDownX = ev.x
                 swipeDownY = ev.y
-                if (hasMediaTrack && !quickDockOpen && ev.y in seekTop..ctrlTop && localX in dp(16f)..(bw - dp(16f))) {
+                val volTop = o + dp(114f)
+                val volBot = o + dp(139f)
+                if (hasMediaTrack && !quickDockOpen && ev.y in volTop..volBot && localX in dp(18f)..(bw - dp(18f))) {
+                    scrubbingVolume = true
+                    val trackL = bLeft + dp(42f)
+                    val trackR = (bLeft + bw - dp(58f)).coerceAtLeast(trackL + dp(20f))
+                    setMediaVolumeFromFrac(((ev.x - trackL) / (trackR - trackL)).coerceIn(0f, 1f))
+                    invalidate()
+                } else if (hasMediaTrack && !quickDockOpen && ev.y in seekTop..volTop && localX in dp(16f)..(bw - dp(16f))) {
                     scrubbingTrack = true
                     scrubFrac = fracAt(ev.x)
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -1581,6 +1597,29 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 if (!isTap) {
                     invalidate()
+                    return true
+                }
+
+                // Expanded OTP Pill -> 1-tap copy
+                if (hasValidOtp()) {
+                    copyOtpToClipboard()
+                    return true
+                }
+
+                // Expanded Built-in Timer / Stopwatch card taps (when no media/notif is active)
+                if (!hasMediaTrack && !notifActive && ev.y >= seekTop - dp(48f) && ev.y < dockStripTop) {
+                    if (timerMode == 0) {
+                        if (localX < bw * 0.5f) startQuickTimer(5) else startStopwatch()
+                    } else {
+                        val third = bw / 3f
+                        when {
+                            localX < third -> addTimerMinute()
+                            localX < third * 2f -> toggleTimerPause()
+                            else -> resetTimer()
+                        }
+                    }
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    postInvalidateOnAnimation()
                     return true
                 }
 
@@ -2739,6 +2778,272 @@ class IslandView(ctx: Context) : View(ctx) {
         applyLegibilityShadow(paint)
         c.drawText(text, index, count, x, y, paint)
         paint.clearShadowLayer()
+    }
+
+
+    private var scrubbingVolume = false
+    private var lastVolStep = -1
+    private val volBarRect = android.graphics.RectF()
+    private val timerBtnRect = android.graphics.RectF()
+
+    private fun getMediaVolumeFrac(): Float {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return 0.5f
+            val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val maxV = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            (cur.toFloat() / maxV.toFloat()).coerceIn(0f, 1f)
+        } catch (_: Throwable) { 0.5f }
+    }
+
+    private fun setMediaVolumeFromFrac(frac: Float) {
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+            val maxV = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val targetStep = (frac.coerceIn(0f, 1f) * maxV).roundToInt().coerceIn(0, maxV)
+            if (targetStep != lastVolStep) {
+                lastVolStep = targetStep
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, targetStep, 0)
+                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun copyOtpToClipboard() {
+        val code = activeOtpCode
+        if (code.isEmpty()) return
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("OTP Code", code))
+            otpCopiedUntilMs = SystemClock.elapsedRealtime() + 1_150L
+            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            postInvalidateOnAnimation()
+        } catch (_: Throwable) {}
+    }
+
+    private fun drawWave2VolumeSlider(c: Canvas, w: Float, o: Float, kc: Float, acc: Int) {
+        if (kc < 0.78f) return
+        if (!(playing || demo || title.isNotEmpty() || duration > 0L)) return
+
+        val alphaFrac = ((kc - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        val top = o + dp(115f)
+        val bot = o + dp(137f)
+        val left = dp(18f)
+        val right = w - dp(18f)
+        val cy = (top + bot) * 0.5f
+
+        volBarRect.set(left, top, right, bot)
+        p.style = Paint.Style.FILL
+        p.color = Color.argb((42 * alphaFrac).toInt(), 255, 255, 255)
+        c.drawRoundRect(volBarRect, dp(11f), dp(11f), p)
+
+        // Speaker icon
+        p.color = Color.argb((220 * alphaFrac).toInt(), 240, 246, 255)
+        val spX = left + dp(11f)
+        c.drawRect(spX - dp(2.5f), cy - dp(2.5f), spX, cy + dp(2.5f), p)
+        metaballPath.reset()
+        metaballPath.moveTo(spX, cy - dp(2.5f))
+        metaballPath.lineTo(spX + dp(3.8f), cy - dp(5.2f))
+        metaballPath.lineTo(spX + dp(3.8f), cy + dp(5.2f))
+        metaballPath.lineTo(spX, cy + dp(2.5f))
+        metaballPath.close()
+        c.drawPath(metaballPath, p)
+
+        val volFrac = getMediaVolumeFrac()
+        val trackL = left + dp(24f)
+        val trackR = right - dp(40f)
+        val trackW = (trackR - trackL).coerceAtLeast(dp(20f))
+
+        // Track background
+        p.color = Color.argb((55 * alphaFrac).toInt(), 255, 255, 255)
+        c.drawRoundRect(trackL, cy - dp(2.4f), trackR, cy + dp(2.4f), dp(2.4f), dp(2.4f), p)
+
+        // Active fill
+        p.color = Color.argb((240 * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+        c.drawRoundRect(trackL, cy - dp(2.4f), trackL + trackW * volFrac, cy + dp(2.4f), dp(2.4f), dp(2.4f), p)
+
+        // Thumb knob
+        p.color = Color.argb((255 * alphaFrac).toInt(), 255, 255, 255)
+        c.drawCircle(trackL + trackW * volFrac, cy, if (scrubbingVolume) dp(5.8f) else dp(4.4f), p)
+
+        // Percentage text
+        p.textSize = dp(9.8f)
+        p.color = Color.argb((225 * alphaFrac).toInt(), 240, 246, 255)
+        drawShadowedText(c, "${(volFrac * 100f).roundToInt()}%", trackR + dp(7f), cy + dp(3.4f), p)
+    }
+
+    private fun drawWave2OtpOverlay(c: Canvas, w: Float, h: Float, kc: Float) {
+        if (!hasValidOtp()) return
+        val now = SystemClock.elapsedRealtime()
+        val isCopied = otpCopiedUntilMs > now
+        val totalSpan = (activeOtpExpiresMs - activeOtpStartMs).coerceAtLeast(1L).toFloat()
+        val remFrac = ((activeOtpExpiresMs - now).toFloat() / totalSpan).coerceIn(0f, 1f)
+
+        c.save()
+        c.clipPath(clip)
+
+        // Clean frosted dark-emerald backdrop over pill for instant OTP readability
+        p.style = Paint.Style.FILL
+        p.color = if (isCopied) Color.argb(235, 14, 52, 36) else Color.argb(232, 12, 18, 30)
+        c.drawRect(0f, 0f, w, h, p)
+
+        val cy = h * 0.5f
+        val accent = if (isCopied) Color.rgb(52, 211, 153) else Color.rgb(56, 189, 248)
+
+        // Left OTP shield/key badge
+        p.color = Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent))
+        c.drawCircle(dp(20f), cy, dp(11f), p)
+        p.textSize = dp(10.5f)
+        p.color = accent
+        drawShadowedText(c, "#", dp(16.8f), cy + dp(3.8f), p)
+
+        // Formatted OTP code (e.g. 482 910)
+        val raw = activeOtpCode
+        val formatted = if (raw.length == 6) "${raw.substring(0, 3)} ${raw.substring(3)}" else raw
+        p.textSize = if (kc > 0.5f) dp(20f) else dp(13.5f)
+        p.color = Color.WHITE
+        drawShadowedText(c, formatted, dp(36f), cy + (if (kc > 0.5f) dp(6.5f) else dp(4.6f)), p)
+
+        // Right COPY / COPIED chip + countdown ring
+        val badgeW = dp(58f)
+        val badgeH = dp(20f)
+        val badgeR = w - dp(10f)
+        val badgeL = badgeR - badgeW
+        p.color = Color.argb(56, Color.red(accent), Color.green(accent), Color.blue(accent))
+        c.drawRoundRect(badgeL, cy - badgeH * 0.5f, badgeR, cy + badgeH * 0.5f, dp(10f), dp(10f), p)
+
+        p.textSize = dp(9.5f)
+        p.color = accent
+        val label = if (isCopied) "COPIED ✓" else "COPY"
+        val lw = p.measureText(label)
+        drawShadowedText(c, label, badgeL + (badgeW - lw) * 0.5f, cy + dp(3.4f), p)
+
+        // Countdown progress bar along bottom edge
+        p.color = accent
+        c.drawRect(0f, h - dp(2.2f), w * remFrac, h, p)
+
+        c.restore()
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawWave2InteractiveTimerCard(c: Canvas, w: Float, h: Float, o: Float, kc: Float, acc: Int) {
+        if (timerMode == 0 && !(expanded && !(playing || demo || title.isNotEmpty() || notifActive))) return
+
+        // Compact pill mode when timer is active & no music is playing
+        if (kc < 0.35f && timerMode != 0 && !(playing || demo || notifActive)) {
+            c.save()
+            c.clipPath(clip)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(228, 12, 16, 26)
+            c.drawRect(0f, 0f, w, h, p)
+
+            val cy = h * 0.5f
+            val ringR = dp(9.5f)
+            val ringCx = dp(19f)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(2.2f)
+            p.color = Color.argb(55, 255, 255, 255)
+            c.drawCircle(ringCx, cy, ringR, p)
+            p.color = Color.rgb(251, 146, 60)
+            c.drawArc(
+                ringCx - ringR, cy - ringR, ringCx + ringR, cy + ringR,
+                -90f, 360f * getTimerProgress(), false, p
+            )
+
+            p.style = Paint.Style.FILL
+            p.textSize = dp(12.5f)
+            p.color = Color.WHITE
+            drawShadowedText(c, formatTimerText(), dp(35f), cy + dp(4.3f), p)
+
+            val tag = if (timerMode == 1) "TIMER" else "SW"
+            p.textSize = dp(9.2f)
+            p.color = Color.rgb(251, 146, 60)
+            val tw = p.measureText(tag)
+            drawShadowedText(c, tag, w - tw - dp(14f), cy + dp(3.3f), p)
+            c.restore()
+            if (timerRunning) postInvalidateOnAnimation()
+            return
+        }
+
+        // Expanded interactive card (when timer is active OR when idle island is expanded)
+        if (kc < 0.75f) return
+        if (playing || demo || title.isNotEmpty() || notifActive) return
+
+        val alphaFrac = ((kc - 0.75f) / 0.25f).coerceIn(0f, 1f)
+        val top = o + dp(14f)
+        val rowBot = h - dp(62f)
+        if (rowBot <= top + dp(34f)) return
+
+        val orange = Color.rgb(251, 146, 60)
+        if (timerMode == 0) {
+            // Quick-launch row for Built-in 5m Timer & Stopwatch
+            val midX = w * 0.5f
+            val pad = dp(16f)
+            val btnH = dp(34f)
+            val btnY = top + dp(14f)
+
+            timerBtnRect.set(pad, btnY, midX - dp(6f), btnY + btnH)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb((48 * alphaFrac).toInt(), 251, 146, 60)
+            c.drawRoundRect(timerBtnRect, dp(12f), dp(12f), p)
+            p.textSize = dp(11.5f)
+            p.color = Color.argb((245 * alphaFrac).toInt(), 255, 255, 255)
+            val t1 = "⏱ 5m TIMER"
+            drawShadowedText(c, t1, timerBtnRect.centerX() - p.measureText(t1) * 0.5f, timerBtnRect.centerY() + dp(4f), p)
+
+            timerBtnRect.set(midX + dp(6f), btnY, w - pad, btnY + btnH)
+            p.color = Color.argb((46 * alphaFrac).toInt(), 56, 189, 248)
+            c.drawRoundRect(timerBtnRect, dp(12f), dp(12f), p)
+            val t2 = "⏱ STOPWATCH"
+            drawShadowedText(c, t2, timerBtnRect.centerX() - p.measureText(t2) * 0.5f, timerBtnRect.centerY() + dp(4f), p)
+            return
+        }
+
+        // Active Timer / Stopwatch readout + circular progress ring + [+1m] [PAUSE/PLAY] [RESET]
+        val ringCx = dp(38f)
+        val ringCy = top + dp(24f)
+        val ringR = dp(16f)
+
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(3f)
+        p.color = Color.argb((55 * alphaFrac).toInt(), 255, 255, 255)
+        c.drawCircle(ringCx, ringCy, ringR, p)
+        p.color = Color.argb((245 * alphaFrac).toInt(), 251, 146, 60)
+        c.drawArc(
+            ringCx - ringR, ringCy - ringR, ringCx + ringR, ringCy + ringR,
+            -90f, 360f * getTimerProgress(), false, p
+        )
+
+        p.style = Paint.Style.FILL
+        p.textSize = dp(22f)
+        p.color = Color.argb((250 * alphaFrac).toInt(), 255, 255, 255)
+        drawShadowedText(c, formatTimerText(), dp(64f), ringCy + dp(7.5f), p)
+
+        // Three direct control buttons: [+1m] | [PAUSE/RESUME] | [RESET]
+        val ctrlY = top + dp(52f)
+        val ctrlH = dp(28f)
+        val pad = dp(16f)
+        val gap = dp(8f)
+        val eachW = ((w - pad * 2f - gap * 2f) / 3f).coerceAtLeast(dp(40f))
+        val labels = arrayOf(
+            if (timerMode == 1) "+1m" else "LAP",
+            if (timerRunning) "PAUSE" else "RESUME",
+            "RESET"
+        )
+        for (i in 0..2) {
+            val bx = pad + i * (eachW + gap)
+            timerBtnRect.set(bx, ctrlY, bx + eachW, ctrlY + ctrlH)
+            p.color = if (i == 1) {
+                Color.argb((72 * alphaFrac).toInt(), 251, 146, 60)
+            } else {
+                Color.argb((42 * alphaFrac).toInt(), 255, 255, 255)
+            }
+            c.drawRoundRect(timerBtnRect, dp(10f), dp(10f), p)
+            p.textSize = dp(10.5f)
+            p.color = Color.argb((245 * alphaFrac).toInt(), 255, 255, 255)
+            val lw = p.measureText(labels[i])
+            drawShadowedText(c, labels[i], timerBtnRect.centerX() - lw * 0.5f, timerBtnRect.centerY() + dp(3.8f), p)
+        }
+        if (timerRunning) postInvalidateOnAnimation()
     }
 
     override fun onDraw(c: Canvas) {
@@ -4017,6 +4322,9 @@ class IslandView(ctx: Context) : View(ctx) {
         drawSplitSecondaryBubble(c, acc, dim)
         updateAndDrawParticles(c, dt)
         drawExpandedLyricStrip(c, w, o, kc, acc)
+        drawWave2VolumeSlider(c, w, o, kc, acc)
+        drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
+        drawWave2OtpOverlay(c, w, h, kc)
         drawDragAlignmentHud(c, w, h)
         c.restore() // end burn-in translate
         if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
