@@ -1076,10 +1076,12 @@ class SettleIslandService : NotificationListenerService() {
                     } else 0
                     if (blurPx > 0) {
                         lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
+                        lp.dimAmount = 0f
                         if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = blurPx
-                        rvNow.setBackgroundColor(android.graphics.Color.argb(1, 0, 0, 0))
+                        rvNow.background = null
                     } else {
                         lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
+                        lp.dimAmount = 0f
                         if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
                         rvNow.background = null
                     }
