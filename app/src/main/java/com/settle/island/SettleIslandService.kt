@@ -70,11 +70,7 @@ class SettleIslandService : NotificationListenerService() {
             } catch (_: Throwable) {}
         }
 
-        fun togglePlayPause(ctx: android.content.Context) {
-            instance?.let {
-                it.mediaPlayPause()
-                return
-            }
+        fun togglePlayPause(ctx: android.content.Context, hintWasPlaying: Boolean? = null) {
             var handled = false
             try {
                 val msm = ctx.getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
@@ -84,22 +80,38 @@ class SettleIslandService : NotificationListenerService() {
                     it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING ||
                         it.playbackState?.state == android.media.session.PlaybackState.STATE_BUFFERING
                 }
-                if (playingCtrl != null) {
-                    playingCtrl.transportControls.pause()
-                    handled = true
-                } else {
-                    val target = sessions.firstOrNull {
+                val targetCtrl = playingCtrl
+                    ?: instance?.ctl
+                    ?: sessions.firstOrNull {
                         !it.metadata?.getString(android.media.MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty()
-                    } ?: sessions.firstOrNull()
-                    if (target != null) {
-                        target.transportControls.play()
-                        handled = true
                     }
+                    ?: sessions.firstOrNull()
+
+                if (targetCtrl != null) {
+                    val st = targetCtrl.playbackState?.state
+                    val isPlayingNow = playingCtrl != null ||
+                        st == android.media.session.PlaybackState.STATE_PLAYING ||
+                        st == android.media.session.PlaybackState.STATE_BUFFERING ||
+                        (st == null && hintWasPlaying == true)
+                    if (isPlayingNow) {
+                        targetCtrl.transportControls.pause()
+                    } else {
+                        targetCtrl.transportControls.play()
+                    }
+                    handled = true
                 }
             } catch (_: Throwable) {}
+
+            // Always pair with explicit media key fallback if MediaSession is unbound or playbackState was null
             if (!handled) {
+                if (hintWasPlaying == true) {
+                    sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
+                } else if (hintWasPlaying == false) {
+                    sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+                }
                 sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             }
+            instance?.refresh()
         }
 
         fun skipPrev(ctx: android.content.Context) {
@@ -1065,9 +1077,11 @@ class SettleIslandService : NotificationListenerService() {
                     if (blurPx > 0) {
                         lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
                         if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = blurPx
+                        rvNow.setBackgroundColor(android.graphics.Color.argb(1, 0, 0, 0))
                     } else {
                         lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
                         if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+                        rvNow.background = null
                     }
                     wm.updateViewLayout(rvNow, lp)
                 }

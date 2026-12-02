@@ -1541,7 +1541,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val seekTop = o + dp(76f)
         val ctrlTop = o + dp(122f)
         val dockStripTop = bh - dp(54f)
-        val hasMediaTrack = playing || demo || title.isNotEmpty() || duration > 0L
+        val hasMediaTrack = playing || demo || title.isNotEmpty() || artist.isNotEmpty() || duration > 0L || playerPkg.isNotEmpty()
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1659,11 +1659,12 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 if (hasMediaTrack) {
                     when {
-                        localX < bw * 0.36f -> SettleIslandService.skipPrev(context)
-                        localX <= bw * 0.64f -> {
-                            playing = !playing
+                        localX < bw * 0.32f -> SettleIslandService.skipPrev(context)
+                        localX <= bw * 0.68f -> {
+                            val wasPlaying = playing
+                            playing = !wasPlaying
                             optimisticUntil = now + 900L
-                            SettleIslandService.togglePlayPause(context)
+                            SettleIslandService.togglePlayPause(context, wasPlaying)
                         }
                         else -> SettleIslandService.skipNext(context)
                     }
@@ -2328,42 +2329,49 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+
+    private var frostedGrainShader: android.graphics.BitmapShader? = null
+    private fun getFrostedGrainShader(): android.graphics.BitmapShader {
+        frostedGrainShader?.let { return it }
+        val size = 64
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        var seed = 1337
+        val pixels = IntArray(size * size)
+        for (i in pixels.indices) {
+            seed = (seed * 1103515245 + 12345) and 0x7fffffff
+            val v = (seed shr 16) and 0xFF
+            val a = ((seed shr 24) and 0x1F) + 8
+            pixels[i] = Color.argb(a, v, v, v)
+        }
+        bmp.setPixels(pixels, 0, size, 0, 0, size, size)
+        return android.graphics.BitmapShader(
+            bmp,
+            android.graphics.Shader.TileMode.REPEAT,
+            android.graphics.Shader.TileMode.REPEAT
+        ).also { frostedGrainShader = it }
+    }
+
     private fun drawLiquidGlassLayer(c: Canvas, w: Float, h: Float, rad: Float, acc: Int) {
-        val opFrac = (cfg.glassOpacity.coerceIn(4, 90) / 100f)
         val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
 
         c.save()
         c.clipPath(clip)
 
-        // 1. Subtle center contrast pocket so white track titles stay crisp without fogging the glass
-        p.style = Paint.Style.FILL
-        p.shader = android.graphics.RadialGradient(
-            w * 0.5f, h * 0.52f, max(w * 0.58f, dp(34f)),
-            intArrayOf(
-                Color.argb((22 + opFrac * 36f).toInt().coerceIn(14, 62), 6, 10, 18),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        c.drawPath(clip, p)
-        p.shader = null
-
-        // 2. Curved-lens inner chromatic refraction band (simulates light bending around glass edges)
-        val lensWidth = dp(4.2f + blurFrac * 3.2f)
+        // 1. Curved-lens inner chromatic refraction band (light bending around thick glass walls)
+        val lensWidth = dp(4.5f + blurFrac * 3.0f)
         p.style = Paint.Style.STROKE
         p.strokeWidth = lensWidth
         p.maskFilter = android.graphics.BlurMaskFilter(
-            dp((1.6f + blurFrac * 2.2f).coerceIn(1.2f, 5.5f)),
+            dp((1.8f + blurFrac * 2.0f).coerceIn(1.4f, 5.0f)),
             android.graphics.BlurMaskFilter.Blur.NORMAL
         )
         p.shader = LinearGradient(
             0f, 0f, w, h,
             intArrayOf(
-                Color.argb(165, 255, 255, 255),
-                Color.argb(95, 140, 225, 255),
-                Color.argb(75, 210, 175, 255),
-                Color.argb(135, 8, 14, 28)
+                Color.argb(185, 255, 255, 255),
+                Color.argb(105, 145, 225, 255),
+                Color.argb(85, 210, 175, 255),
+                Color.argb(155, 4, 8, 18)
             ),
             floatArrayOf(0f, 0.34f, 0.68f, 1f),
             Shader.TileMode.CLAMP
@@ -2372,14 +2380,14 @@ class IslandView(ctx: Context) : View(ctx) {
         p.maskFilter = null
         p.shader = null
 
-        // 3. Upper curved glass caustic sheen (top specular reflection arc)
+        // 2. Upper specular caustic reflection arc
         val sheenH = min(h * 0.44f, dp(18f))
         p.style = Paint.Style.FILL
         p.shader = LinearGradient(
             0f, 0f, 0f, sheenH,
             intArrayOf(
-                Color.argb(96, 255, 255, 255),
-                Color.argb(22, 235, 248, 255),
+                Color.argb(115, 255, 255, 255),
+                Color.argb(28, 235, 248, 255),
                 Color.TRANSPARENT
             ),
             floatArrayOf(0f, 0.55f, 1f),
@@ -2388,10 +2396,10 @@ class IslandView(ctx: Context) : View(ctx) {
         c.drawRect(0f, 0f, w, sheenH, p)
         p.shader = null
 
-        // 4. Lower internal depth shadow along bottom curvature
+        // 3. Lower internal glass depth shadow
         p.shader = LinearGradient(
             0f, h - dp(10f), 0f, h,
-            intArrayOf(Color.TRANSPARENT, Color.argb(58, 2, 6, 14)),
+            intArrayOf(Color.TRANSPARENT, Color.argb(72, 2, 5, 12)),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -2400,16 +2408,16 @@ class IslandView(ctx: Context) : View(ctx) {
 
         c.restore()
 
-        // 5. Razor-sharp outer Fresnel glass rim
+        // 4. Outer Fresnel glass rim
         body(edge, dp(0.65f), dp(0.65f), w - dp(0.65f), h - dp(0.65f), rad)
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(1.15f)
+        p.strokeWidth = dp(1.2f)
         p.shader = LinearGradient(
             0f, 0f, w * 0.25f, h,
             intArrayOf(
-                Color.argb(240, 255, 255, 255),
-                Color.argb(90, 215, 240, 255),
-                Color.argb(175, 195, 228, 255)
+                Color.argb(245, 255, 255, 255),
+                Color.argb(105, 215, 240, 255),
+                Color.argb(185, 195, 228, 255)
             ),
             floatArrayOf(0f, 0.5f, 1f),
             Shader.TileMode.CLAMP
@@ -2673,30 +2681,54 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
             }
             "glass", "frosted" -> {
-                // Keep interior optically transparent so OS blurBehindRadius shows wallpaper through
-                val opFrac = (cfg.glassOpacity.coerceIn(4, 90) / 100f)
-                val baseFillAlpha = ((6f + opFrac * 52f) * dim).toInt().coerceIn(4, 72)
-                val tintAlpha = ((4f + opFrac * 34f) * dim).toInt().coerceIn(2, 48)
+                val opFrac = (cfg.glassOpacity.coerceIn(5, 95) / 100f)
+                val blurFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
+
+                // 1. Smoked frosted optical base so sharp text behind the island is diffused
+                val topAlpha = ((64f + opFrac * 92f + blurFrac * 44f) * dim).toInt().coerceIn(52, 215)
+                val midAlpha = ((78f + opFrac * 98f + blurFrac * 48f) * dim).toInt().coerceIn(66, 225)
+                val botAlpha = ((70f + opFrac * 94f + blurFrac * 46f) * dim).toInt().coerceIn(58, 220)
 
                 p.shader = LinearGradient(
                     0f, 0f, 0f, h,
                     intArrayOf(
-                        Color.argb(baseFillAlpha, 245, 250, 255),
-                        Color.argb(tintAlpha, 14, 18, 28),
-                        Color.argb(
-                            (baseFillAlpha * 0.85f).toInt(),
-                            (Color.red(acc) / 5).coerceAtMost(55),
-                            (Color.green(acc) / 5).coerceAtMost(60),
-                            (Color.blue(acc) / 4).coerceAtMost(75)
-                        )
+                        Color.argb(topAlpha, 36, 44, 58),
+                        Color.argb(midAlpha, 16, 20, 30),
+                        Color.argb(botAlpha, 22, 28, 42)
                     ),
-                    floatArrayOf(0f, 0.52f, 1f),
+                    floatArrayOf(0f, 0.48f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 c.drawPath(clip, p)
                 p.shader = null
 
-                // Draw curved-lens edge refraction, caustic highlight, and Fresnel glass rim
+                // 2. Reactive ambient album-art color diffusion inside the frosted glass
+                if (playing || demo || art != null) {
+                    val glowA = ((28f + blurFrac * 30f) * dim).toInt().coerceIn(18, 76)
+                    p.shader = android.graphics.RadialGradient(
+                        dp(26f), h * 0.5f, max(w * 0.65f, dp(48f)),
+                        intArrayOf(
+                            Color.argb(glowA, Color.red(acc), Color.green(acc), Color.blue(acc)),
+                            Color.argb((glowA * 0.45f).toInt(), Color.red(acc2), Color.green(acc2), Color.blue(acc2)),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.52f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    c.drawPath(clip, p)
+                    p.shader = null
+                }
+
+                // 3. Fine frosted glass micro-grain scattering
+                if (cfg.glassBlurRadius > 0) {
+                    p.shader = getFrostedGrainShader()
+                    p.alpha = ((18f + blurFrac * 24f) * dim).toInt().coerceIn(12, 52)
+                    c.drawPath(clip, p)
+                    p.shader = null
+                    p.alpha = 255
+                }
+
+                // 4. Curved-lens edge refraction, caustic sheen, and Fresnel rim
                 drawLiquidGlassLayer(c, w, h, rad, acc)
             }
             "neon" -> {
