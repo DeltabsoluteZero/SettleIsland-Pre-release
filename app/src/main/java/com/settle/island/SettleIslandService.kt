@@ -1094,6 +1094,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun refresh() {
+        IslandView.forceReloadConfig(this)
         updateForegroundGameState()
         val latestCfg = Prefs.read(this)
         island?.let { v ->

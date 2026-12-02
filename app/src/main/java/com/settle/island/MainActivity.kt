@@ -1315,7 +1315,7 @@ class MainActivity : AppCompatActivity() {
                 .putInt("glassBlurRadius", bVal)
                 .putInt("blurRadius", bVal)
                 .apply()
-            SettleIslandService.instance?.refresh()
+            SettleIslandService.instance?.refresh(); IslandView.forceReloadConfig(this@MainActivity)
         }
         when (key) {
             "shape", "islandShape", "pillShape", "style" -> {
@@ -1347,7 +1347,7 @@ class MainActivity : AppCompatActivity() {
     
         // LIVE_STYLE_SYNC
         try {
-            SettleIslandService.instance?.refresh()
+            SettleIslandService.instance?.refresh(); IslandView.forceReloadConfig(this@MainActivity)
         } catch (_: Throwable) {}
     }
 

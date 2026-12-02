@@ -63,6 +63,16 @@ class IslandView(ctx: Context) : View(ctx) {
 
     companion object {
 
+        @Volatile var activeInstance: IslandView? = null
+
+        fun forceReloadConfig(ctx: Context? = null) {
+            val view = activeInstance ?: return
+            view.post {
+                view.reloadDesignConfigNow()
+            }
+        }
+
+
         @Volatile var hwPopTitle: String = ""
         @Volatile var hwPopSub: String = ""
         @Volatile var hwPopColor: Int = Color.rgb(56, 189, 248)
@@ -3398,6 +3408,82 @@ class IslandView(ctx: Context) : View(ctx) {
         } catch (_: Throwable) {}
     }
 
+
+    private var wobblyX = 0f
+    private var wobblyY = 0f
+    private var wobblyVelX = 0f
+    private var wobblyVelY = 0f
+    private var wasTouchPressed = false
+    private var boundPrefs: android.content.SharedPreferences? = null
+
+    private val liveDesignPrefListener =
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            post { reloadDesignConfigNow() }
+        }
+
+    fun reloadDesignConfigNow() {
+        try {
+            cfg = Prefs.read(ctx)
+            frostedGrainShader = null
+            requestLayout()
+            invalidate()
+        } catch (_: Throwable) {}
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        activeInstance = this
+        reloadDesignConfigNow()
+        try {
+            val sp = context.getSharedPreferences("settle_island_prefs", Context.MODE_PRIVATE)
+            sp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
+            boundPrefs = sp
+        } catch (_: Throwable) {}
+        try {
+            val defSp = android.preference.PreferenceManager.getDefaultSharedPreferences(context)
+            defSp.registerOnSharedPreferenceChangeListener(liveDesignPrefListener)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onDetachedFromWindow() {
+        if (activeInstance === this) activeInstance = null
+        try {
+            boundPrefs?.unregisterOnSharedPreferenceChangeListener(liveDesignPrefListener)
+        } catch (_: Throwable) {}
+        super.onDetachedFromWindow()
+    }
+
+    private fun triggerTouchReleaseWobble() {
+        // Volume-preserving counter-phase jelly impulse (expands X while compressing Y, then oscillates)
+        wobblyVelX = 4.6f
+        wobblyVelY = -5.4f
+        postInvalidateOnAnimation()
+    }
+
+    private fun stepWobblySpring(dt: Float): Boolean {
+        val sub = 6
+        val hDt = (dt.coerceIn(0.001f, 0.05f)) / sub.toFloat()
+        val stiffness = 285f
+        val damping = 10.8f
+        for (i in 0 until sub) {
+            val ax = -stiffness * wobblyX - damping * wobblyVelX
+            val ay = -stiffness * wobblyY - damping * wobblyVelY
+            wobblyVelX += ax * hDt
+            wobblyVelY += ay * hDt
+            wobblyX += wobblyVelX * hDt
+            wobblyY += wobblyVelY * hDt
+        }
+        val active = (kotlin.math.abs(wobblyX) > 0.0007f || kotlin.math.abs(wobblyY) > 0.0007f ||
+            kotlin.math.abs(wobblyVelX) > 0.002f || kotlin.math.abs(wobblyVelY) > 0.002f)
+        if (!active) {
+            wobblyX = 0f
+            wobblyY = 0f
+            wobblyVelX = 0f
+            wobblyVelY = 0f
+        }
+        return active
+    }
+
     override fun onDraw(c: Canvas) {
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
         var wave2DrawnThisFrame = false
@@ -3409,6 +3495,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val rawDtSec = if (lastFrameNano == 0L) 0.008f else ((nowNano - lastFrameNano) / 1_000_000_000f)
         lastFrameNano = nowNano
         val frameDt = if (rawDtSec > 0.05f) 0.008f else rawDtSec.coerceIn(0.001f, 0.033f)
+        val wobblyActive = stepWobblySpring(frameDt)
         updateGameTelemetry(frameDt)
 
         val targetK = if (expanded) 1f else 0f
@@ -3603,6 +3690,14 @@ class IslandView(ctx: Context) : View(ctx) {
         val scX = sc * (1f + jellyX - jellyY * 0.35f)
         val scY = sc * (1f + jellyY - jellyX * 0.35f)
         c.save()
+        if (touchHeld || wobblyActive) {
+            val pressSquashX = if (touchHeld) 0.028f else 0f
+            val pressSquashY = if (touchHeld) -0.042f else 0f
+            val sx = (1f + wobblyX + pressSquashX).coerceIn(0.88f, 1.14f)
+            val sy = (1f + wobblyY + pressSquashY).coerceIn(0.86f, 1.16f)
+            c.scale(sx, sy, w * 0.5f, h * 0.5f)
+            if (wobblyActive) postInvalidateOnAnimation()
+        }
         c.translate(burnShiftX, burnShiftY)
         val nSc = if (notifActive) notifSpring else 1f
         c.scale(scX * nSc, scY * nSc, width / 2f, 0f)
