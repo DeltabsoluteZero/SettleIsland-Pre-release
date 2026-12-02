@@ -2589,7 +2589,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 if (notifActive) {
                     dismissNotification()
                 } else {
-                    pendingDismissCard?.let { LiveActivityHub.dismissCard(it.id) }
+                    pendingDismissCard?.let { LiveActivityHub.dismissCard(it) }
                     pendingDismissCard = null
                 }
             }

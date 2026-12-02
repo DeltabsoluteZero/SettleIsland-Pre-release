@@ -1018,8 +1018,11 @@ class SettleIslandService : NotificationListenerService() {
 
     fun triggerNotifAction(index: Int) {
         try {
-            return
-            if (item.remoteInput != null) { openInlineReply(item); return }
+            val item = lastNotifActions.getOrNull(index) ?: return
+            if (item.remoteInput != null) {
+                openInlineReply(item)
+                return
+            }
             item.action.actionIntent?.send()
             island?.dismissNotification()
             refresh()
