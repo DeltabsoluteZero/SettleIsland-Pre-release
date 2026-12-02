@@ -3562,8 +3562,8 @@ class IslandView(ctx: Context) : View(ctx) {
             val fade = (1f - prog) * (1f - prog)
             val curR = pt.size * (1f - prog * 0.55f)
             // Soft outer halo
-            p.color = Color.argb((75f * fade).toInt(), Color.red(pt.color), Color.green(pt.color), Color.blue(pt.color))
-            c.drawCircle(pt.x, pt.y, curR * 2.1f, p)
+            p.color = Color.argb((115f * fade).toInt(), Color.red(pt.color), Color.green(pt.color), Color.blue(pt.color))
+            c.drawCircle(pt.x, pt.y, curR * 2.8f, p)
             // Bright core spark
             p.color = Color.argb((245f * fade).toInt(), Color.red(pt.color), Color.green(pt.color), Color.blue(pt.color))
             c.drawCircle(pt.x, pt.y, curR, p)
@@ -3684,6 +3684,85 @@ class IslandView(ctx: Context) : View(ctx) {
         p.color = Color.argb(125, 255, 255, 255)
         c.drawPath(edge, p)
         p.style = Paint.Style.FILL
+
+        if (playing || demo) postInvalidateOnAnimation()
+    }
+
+
+    private fun drawReactiveIslandGlow(c: Canvas, w: Float, h: Float, rad: Float, acc: Int, acc2: Int, kc: Float) {
+        val hasActiveMedia = (playing || demo || art != null || title.isNotEmpty())
+        val isGlass = (cfg.bg == "glass" || cfg.bg == "frosted")
+        val isPoster = (cfg.bg == "art" || cfg.bg == "poster" || cfg.bg == "album")
+        if (!hasActiveMedia && !isGlass && !isPoster && !notifActive && !hasValidOtp() && !hasValidHardwarePopIn()) return
+
+        val primary = when {
+            hasValidOtp() -> Color.rgb(56, 189, 248)
+            hasValidHardwarePopIn() -> hwPopColor
+            hasActiveMedia -> acc
+            else -> Color.rgb(125, 211, 252)
+        }
+        val secondary = when {
+            hasActiveMedia -> acc2
+            else -> Color.rgb(196, 181, 253)
+        }
+
+        // Subtle breathing pulse when music is playing or expanded
+        val now = SystemClock.elapsedRealtime()
+        val pulse = if (playing || demo) {
+            0.84f + 0.16f * kotlin.math.sin((now % 2400L) / 2400.0 * Math.PI * 2.0).toFloat()
+        } else {
+            0.90f
+        }
+
+        val prevStyle = p.style
+        val prevShader = p.shader
+        val prevMask = p.maskFilter
+
+        // 1. Soft outer ambient halo bleeding outside the island rim
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(if (kc > 0.45f) 5.5f else 4.0f)
+        p.maskFilter = android.graphics.BlurMaskFilter(
+            dp(if (kc > 0.45f) 9.5f else 6.5f),
+            android.graphics.BlurMaskFilter.Blur.NORMAL
+        )
+        val outerAlpha = ((if (isPoster || isGlass) 138f else 108f) * pulse).toInt().coerceIn(55, 175)
+        p.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(
+                Color.argb(outerAlpha, Color.red(primary), Color.green(primary), Color.blue(primary)),
+                Color.argb((outerAlpha * 0.85f).toInt(), Color.red(secondary), Color.green(secondary), Color.blue(secondary)),
+                Color.argb(outerAlpha, Color.red(primary), Color.green(primary), Color.blue(primary))
+            ),
+            floatArrayOf(0f, 0.5f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawPath(clip, p)
+
+        // 2. Inner luminous edge bloom clipped strictly inside the pill/card
+        c.save()
+        c.clipPath(clip)
+        p.strokeWidth = dp(if (kc > 0.45f) 4.5f else 3.2f)
+        p.maskFilter = android.graphics.BlurMaskFilter(
+            dp(if (kc > 0.45f) 6.0f else 4.2f),
+            android.graphics.BlurMaskFilter.Blur.NORMAL
+        )
+        val innerAlpha = ((if (isPoster || isGlass) 155f else 115f) * pulse).toInt().coerceIn(60, 190)
+        p.shader = LinearGradient(
+            0f, 0f, w, h,
+            intArrayOf(
+                Color.argb(innerAlpha, 255, 255, 255),
+                Color.argb(innerAlpha, Color.red(primary), Color.green(primary), Color.blue(primary)),
+                Color.argb(innerAlpha, Color.red(secondary), Color.green(secondary), Color.blue(secondary))
+            ),
+            floatArrayOf(0f, 0.48f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawPath(clip, p)
+        c.restore()
+
+        p.maskFilter = prevMask
+        p.shader = prevShader
+        p.style = prevStyle
 
         if (playing || demo) postInvalidateOnAnimation()
     }
@@ -3963,6 +4042,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
             }
         }
+        drawReactiveIslandGlow(c, w, h, rad, acc, acc2, kc)
 
         drawMetaballTwinBridge(c, w, h, kc, acc, dim)
 
