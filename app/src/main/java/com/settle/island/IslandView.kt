@@ -1991,7 +1991,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         when {
                             localX < third -> addTimerMinute()
                             localX < third * 2f -> toggleTimerPause()
-                            else -> { triggerPoofBurst(bLeft + bw * 0.5f, bTop + bh * 0.5f, Color.rgb(251, 146, 60)); resetTimer() }
+                            else -> { triggerPoofBurst(bLeft + bw * 0.5f, bh * 0.5f, Color.rgb(251, 146, 60)); resetTimer() }
                         }
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
@@ -3626,7 +3626,15 @@ class IslandView(ctx: Context) : View(ctx) {
 
 
     private class PoofParticle(
-        var alpha: Float,
+        var x: Float,
+        var y: Float,
+        var vx: Float,
+        var vy: Float,
+        var size: Float,
+        var alpha: Float = 1f,
+        var life: Float,
+        var maxLife: Float,
+        var color: Int
     )
 
     private val poofParticles = java.util.ArrayList<PoofParticle>(32)

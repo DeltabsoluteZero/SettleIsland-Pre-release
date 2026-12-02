@@ -1713,8 +1713,7 @@ class MainActivity : AppCompatActivity() {
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
 
-    private fun attachOemHealthCardIfNeeded()
-        attachWave5ToolsCardIfNeeded() {
+    private fun attachOemHealthCardIfNeeded() {
         try {
             val content = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
             fun findFirstLinear(vg: android.view.ViewGroup): android.widget.LinearLayout? {

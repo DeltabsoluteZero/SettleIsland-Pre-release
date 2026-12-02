@@ -326,6 +326,15 @@ class SettleIslandService : NotificationListenerService() {
         cleanup()
     }
     override fun onConfigurationChanged(newConfig: Configuration) {
+        try {
+            val isLand = (newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+            IslandView.isLandscapeMode = isLand
+            val rv = rootView
+            if (rv != null && ::wm.isInitialized && ::lp.isInitialized) {
+                lp.x = if (isLand) -(resources.displayMetrics.widthPixels / 4) else 0
+                wm.updateViewLayout(rv, lp)
+            }
+        } catch (_: Throwable) {}
         super.onConfigurationChanged(newConfig)
         refresh()
     }
@@ -1492,7 +1501,7 @@ class SettleIslandService : NotificationListenerService() {
             } else {
                 lp.flags = lp.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
             }
-            windowManager?.updateViewLayout(rv, lp)
+            if (::wm.isInitialized) wm.updateViewLayout(rv, lp)
         } catch (_: Throwable) {}
     }
 
@@ -1682,20 +1691,6 @@ class SettleIslandService : NotificationListenerService() {
         } catch (_: Throwable) {}
     }
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        super.onConfigurationChanged(newConfig)
-        try {
-            val isLand = (newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
-            IslandView.isLandscapeMode = isLand
-            val rv = rootView ?: return
-            val lp = rv.layoutParams as? android.view.WindowManager.LayoutParams ?: return
-            if (isLand) {
-                lp.x = -(resources.displayMetrics.widthPixels / 4)
-            } else {
-                lp.x = 0
-            }
-            windowManager?.updateViewLayout(rv, lp)
-        } catch (_: Throwable) {}
-    }
+    
 
 }
