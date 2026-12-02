@@ -649,14 +649,14 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     })
 
-    private val fpsPulseRunnable = Runnable {
+    private val fpsPulseRunnable: Runnable = Runnable {
         if (!fpsRunning) return@Runnable
         fpsFrames = 0
         fpsWindowStart = 0L
         Choreographer.getInstance().postFrameCallback(frameCb)
     }
 
-    private val frameCb = object : Choreographer.FrameCallback {
+    private val frameCb: Choreographer.FrameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             if (!fpsRunning) return
             if (fpsWindowStart == 0L) fpsWindowStart = frameTimeNanos
