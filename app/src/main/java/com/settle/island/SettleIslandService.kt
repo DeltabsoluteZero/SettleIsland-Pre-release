@@ -19,6 +19,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -209,6 +210,18 @@ class SettleIslandService : NotificationListenerService() {
     private var activeCallKey: String? = null
     private var lastRingerMode = -1
     private var torchCameraId: String? = null
+    private var torchLevel: Int = 1
+
+    private fun resolveTorchMaxLevel(manager: CameraManager?, id: String?): Int {
+        if (manager == null || id == null || Build.VERSION.SDK_INT < 33) return 1
+        return try {
+            val maxLvl = manager.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+            maxLvl.coerceAtLeast(1)
+        } catch (_: Throwable) {
+            1
+        }
+    }
     private var activeCameras = HashSet<String>()
     private var micActive = false
     private var lastTrafficBytes = 0L
@@ -255,7 +268,18 @@ class SettleIslandService : NotificationListenerService() {
     private val torchCb = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
             if (enabled) torchCameraId = cameraId
-            island?.setTorchState(enabled)
+            val maxLvl = resolveTorchMaxLevel(cm, cameraId)
+            val curLvl = if (enabled) torchLevel.coerceIn(1, maxLvl) else 0
+            if (!enabled) torchLevel = 1
+            island?.setTorchState(enabled, curLvl, maxLvl)
+            refresh()
+        }
+
+        override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
+            torchCameraId = cameraId
+            torchLevel = newStrengthLevel.coerceAtLeast(1)
+            val maxLvl = resolveTorchMaxLevel(cm, cameraId)
+            island?.setTorchState(true, torchLevel.coerceIn(1, maxLvl), maxLvl)
             refresh()
         }
     }
@@ -747,8 +771,34 @@ class SettleIslandService : NotificationListenerService() {
                         manager.setTorchMode(id, false)
                     }
                 } catch (_: Exception) {}
-                setTorchState(false)
+                torchLevel = 1
+                setTorchState(false, 0, resolveTorchMaxLevel(cm, torchCameraId))
                 refresh()
+            }
+            onSetTorchLevel = { level ->
+                try {
+                    val manager = cm
+                    val id = torchCameraId ?: manager?.cameraIdList?.firstOrNull()
+                    if (manager != null && id != null) {
+                        torchCameraId = id
+                        val maxLvl = resolveTorchMaxLevel(manager, id)
+                        if (level <= 0) {
+                            manager.setTorchMode(id, false)
+                            torchLevel = 1
+                            setTorchState(false, 0, maxLvl)
+                            refresh()
+                        } else if (Build.VERSION.SDK_INT >= 33 && maxLvl > 1) {
+                            val clamped = level.coerceIn(1, maxLvl)
+                            torchLevel = clamped
+                            manager.turnOnTorchWithStrengthLevel(id, clamped)
+                            setTorchState(true, clamped, maxLvl)
+                        } else {
+                            torchLevel = 1
+                            manager.setTorchMode(id, true)
+                            setTorchState(true, 1, 1)
+                        }
+                    }
+                } catch (_: Exception) {}
             }
             onDragPosition = { nx, ny ->
                 Prefs.sp(this@SettleIslandService).edit().putFloat("x", nx).putFloat("y", ny).apply()

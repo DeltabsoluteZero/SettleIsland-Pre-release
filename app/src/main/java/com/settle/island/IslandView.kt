@@ -45,6 +45,7 @@ class IslandView(ctx: Context) : View(ctx) {
     var onNotifAction: (Int) -> Unit = {}
     var onNotifReply: (Int) -> Unit = {}
     var onToggleTorchOff: () -> Unit = {}
+    var onSetTorchLevel: (Int) -> Unit = {}
     var onCopyOtp: (String) -> Unit = {}
     var onCopyClipPocket: () -> Unit = {}
     var onLaunchDockSlot: (Int) -> Unit = {}
@@ -418,7 +419,7 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         callActive -> dp(136f) + off()
         navActive -> dp(116f) + off()
-        torchActive -> dp(92f) + off()
+        torchActive -> dp(116f) + off()
         sysAlertActive -> dp(86f) + off()
         else -> dp(196f) + off()
     }
@@ -457,6 +458,11 @@ class IslandView(ctx: Context) : View(ctx) {
     var micInUse = false; private set
     var camInUse = false; private set
     var torchActive = false; private set
+    private var torchLevel = 1
+    private var torchMaxLevel = 1
+    private var torchFrac = 1f
+    private var scrubbingTorch = false
+    private var lastTorchStep = -1
 
     // Charge-Up -> Detonation Pixelated Boom state + Quick App Dock + Volume HUD + Pomodoro
     var boomChargePhase = 0f // > 0f while charging up before detonation
@@ -1194,12 +1200,19 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     }
 
-    fun setTorchState(on: Boolean) {
-        if (torchActive == on) return
+    fun setTorchState(on: Boolean, level: Int = torchLevel, maxLevel: Int = torchMaxLevel) {
+        val wasOn = torchActive
         torchActive = on
-        if (on && cfg.flashlightPill) {
+        torchMaxLevel = maxLevel.coerceAtLeast(1)
+        torchLevel = if (on) level.coerceIn(1, torchMaxLevel) else 0
+        if (!scrubbingTorch) {
+            torchFrac = if (on) {
+                if (torchMaxLevel > 1) (torchLevel.toFloat() / torchMaxLevel.toFloat()).coerceIn(0.05f, 1f) else 1f
+            } else 0f
+        }
+        if (!wasOn && on && cfg.flashlightPill) {
             setExpanded(true)
-        } else if (!on && expanded && !demo && !notifActive && !callActive && !sysAlertActive) {
+        } else if (wasOn && !on && expanded && !demo && !notifActive && !callActive && !sysAlertActive) {
             setExpanded(false)
         }
         requestLayout()
@@ -1800,6 +1813,44 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
 
+        // 1B. Active flashlight beam brightness scrubbing
+        if (scrubbingTorch) {
+            val trackL = bLeft + dp(16f)
+            val trackR = (bLeft + bw - dp(16f)).coerceAtLeast(trackL + dp(20f))
+            val frac = ((ev.x - trackL) / (trackR - trackL)).coerceIn(0f, 1f)
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    torchFrac = frac
+                    if (torchMaxLevel > 1) {
+                        val step = (frac * torchMaxLevel).roundToInt().coerceIn(1, torchMaxLevel)
+                        if (step != lastTorchStep) {
+                            lastTorchStep = step
+                            torchLevel = step
+                            onSetTorchLevel(step)
+                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    }
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    resetTouchState()
+                    if (frac < 0.04f) {
+                        onToggleTorchOff()
+                    } else if (torchMaxLevel > 1) {
+                        val step = (frac * torchMaxLevel).roundToInt().coerceIn(1, torchMaxLevel)
+                        torchLevel = step
+                        torchFrac = (step.toFloat() / torchMaxLevel.toFloat()).coerceIn(0.05f, 1f)
+                        onSetTorchLevel(step)
+                    } else {
+                        torchFrac = 1f
+                    }
+                    invalidate()
+                    return true
+                }
+            }
+        }
+
         // 2. Active seekbar scrubbing
         if (scrubbingTrack) {
             when (ev.actionMasked) {
@@ -2022,6 +2073,13 @@ class IslandView(ctx: Context) : View(ctx) {
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     collapseNow()
                     SettleIslandService.instance?.openCurrentNotif()
+                    return true
+                }
+
+                // Expanded Flashlight Card header tap -> collapse cleanly
+                if (torchActive && !notifActive && !callActive && !sysAlertActive) {
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                    collapseNow()
                     return true
                 }
 
@@ -5061,23 +5119,134 @@ class IslandView(ctx: Context) : View(ctx) {
             return
         }
 
-        // ---- FLASHLIGHT QUICK-TOGGLE PILL ---------------------------------------------------
+        // ---- FLASHLIGHT BEAM PILL & EXPANDED SLIDER CARD --------------------------------------
         if (torchActive && cfg.flashlightPill && !notifActive && !callActive) {
-            val s = lerp(dp(22f), dp(42f), kc)
-            val ax = dp(14f)
-            val ay = lerp((hc - s) / 2f, o + (h - o - s) / 2f, kc)
-            p.color = Color.argb(56, 255, 212, 59)
-            c.drawCircle(ax + s / 2f, ay + s / 2f, s / 2f, p)
-            p.color = Color.rgb(255, 212, 59)
-            c.drawCircle(ax + s / 2f, ay + s / 2f, s * 0.24f, p)
+            val pctInt = (torchFrac.coerceIn(0f, 1f) * 100f).roundToInt()
+            if (kc < 0.25f) {
+                val s = dp(20f)
+                val ax = dp(12f)
+                val ay = (hc - s) / 2f
+                p.color = Color.argb(64, 255, 212, 59)
+                c.drawCircle(ax + s / 2f, ay + s / 2f, s / 2f, p)
+                p.color = Color.rgb(255, 212, 59)
+                c.drawCircle(ax + s / 2f, ay + s / 2f, s * 0.25f, p)
 
-            val tx = ax + s + dp(10f)
-            applyTextShadow(true)
-            p.typeface = boldTypeface; p.textSize = dp(14f); p.color = Color.WHITE
-            drawShadowedText(c, "Flashlight On", tx, ay + s * 0.42f, p)
-            p.typeface = boldTypeface; p.textSize = dp(11.5f); p.color = Color.rgb(255, 212, 59)
-            drawShadowedText(c, "Tap to turn off", tx, ay + s * 0.82f, p)
-            applyTextShadow(false)
+                applyTextShadow(true)
+                p.typeface = boldTypeface
+                p.textSize = dp(13f)
+                p.color = Color.WHITE
+                drawShadowedText(c, "Flashlight", ax + s + dp(8f), hc * 0.64f, p)
+
+                val badge = if (torchMaxLevel > 1) "$pctInt%" else "On"
+                p.textAlign = Paint.Align.RIGHT
+                p.color = Color.rgb(255, 212, 59)
+                drawShadowedText(c, badge, w - dp(14f), hc * 0.64f, p)
+                p.textAlign = Paint.Align.LEFT
+                applyTextShadow(false)
+            } else {
+                val contentA = ((kc - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                val alphaInt = (255f * contentA).toInt().coerceIn(0, 255)
+                val emitterCx = dp(32f)
+                val emitterCy = o + dp(30f)
+                val emitterR = dp(17f)
+
+                // Volumetric light beam cone radiating rightward from the emitter
+                val beamLen = dp(52f) + dp(44f) * torchFrac
+                val beamHalfH = dp(10f) + dp(11f) * torchFrac
+                edge.reset()
+                edge.moveTo(emitterCx + dp(4f), emitterCy - dp(6f))
+                edge.lineTo(emitterCx + beamLen, emitterCy - beamHalfH)
+                edge.lineTo(emitterCx + beamLen, emitterCy + beamHalfH)
+                edge.lineTo(emitterCx + dp(4f), emitterCy + dp(6f))
+                edge.close()
+                p.shader = LinearGradient(
+                    emitterCx, emitterCy, emitterCx + beamLen, emitterCy,
+                    Color.argb(((95f + 95f * torchFrac) * contentA).toInt().coerceIn(0, 255), 255, 224, 102),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP
+                )
+                c.drawPath(edge, p)
+                p.shader = null
+
+                // Emitter halo + core
+                p.color = Color.argb((68f * contentA).toInt(), 255, 212, 59)
+                c.drawCircle(emitterCx, emitterCy, emitterR, p)
+                p.color = Color.argb(alphaInt, 255, 218, 85)
+                c.drawCircle(emitterCx, emitterCy, emitterR * 0.44f, p)
+
+                // Title & live brightness readout
+                val tx = dp(58f)
+                applyTextShadow(true)
+                p.typeface = boldTypeface
+                p.textSize = dp(14.5f)
+                p.color = Color.argb(alphaInt, 255, 255, 255)
+                drawShadowedText(c, "Flashlight", tx, o + dp(27f), p)
+
+                p.typeface = baseTypeface
+                p.textSize = dp(12f)
+                p.color = Color.argb(alphaInt, 255, 212, 59)
+                val subLabel = if (torchMaxLevel > 1) {
+                    "Intensity $pctInt%  •  Level $torchLevel/$torchMaxLevel"
+                } else {
+                    "Beam Active  •  Slide left to turn off"
+                }
+                drawShadowedText(c, subLabel, tx, o + dp(44f), p)
+                applyTextShadow(false)
+
+                // Top-right circular Power Off button
+                val btnR = dp(16f)
+                val btnCx = w - dp(30f)
+                val btnCy = o + dp(30f)
+                p.color = Color.argb((54f * contentA).toInt(), 255, 212, 59)
+                c.drawCircle(btnCx, btnCy, btnR, p)
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(1.8f)
+                p.color = Color.argb(alphaInt, 255, 224, 115)
+                c.drawArc(
+                    btnCx - dp(6.5f), btnCy - dp(6.5f), btnCx + dp(6.5f), btnCy + dp(6.5f),
+                    -55f, 290f, false, p
+                )
+                c.drawLine(btnCx, btnCy - dp(8.5f), btnCx, btnCy - dp(1.5f), p)
+                p.style = Paint.Style.FILL
+
+                // Interactive full-width Beam Intensity Slider Track
+                val trackL = dp(16f)
+                val trackR = w - dp(16f)
+                val trackT = o + dp(64f)
+                val trackB = h - dp(14f)
+                val trackRad = (trackB - trackT) / 2f
+
+                p.color = Color.argb((42f * contentA).toInt(), 255, 255, 255)
+                c.drawRoundRect(trackL, trackT, trackR, trackB, trackRad, trackRad, p)
+
+                val fillW = ((trackR - trackL) * torchFrac.coerceIn(0.06f, 1f)).coerceAtLeast(trackRad * 2f)
+                p.shader = LinearGradient(
+                    trackL, trackT, trackL + fillW, trackT,
+                    Color.argb((210f * contentA).toInt(), 255, 196, 46),
+                    Color.argb((245f * contentA).toInt(), 255, 244, 190),
+                    Shader.TileMode.CLAMP
+                )
+                c.drawRoundRect(trackL, trackT, trackL + fillW, trackB, trackRad, trackRad, p)
+                p.shader = null
+
+                // Step notches for multi-level hardware flashlights
+                if (torchMaxLevel in 2..15) {
+                    p.color = Color.argb((85f * contentA).toInt(), 18, 22, 32)
+                    for (step in 1 until torchMaxLevel) {
+                        val nx = trackL + (trackR - trackL) * (step.toFloat() / torchMaxLevel.toFloat())
+                        c.drawCircle(nx, (trackT + trackB) * 0.5f, dp(1.6f), p)
+                    }
+                }
+
+                // Slider thumb pill
+                val thumbX = (trackL + fillW - dp(8f)).coerceIn(trackL + dp(8f), trackR - dp(8f))
+                p.color = Color.argb(alphaInt, 255, 255, 255)
+                c.drawRoundRect(
+                    thumbX - dp(2.2f), trackT + dp(6f),
+                    thumbX + dp(2.2f), trackB - dp(6f),
+                    dp(2.2f), dp(2.2f), p
+                )
+            }
             c.restore(); c.restore()
             if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return

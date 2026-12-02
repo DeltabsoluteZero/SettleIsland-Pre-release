@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.0 — The Promising (Phase 1)
+
+### Interactive Flashlight Beam Card
+- Added Android 13+ multi-level torch brightness control (`turnOnTorchWithStrengthLevel`) with live hardware step synchronization and fallback for single-level LEDs.
+- Redesigned the expanded Flashlight card with a dynamic volumetric light-beam cone, interactive intensity slider bar, step notches, and a dedicated Power Off button.
+
+
 ## Latest Update
 
 ### Visuals & Motion
