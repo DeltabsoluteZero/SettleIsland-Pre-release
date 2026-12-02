@@ -1708,7 +1708,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off()
         val localX = ev.x - bLeft
         val seekTop = o + dp(76f)
-        val ctrlTop = o + dp(141f)
+        val ctrlTop = o + dp(138f)
         val dockStripTop = bh - dp(54f)
         val hasMediaTrack = playing || demo || title.isNotEmpty() || artist.isNotEmpty() || duration > 0L || playerPkg.isNotEmpty()
 
@@ -3208,6 +3208,7 @@ class IslandView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
+        var wave2DrawnThisFrame = false
         val nowNano = System.nanoTime()
         if (lastFrameNano == 0L) {
             kW = k
@@ -4084,7 +4085,13 @@ class IslandView(ctx: Context) : View(ctx) {
             val pa = prevArt
             if (artT < 1f && pa != null) { artLayer(c, pa, ax, ay, s, acc, 255); artLayer(c, art, ax, ay, s, acc, (artT * 255).toInt()) }
             else artLayer(c, art, ax, ay, s, acc, 255)
-            c.restore()
+            if (!wave2DrawnThisFrame) {
+            wave2DrawnThisFrame = true
+            drawWave2VolumeSlider(c, w, o, kc, acc)
+            drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
+            drawWave2OtpOverlay(c, w, h, kc)
+        }
+        c.restore()
         }
 
         val contentStartX = if (cfg.showAlbumArt) {
@@ -4216,7 +4223,13 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.clipRect(tx, ty + fm.ascent - dp(4f), tx + maxW, ty + fm.descent + dp(4f))
                 drawShadowedText(c, displayTitle, tx - shift, ty, p)
                 drawShadowedText(c, displayTitle, tx - shift + span, ty, p)
-                c.restore()
+                if (!wave2DrawnThisFrame) {
+            wave2DrawnThisFrame = true
+            drawWave2VolumeSlider(c, w, o, kc, acc)
+            drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
+            drawWave2OtpOverlay(c, w, h, kc)
+        }
+        c.restore()
             }
         }
 
@@ -4439,7 +4452,13 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(cx - q * .8f, cy - q, cx - q * .2f, cy + q, 2f, 2f, p)
                 c.drawRoundRect(cx + q * .2f, cy - q, cx + q * .8f, cy + q, 2f, 2f, p)
             } else tri(c, cx + dp(1.5f), cy, q * .9f, 1)
-            c.restore()
+            if (!wave2DrawnThisFrame) {
+            wave2DrawnThisFrame = true
+            drawWave2VolumeSlider(c, w, o, kc, acc)
+            drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
+            drawWave2OtpOverlay(c, w, h, kc)
+        }
+        c.restore()
         }
 
         // ---- DOUBLE-TAP +/-10s RIPPLE FEEDBACK ----------------------------------------------
@@ -4482,9 +4501,6 @@ class IslandView(ctx: Context) : View(ctx) {
         drawSplitSecondaryBubble(c, acc, dim)
         updateAndDrawParticles(c, dt)
         drawExpandedLyricStrip(c, w, o, kc, acc)
-        drawWave2VolumeSlider(c, w, o, kc, acc)
-        drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
-        drawWave2OtpOverlay(c, w, h, kc)
         drawDragAlignmentHud(c, w, h)
         c.restore() // end burn-in translate
         if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
