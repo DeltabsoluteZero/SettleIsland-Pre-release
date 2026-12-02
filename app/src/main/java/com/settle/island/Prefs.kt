@@ -137,76 +137,122 @@ object Prefs {
         sp(c).edit().putString("contactRulesJson", arr.toString()).apply()
     }
 
+
+    private fun readInt(s: SharedPreferences, k: String, def: Int): Int {
+        val v = s.all[k] ?: return def
+        return when (v) {
+            is Int -> v
+            is Number -> v.toInt()
+            is String -> v.toFloatOrNull()?.toInt() ?: def
+            else -> def
+        }
+    }
+
+    private fun readFloat(s: SharedPreferences, k: String, def: Float): Float {
+        val v = s.all[k] ?: return def
+        return when (v) {
+            is Float -> v
+            is Number -> v.toFloat()
+            is String -> v.toFloatOrNull() ?: def
+            else -> def
+        }
+    }
+
+    private fun readLong(s: SharedPreferences, k: String, def: Long): Long {
+        val v = s.all[k] ?: return def
+        return when (v) {
+            is Long -> v
+            is Number -> v.toLong()
+            is String -> v.toLongOrNull() ?: def
+            else -> def
+        }
+    }
+
+    private fun readBool(s: SharedPreferences, k: String, def: Boolean): Boolean {
+        val v = s.all[k] ?: return def
+        return when (v) {
+            is Boolean -> v
+            is String -> v.equals("true", ignoreCase = true) || v == "1"
+            is Number -> v.toInt() != 0
+            else -> def
+        }
+    }
+
+    private fun readStr(s: SharedPreferences, k: String, def: String): String {
+        val v = s.all[k] ?: return def
+        return v.toString()
+    }
+
     fun read(c: Context): Cfg {
         val s = sp(c)
-        val shape = Shape.of(s.getString("shape", "float") ?: "float")
+        val shape = Shape.of(readStr(s, "shape", "float"))
         return Cfg(
             shape = shape,
-            x = s.getFloat("x", 0f),
-            y = s.getFloat("y", 8f),
-            scale = s.getFloat("size", 100f) / 100f,
-            gap = s.getFloat("gap", shape.gap),
-            accent = s.getString("accent", "art") ?: "art",
-            bg = s.getString("bg", "transparent") ?: "transparent",
-            viz = s.getString("viz", "bars") ?: "bars",
-            vizGain = s.getFloat("vizGain", 100f) / 100f,
-            font = s.getString("font", "default") ?: "default",
-            customFontName = s.getString("customFontName", "") ?: "",
-            customFontRev = s.getLong("customFontRev", 0L),
-            glow = s.getFloat("glow", 100f) / 100f,
-            movingGradient = s.getBoolean("movingGradient", true),
-            borderBeam = s.getBoolean("borderBeam", false),
-            notifParticles = s.getString("notifParticles", "sparks") ?: "sparks",
-            showAlbumArt = s.getBoolean("showAlbumArt", true),
-            spinArt = s.getBoolean("spinArt", false),
-            showVizCompact = s.getBoolean("showVizCompact", true),
-            showDeviceBadge = s.getBoolean("showDeviceBadge", true),
-            showFpsPill = s.getBoolean("showFpsPill", false),
-            showNetSpeed = s.getBoolean("showNetSpeed", false),
-            showBattery = s.getBoolean("showBattery", true),
-            privacyDots = s.getBoolean("privacyDots", true),
-            flashlightPill = s.getBoolean("flashlightPill", true),
-            perAppProfiles = s.getBoolean("perAppProfiles", true),
-            builtInTimer = s.getBoolean("builtInTimer", true),
-            systemPills = s.getBoolean("systemPills", true),
-            chronometerPill = s.getBoolean("chronometerPill", true),
-            navAndCallPills = s.getBoolean("navAndCallPills", true),
-            burnInShift = s.getBoolean("burnInShift", true),
-            autoDimNight = s.getBoolean("autoDimNight", true),
-            notifEnabled = s.getBoolean("notifEnabled", true),
-            notifDuration = s.getFloat("notifDuration", 4f).toInt(),
+            x = readFloat(s, "x", 0f),
+            y = readFloat(s, "y", 8f),
+            scale = readFloat(s, "size", 100f) / 100f,
+            gap = readFloat(s, "gap", shape.gap),
+            accent = readStr(s, "accent", "art"),
+            bg = readStr(s, "bg", "transparent"),
+            viz = readStr(s, "viz", "bars"),
+            vizGain = readFloat(s, "vizGain", 100f) / 100f,
+            font = readStr(s, "font", "default"),
+            customFontName = readStr(s, "customFontName", ""),
+            customFontRev = readLong(s, "customFontRev", 0L),
+            glow = readFloat(s, "glow", 100f) / 100f,
+            movingGradient = readBool(s, "movingGradient", true),
+            borderBeam = readBool(s, "borderBeam", false),
+            notifParticles = readStr(s, "notifParticles", "sparks"),
+            showAlbumArt = readBool(s, "showAlbumArt", true),
+            spinArt = readBool(s, "spinArt", false),
+            showVizCompact = readBool(s, "showVizCompact", true),
+            showDeviceBadge = readBool(s, "showDeviceBadge", true),
+            showFpsPill = readBool(s, "showFpsPill", false),
+            showNetSpeed = readBool(s, "showNetSpeed", false),
+            showBattery = readBool(s, "showBattery", true),
+            privacyDots = readBool(s, "privacyDots", true),
+            flashlightPill = readBool(s, "flashlightPill", true),
+            perAppProfiles = readBool(s, "perAppProfiles", true),
+            builtInTimer = readBool(s, "builtInTimer", true),
+            systemPills = readBool(s, "systemPills", true),
+            chronometerPill = readBool(s, "chronometerPill", true),
+            navAndCallPills = readBool(s, "navAndCallPills", true),
+            burnInShift = readBool(s, "burnInShift", true),
+            autoDimNight = readBool(s, "autoDimNight", true),
+            notifEnabled = readBool(s, "notifEnabled", true),
+            notifDuration = readFloat(s, "notifDuration", 4f).toInt(),
             blockedApps = s.getStringSet("blockedApps", emptySet()) ?: emptySet(),
             contactRules = readContactRules(s),
-            peek = s.getBoolean("peek", true),
-            collapse = s.getFloat("collapse", 4f).toInt(),
-            haptics = s.getBoolean("haptics", true),
-            showPaused = s.getBoolean("paused", true),
-            hideAfter = s.getFloat("hideAfter", 0f).toInt(),
-            hideLandscape = s.getBoolean("hideLandscape", true),
-            hideLockscreen = s.getBoolean("hideLockscreen", false),
-            outsideCollapse = s.getBoolean("outsideCollapse", true),
-            remainingTime = s.getBoolean("remainingTime", false),
-            autoScanUpdates = s.getBoolean("autoScanUpdates", true),
-            enabled = s.getBoolean("enabled", true),
-            preview = s.getBoolean("preview", false),
-            dragMode = s.getBoolean("dragMode", false),
-            sparkColor = s.getString("sparkColor", "accent") ?: "accent",
-            waveProgress = s.getBoolean("waveProgress", true),
-            particleTriggers = s.getString("particleTriggers", "all") ?: "all",
-            smartOtp = s.getBoolean("smartOtp", true),
-            liveDeliveries = s.getBoolean("liveDeliveries", true),
-            lockDimMode = s.getBoolean("lockDimMode", true),
-            clipboardPocket = s.getBoolean("clipboardPocket", true),
-            screenRecCast = s.getBoolean("screenRecCast", true),
-            vipRulesRaw = s.getString("vipRulesRaw", "") ?: "",
-            readAllApps = s.getBoolean("readAllApps", true),
-            watchedAppsRaw = s.getString("watchedAppsRaw", "amd, scene, devcheck, cpu, monitor, download") ?: "",
-            quickDockEnabled = s.getBoolean("quickDockEnabled", true),
-            swipeVolume = s.getBoolean("swipeVolume", true),
-            dockPackagesRaw = s.getString("dockPackagesRaw", "|||com.android.settings") ?: "|||com.android.settings",
-            dockLabelsRaw = s.getString("dockLabelsRaw", "CAM|MUSIC|WEB|GEAR") ?: "CAM|MUSIC|WEB|GEAR",
-            glassBlurRadius = s.getInt("glassBlurRadius", 50),
-            glassOpacity = s.getInt("glassOpacity", 18)
+            peek = readBool(s, "peek", true),
+            collapse = readFloat(s, "collapse", 4f).toInt(),
+            haptics = readBool(s, "haptics", true),
+            showPaused = readBool(s, "paused", true),
+            hideAfter = readFloat(s, "hideAfter", 0f).toInt(),
+            hideLandscape = readBool(s, "hideLandscape", true),
+            hideLockscreen = readBool(s, "hideLockscreen", false),
+            outsideCollapse = readBool(s, "outsideCollapse", true),
+            remainingTime = readBool(s, "remainingTime", false),
+            autoScanUpdates = readBool(s, "autoScanUpdates", true),
+            enabled = readBool(s, "enabled", true),
+            preview = readBool(s, "preview", false),
+            dragMode = readBool(s, "dragMode", false),
+            sparkColor = readStr(s, "sparkColor", "accent"),
+            waveProgress = readBool(s, "waveProgress", true),
+            particleTriggers = readStr(s, "particleTriggers", "all"),
+            smartOtp = readBool(s, "smartOtp", true),
+            liveDeliveries = readBool(s, "liveDeliveries", true),
+            lockDimMode = readBool(s, "lockDimMode", true),
+            clipboardPocket = readBool(s, "clipboardPocket", true),
+            screenRecCast = readBool(s, "screenRecCast", true),
+            vipRulesRaw = readStr(s, "vipRulesRaw", ""),
+            readAllApps = readBool(s, "readAllApps", true),
+            watchedAppsRaw = readStr(s, "watchedAppsRaw", "amd, scene, devcheck, cpu, monitor, download") ?: "",
+            quickDockEnabled = readBool(s, "quickDockEnabled", true),
+            swipeVolume = readBool(s, "swipeVolume", true),
+            dockPackagesRaw = readStr(s, "dockPackagesRaw", "|||com.android.settings"),
+            dockLabelsRaw = readStr(s, "dockLabelsRaw", "CAM|MUSIC|WEB|GEAR"),
+            glassBlurRadius = readInt(s, "glassBlurRadius", 50),
+            glassOpacity = readInt(s, "glassOpacity", 18)
         )
     }
 

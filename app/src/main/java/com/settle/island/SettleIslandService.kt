@@ -920,6 +920,7 @@ class SettleIslandService : NotificationListenerService() {
             val hideNow = LiveActivityHub.shouldHideIsland(this, latestCfg)
             v.visibility = if (hideNow) android.view.View.GONE else android.view.View.VISIBLE
             v.applyConfig(latestCfg)
+            v.invalidate()
             try {
                 val rvNow = rootView
                 if (rvNow != null && ::wm.isInitialized && ::lp.isInitialized) {

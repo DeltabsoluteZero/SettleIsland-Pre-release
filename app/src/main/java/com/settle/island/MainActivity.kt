@@ -80,6 +80,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // STARTUP_CRASH_GUARD
+        // GLOBAL_CRASH_RECORDER
+        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                getSharedPreferences("island_crash", Context.MODE_PRIVATE).edit()
+                    .putString("last_crash", android.util.Log.getStackTraceString(throwable))
+                    .apply()
+            } catch (_: Throwable) {}
+            prevHandler?.uncaughtException(thread, throwable)
+        }
         super.onCreate(savedInstanceState)
         try {
 
@@ -1334,6 +1344,11 @@ class MainActivity : AppCompatActivity() {
         }
         ed.apply()
         syncOverlay()
+    
+        // LIVE_STYLE_SYNC
+        try {
+            SettleIslandService.instance?.refresh()
+        } catch (_: Throwable) {}
     }
 
     private fun syncOverlay() {
