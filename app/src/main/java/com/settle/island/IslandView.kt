@@ -4710,9 +4710,9 @@ class IslandView(ctx: Context) : View(ctx) {
                 val glint = ((abs(velKW) + abs(velKH)) * 0.20f).coerceIn(0f, 1f)
                 LiquidGlass.drawBody(c, p, clip, w, h, d, acc, acc2, t, dim, cfg.glassOpacity, glint, press)
             }
-            "art", "gradient" -> {
-                val ga = if (cfg.bg == "art") artAccent else acc
-                val gb = if (cfg.bg == "art") artAccent2 else acc2
+            "gradient" -> {
+                val ga = acc
+                val gb = acc2
                 p.shader = LinearGradient(
                     0f, 0f, w, h,
                     Color.rgb((Color.red(ga) * .34f * dim).toInt(), (Color.green(ga) * .34f * dim).toInt(), (Color.blue(ga) * .34f * dim).toInt()),
