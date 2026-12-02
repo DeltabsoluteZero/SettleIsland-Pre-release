@@ -97,7 +97,10 @@ object Prefs {
         val dockPackagesRaw: String = "|||com.android.settings",
         val dockLabelsRaw: String = "CAM|MUSIC|WEB|GEAR",
         val glassBlurRadius: Int = 50,
-        val glassOpacity: Int = 18
+        val glassOpacity: Int = 18,
+        val customNotifSfxEnabled: Boolean = false,
+        val customNotifSfxName: String = "",
+        val customNotifSfxVol: Int = 85
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -252,7 +255,10 @@ object Prefs {
             dockPackagesRaw = readStr(s, "dockPackagesRaw", "|||com.android.settings"),
             dockLabelsRaw = readStr(s, "dockLabelsRaw", "CAM|MUSIC|WEB|GEAR"),
             glassBlurRadius = readInt(s, "glassBlurRadius", 50),
-            glassOpacity = readInt(s, "glassOpacity", 18)
+            glassOpacity = readInt(s, "glassOpacity", 18),
+            customNotifSfxEnabled = readBool(s, "customNotifSfxEnabled", false),
+            customNotifSfxName = readStr(s, "customNotifSfxName", ""),
+            customNotifSfxVol = readInt(s, "customNotifSfxVol", 85)
         )
     }
 

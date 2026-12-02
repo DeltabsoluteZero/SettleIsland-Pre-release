@@ -411,6 +411,17 @@ class IslandView(ctx: Context) : View(ctx) {
     }
     private fun hC() = dp(cfg.shape.ch)
     private fun wE() = min(dp(364f), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
+    private fun isTimerActivityActive(): Boolean =
+        timerMode != 0 || hasActiveTimer || (cfg.builtInTimer && (localStopwatchRunning || localStopwatchAccumMs > 0L))
+
+    private fun isStackedTimerTorch(): Boolean =
+        isTimerActivityActive() && torchActive && cfg.flashlightPill && !notifActive && !callActive && !sysAlertActive
+
+    private fun isStackedMediaTimer(): Boolean {
+        val hasMedia = playing || demo || title.isNotEmpty() || artist.isNotEmpty() || duration > 0L || playerPkg.isNotEmpty()
+        return hasMedia && isTimerActivityActive() && !notifActive && !callActive && !torchActive && !sysAlertActive
+    }
+
     private fun hE(): Float = when {
         notifActive -> {
             val base = if (notifActions.isNotEmpty()) dp(154f) else dp(120f)
@@ -419,8 +430,10 @@ class IslandView(ctx: Context) : View(ctx) {
         }
         callActive -> dp(136f) + off()
         navActive -> dp(116f) + off()
+        isStackedTimerTorch() -> dp(196f) + off()
         torchActive -> dp(116f) + off()
         sysAlertActive -> dp(86f) + off()
+        isStackedMediaTimer() -> dp(238f) + off()
         else -> dp(196f) + off()
     }
     private fun bodyW() = min(lerp(wC(), wE(), kW), width.toFloat())
@@ -1980,7 +1993,8 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
         // 4. EXPANDED ISLAND
-        val o = off()
+        val baseO = off()
+        val o = baseO + (if (isStackedMediaTimer()) dp(40f) else 0f)
         val localX = ev.x - bLeft
         val seekTop = o + dp(76f)
         val ctrlTop = o + dp(122f)
@@ -2076,8 +2090,81 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
-                // Expanded Flashlight Card header tap -> collapse cleanly
+                // Stacked Media + Timer top banner taps
+                if (isStackedMediaTimer() && ev.y < o) {
+                    val pauseLeft = bw - dp(84f)
+                    val closeLeft = bw - dp(48f)
+                    when {
+                        localX >= closeLeft -> {
+                            triggerPoofBurst(bLeft + bw - dp(28f), baseO + dp(24f), Color.rgb(251, 146, 60))
+                            if (timerMode != 0) resetTimer()
+                            if (hasActiveTimer) clearExternalTimer()
+                            localStopwatchRunning = false
+                            localStopwatchAccumMs = 0L
+                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                            requestLayout()
+                            invalidate()
+                            return true
+                        }
+                        localX >= pauseLeft -> {
+                            if (timerMode != 0) {
+                                toggleTimerPause()
+                            } else if (localStopwatchRunning || localStopwatchAccumMs > 0L) {
+                                if (localStopwatchRunning) {
+                                    localStopwatchAccumMs += (android.os.SystemClock.elapsedRealtime() - localStopwatchStartMs).coerceAtLeast(0L)
+                                    localStopwatchRunning = false
+                                } else {
+                                    localStopwatchStartMs = android.os.SystemClock.elapsedRealtime()
+                                    localStopwatchRunning = true
+                                }
+                            }
+                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                            invalidate()
+                            return true
+                        }
+                        else -> {
+                            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                            collapseNow()
+                            return true
+                        }
+                    }
+                }
+
+                // Stacked Timer + Flashlight Card or Single Flashlight Card taps
                 if (torchActive && !notifActive && !callActive && !sysAlertActive) {
+                    if (isStackedTimerTorch() && ev.y < o + dp(80f)) {
+                        val pauseLeft = bw - dp(92f)
+                        val closeLeft = bw - dp(52f)
+                        when {
+                            localX >= closeLeft -> {
+                                triggerPoofBurst(bLeft + bw - dp(32f), o + dp(42f), Color.rgb(251, 146, 60))
+                                if (timerMode != 0) resetTimer()
+                                if (hasActiveTimer) clearExternalTimer()
+                                localStopwatchRunning = false
+                                localStopwatchAccumMs = 0L
+                                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                                requestLayout()
+                                invalidate()
+                                return true
+                            }
+                            localX >= pauseLeft -> {
+                                if (timerMode != 0) {
+                                    toggleTimerPause()
+                                } else if (localStopwatchRunning || localStopwatchAccumMs > 0L) {
+                                    if (localStopwatchRunning) {
+                                        localStopwatchAccumMs += (android.os.SystemClock.elapsedRealtime() - localStopwatchStartMs).coerceAtLeast(0L)
+                                        localStopwatchRunning = false
+                                    } else {
+                                        localStopwatchStartMs = android.os.SystemClock.elapsedRealtime()
+                                        localStopwatchRunning = true
+                                    }
+                                }
+                                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                                invalidate()
+                                return true
+                            }
+                        }
+                    }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     collapseNow()
                     return true
@@ -4707,7 +4794,7 @@ class IslandView(ctx: Context) : View(ctx) {
             else -> baseAcc
         }
         val acc2 = if (callActive || navActive || torchActive || sysAlertActive) acc else baseAcc2
-        val o = off(); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
+        val baseO = off(); val o = baseO + (if (isStackedMediaTimer()) dp(40f) * kc else 0f); val wc = wC(); val hc = hC(); val gp = dp(cfg.gap)
         val rad = lerp(dp(sh.cr), dp(34f), min(kW, kH).coerceIn(0f, 1f)).coerceAtMost(min(w, h) / 2)
         val nowMs = SystemClock.elapsedRealtime()
         val rawDtMs = nowMs - lastFrameMs
@@ -5119,7 +5206,7 @@ class IslandView(ctx: Context) : View(ctx) {
             return
         }
 
-        // ---- FLASHLIGHT BEAM PILL & EXPANDED SLIDER CARD --------------------------------------
+        // ---- FLASHLIGHT BEAM PILL & EXPANDED SLIDER CARD (WITH STACKED TIMER CARD) ------------
         if (torchActive && cfg.flashlightPill && !notifActive && !callActive) {
             val pctInt = (torchFrac.coerceIn(0f, 1f) * 100f).roundToInt()
             if (kc < 0.25f) {
@@ -5146,11 +5233,92 @@ class IslandView(ctx: Context) : View(ctx) {
             } else {
                 val contentA = ((kc - 0.15f) / 0.85f).coerceIn(0f, 1f)
                 val alphaInt = (255f * contentA).toInt().coerceIn(0, 255)
+                val stacked = isStackedTimerTorch()
+                val stackOffset = if (stacked) dp(80f) else 0f
+
+                if (stacked) {
+                    val cardL = dp(10f)
+                    val cardR = w - dp(10f)
+                    val cardT = o + dp(8f)
+                    val cardB = o + dp(74f)
+                    p.style = Paint.Style.FILL
+                    p.color = Color.argb((44f * contentA).toInt(), 255, 255, 255)
+                    c.drawRoundRect(cardL, cardT, cardR, cardB, dp(22f), dp(22f), p)
+
+                    val ringCx = dp(34f)
+                    val ringCy = (cardT + cardB) * 0.5f
+                    val ringR = dp(15f)
+                    val prog = when {
+                        timerMode != 0 -> getTimerProgress()
+                        localStopwatchRunning || localStopwatchAccumMs > 0L -> ((localStopwatchMs() % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
+                        else -> 0.72f
+                    }
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = dp(2.8f)
+                    p.color = Color.argb((55f * contentA).toInt(), 255, 255, 255)
+                    c.drawCircle(ringCx, ringCy, ringR, p)
+                    p.color = Color.argb(alphaInt, 251, 146, 60)
+                    c.drawArc(ringCx - ringR, ringCy - ringR, ringCx + ringR, ringCy + ringR, -90f, 360f * prog, false, p)
+                    p.style = Paint.Style.FILL
+
+                    val timeStr = when {
+                        timerMode != 0 -> formatTimerText()
+                        hasActiveTimer -> timerDisplay()
+                        else -> fmt(localStopwatchMs())
+                    }
+                    val subTag = when {
+                        timerMode == 1 -> "Timer"
+                        timerMode == 2 -> "Stopwatch"
+                        hasActiveTimer -> timerLabel
+                        else -> "Focus Stopwatch"
+                    }
+                    applyTextShadow(true)
+                    p.typeface = boldTypeface
+                    p.textSize = dp(20f)
+                    p.color = Color.argb(alphaInt, 251, 146, 60)
+                    drawShadowedText(c, timeStr, dp(58f), ringCy + dp(3f), p)
+
+                    p.typeface = baseTypeface
+                    p.textSize = dp(10.5f)
+                    p.color = Color.argb((210f * contentA).toInt(), 255, 255, 255)
+                    drawShadowedText(c, subTag, dp(58f), ringCy + dp(17f), p)
+                    applyTextShadow(false)
+
+                    val bR = dp(15f)
+                    val pauseCx = w - dp(72f)
+                    val closeCx = w - dp(34f)
+                    val isRunningNow = when {
+                        timerMode != 0 -> timerRunning
+                        hasActiveTimer -> true
+                        else -> localStopwatchRunning
+                    }
+                    p.color = Color.argb((68f * contentA).toInt(), 251, 146, 60)
+                    c.drawCircle(pauseCx, ringCy, bR, p)
+                    p.color = Color.argb(alphaInt, 251, 146, 60)
+                    if (isRunningNow) {
+                        c.drawRoundRect(pauseCx - dp(4.5f), ringCy - dp(5.5f), pauseCx - dp(1.5f), ringCy + dp(5.5f), dp(1.2f), dp(1.2f), p)
+                        c.drawRoundRect(pauseCx + dp(1.5f), ringCy - dp(5.5f), pauseCx + dp(4.5f), ringCy + dp(5.5f), dp(1.2f), dp(1.2f), p)
+                    } else {
+                        tri(c, pauseCx + dp(1.2f), ringCy, dp(6f), 1)
+                    }
+
+                    p.color = Color.argb((46f * contentA).toInt(), 255, 255, 255)
+                    c.drawCircle(closeCx, ringCy, bR, p)
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = dp(1.8f)
+                    p.color = Color.argb(alphaInt, 255, 255, 255)
+                    c.drawLine(closeCx - dp(4.5f), ringCy - dp(4.5f), closeCx + dp(4.5f), ringCy + dp(4.5f), p)
+                    c.drawLine(closeCx + dp(4.5f), ringCy - dp(4.5f), closeCx - dp(4.5f), ringCy + dp(4.5f), p)
+                    p.style = Paint.Style.FILL
+
+                    p.color = Color.argb((34f * contentA).toInt(), 255, 255, 255)
+                    c.drawRoundRect(cardL, o + stackOffset, cardR, h - dp(8f), dp(22f), dp(22f), p)
+                }
+
                 val emitterCx = dp(32f)
-                val emitterCy = o + dp(30f)
+                val emitterCy = o + stackOffset + dp(30f)
                 val emitterR = dp(17f)
 
-                // Volumetric light beam cone radiating rightward from the emitter
                 val beamLen = dp(52f) + dp(44f) * torchFrac
                 val beamHalfH = dp(10f) + dp(11f) * torchFrac
                 edge.reset()
@@ -5168,19 +5336,17 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(edge, p)
                 p.shader = null
 
-                // Emitter halo + core
                 p.color = Color.argb((68f * contentA).toInt(), 255, 212, 59)
                 c.drawCircle(emitterCx, emitterCy, emitterR, p)
                 p.color = Color.argb(alphaInt, 255, 218, 85)
                 c.drawCircle(emitterCx, emitterCy, emitterR * 0.44f, p)
 
-                // Title & live brightness readout
                 val tx = dp(58f)
                 applyTextShadow(true)
                 p.typeface = boldTypeface
                 p.textSize = dp(14.5f)
                 p.color = Color.argb(alphaInt, 255, 255, 255)
-                drawShadowedText(c, "Flashlight", tx, o + dp(27f), p)
+                drawShadowedText(c, "Flashlight", tx, o + stackOffset + dp(27f), p)
 
                 p.typeface = baseTypeface
                 p.textSize = dp(12f)
@@ -5190,13 +5356,12 @@ class IslandView(ctx: Context) : View(ctx) {
                 } else {
                     "Beam Active  •  Slide left to turn off"
                 }
-                drawShadowedText(c, subLabel, tx, o + dp(44f), p)
+                drawShadowedText(c, subLabel, tx, o + stackOffset + dp(44f), p)
                 applyTextShadow(false)
 
-                // Top-right circular Power Off button
                 val btnR = dp(16f)
                 val btnCx = w - dp(30f)
-                val btnCy = o + dp(30f)
+                val btnCy = o + stackOffset + dp(30f)
                 p.color = Color.argb((54f * contentA).toInt(), 255, 212, 59)
                 c.drawCircle(btnCx, btnCy, btnR, p)
                 p.style = Paint.Style.STROKE
@@ -5209,10 +5374,9 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawLine(btnCx, btnCy - dp(8.5f), btnCx, btnCy - dp(1.5f), p)
                 p.style = Paint.Style.FILL
 
-                // Interactive full-width Beam Intensity Slider Track
                 val trackL = dp(16f)
                 val trackR = w - dp(16f)
-                val trackT = o + dp(64f)
+                val trackT = o + stackOffset + dp(62f)
                 val trackB = h - dp(14f)
                 val trackRad = (trackB - trackT) / 2f
 
@@ -5229,7 +5393,6 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(trackL, trackT, trackL + fillW, trackB, trackRad, trackRad, p)
                 p.shader = null
 
-                // Step notches for multi-level hardware flashlights
                 if (torchMaxLevel in 2..15) {
                     p.color = Color.argb((85f * contentA).toInt(), 18, 22, 32)
                     for (step in 1 until torchMaxLevel) {
@@ -5238,7 +5401,6 @@ class IslandView(ctx: Context) : View(ctx) {
                     }
                 }
 
-                // Slider thumb pill
                 val thumbX = (trackL + fillW - dp(8f)).coerceIn(trackL + dp(8f), trackR - dp(8f))
                 p.color = Color.argb(alphaInt, 255, 255, 255)
                 c.drawRoundRect(
@@ -5248,7 +5410,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 )
             }
             c.restore(); c.restore()
-            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
+            if (cfg.movingGradient || cfg.borderBeam || timerRunning || hasActiveTimer || localStopwatchRunning) postInvalidateOnAnimation()
             return
         }
 
@@ -5905,6 +6067,86 @@ class IslandView(ctx: Context) : View(ctx) {
             p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER
             drawShadowedText(c, "$volumePct%", bx + bW / 2f, by + dp(13.5f), p)
             p.textAlign = Paint.Align.LEFT
+        }
+
+        // ---- STACKED MEDIA + TIMER TOP SUB-CARD STRIP ---------------------------------------
+        if (isStackedMediaTimer() && kc > 0.35f) {
+            val sa = ((kc - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val sAlpha = (255f * sa).toInt().coerceIn(0, 255)
+            val stripL = dp(12f)
+            val stripR = w - dp(12f)
+            val stripT = baseO + dp(8f)
+            val stripB = baseO + dp(40f)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb((46f * sa).toInt(), 255, 255, 255)
+            c.drawRoundRect(stripL, stripT, stripR, stripB, dp(16f), dp(16f), p)
+
+            val rCx = dp(28f)
+            val rCy = (stripT + stripB) * 0.5f
+            val rRad = dp(9f)
+            val prog = when {
+                timerMode != 0 -> getTimerProgress()
+                localStopwatchRunning || localStopwatchAccumMs > 0L -> ((localStopwatchMs() % 60_000L).toFloat() / 60_000f).coerceIn(0f, 1f)
+                else -> 0.72f
+            }
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(2.2f)
+            p.color = Color.argb((55f * sa).toInt(), 255, 255, 255)
+            c.drawCircle(rCx, rCy, rRad, p)
+            p.color = Color.argb(sAlpha, 251, 146, 60)
+            c.drawArc(rCx - rRad, rCy - rRad, rCx + rRad, rCy + rRad, -90f, 360f * prog, false, p)
+            p.style = Paint.Style.FILL
+
+            val timeStr = when {
+                timerMode != 0 -> formatTimerText()
+                hasActiveTimer -> timerDisplay()
+                else -> fmt(localStopwatchMs())
+            }
+            val labelStr = when {
+                timerMode == 1 -> "TIMER"
+                timerMode == 2 -> "STOPWATCH"
+                hasActiveTimer -> timerLabel.uppercase()
+                else -> "FOCUS"
+            }
+            applyTextShadow(true)
+            p.typeface = boldTypeface
+            p.textSize = dp(13f)
+            p.color = Color.argb(sAlpha, 251, 146, 60)
+            drawShadowedText(c, timeStr, dp(44f), rCy + dp(4.5f), p)
+            val tW = p.measureText(timeStr)
+
+            p.typeface = baseTypeface
+            p.textSize = dp(10.5f)
+            p.color = Color.argb((210f * sa).toInt(), 255, 255, 255)
+            drawShadowedText(c, labelStr, dp(52f) + tW, rCy + dp(3.8f), p)
+            applyTextShadow(false)
+
+            val bR = dp(11f)
+            val pauseCx = w - dp(66f)
+            val closeCx = w - dp(32f)
+            val isRun = when {
+                timerMode != 0 -> timerRunning
+                hasActiveTimer -> true
+                else -> localStopwatchRunning
+            }
+            p.color = Color.argb((72f * sa).toInt(), 251, 146, 60)
+            c.drawCircle(pauseCx, rCy, bR, p)
+            p.color = Color.argb(sAlpha, 251, 146, 60)
+            if (isRun) {
+                c.drawRoundRect(pauseCx - dp(3.5f), rCy - dp(4f), pauseCx - dp(1f), rCy + dp(4f), dp(1f), dp(1f), p)
+                c.drawRoundRect(pauseCx + dp(1f), rCy - dp(4f), pauseCx + dp(3.5f), rCy + dp(4f), dp(1f), dp(1f), p)
+            } else {
+                tri(c, pauseCx + dp(1f), rCy, dp(4.5f), 1)
+            }
+
+            p.color = Color.argb((48f * sa).toInt(), 255, 255, 255)
+            c.drawCircle(closeCx, rCy, bR, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(1.6f)
+            p.color = Color.argb(sAlpha, 255, 255, 255)
+            c.drawLine(closeCx - dp(3.5f), rCy - dp(3.5f), closeCx + dp(3.5f), rCy + dp(3.5f), p)
+            c.drawLine(closeCx + dp(3.5f), rCy - dp(3.5f), closeCx - dp(3.5f), rCy + dp(3.5f), p)
+            p.style = Paint.Style.FILL
         }
 
         c.restore() // end main pill body

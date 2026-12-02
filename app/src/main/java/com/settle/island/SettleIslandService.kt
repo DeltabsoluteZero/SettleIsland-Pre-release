@@ -212,6 +212,56 @@ class SettleIslandService : NotificationListenerService() {
     private var torchCameraId: String? = null
     private var torchLevel: Int = 1
 
+    companion object {
+        @Volatile private var activeSfxPlayer: android.media.MediaPlayer? = null
+        @Volatile private var lastSfxPlayedAtMs: Long = 0L
+
+        fun playCustomNotifSfx(ctx: android.content.Context, forcePreview: Boolean = false) {
+            try {
+                val c = Prefs.read(ctx)
+                if (!forcePreview && !c.customNotifSfxEnabled) return
+                val f = java.io.File(ctx.filesDir, "custom_notif_sfx.audio")
+                if (!f.exists() || f.length() <= 0L) return
+
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (!forcePreview && now - lastSfxPlayedAtMs < 650L) return
+
+                if (!forcePreview) {
+                    val audioMgr = ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager
+                    if (audioMgr != null && audioMgr.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+                }
+                lastSfxPlayedAtMs = now
+
+                try { activeSfxPlayer?.stop() } catch (_: Throwable) {}
+                try { activeSfxPlayer?.release() } catch (_: Throwable) {}
+                activeSfxPlayer = null
+
+                val vol = (c.customNotifSfxVol.coerceIn(5, 100) / 100f)
+                val mp = android.media.MediaPlayer()
+                activeSfxPlayer = mp
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(if (forcePreview) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_NOTIFICATION_EVENT)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                mp.setDataSource(f.absolutePath)
+                mp.setVolume(vol, vol)
+                mp.setOnCompletionListener { player ->
+                    try { player.release() } catch (_: Throwable) {}
+                    if (activeSfxPlayer === player) activeSfxPlayer = null
+                }
+                mp.setOnErrorListener { player, _, _ ->
+                    try { player.release() } catch (_: Throwable) {}
+                    if (activeSfxPlayer === player) activeSfxPlayer = null
+                    true
+                }
+                mp.prepare()
+                mp.start()
+            } catch (_: Throwable) {}
+        }
+    }
+
     private fun resolveTorchMaxLevel(manager: CameraManager?, id: String?): Int {
         if (manager == null || id == null || Build.VERSION.SDK_INT < 33) return 1
         return try {
@@ -604,6 +654,7 @@ class SettleIslandService : NotificationListenerService() {
                 customTag = matchedRule?.customTag ?: "",
                 overrideColorKey = matchedRule?.colorKey
             )
+            playCustomNotifSfx(this@SettleIslandService, forcePreview = false)
             refresh()
         }
     }

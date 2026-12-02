@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val REQ_PICK_FONT = 4102
+        private const val REQ_PICK_SFX = 4103
     }
 
     private var activeTab = 0
@@ -298,6 +299,30 @@ class MainActivity : AppCompatActivity() {
                 toast("Loaded font: $name")
             } catch (t: Throwable) {
                 toast("Font import failed: ${t.message}")
+            }
+        } else if (requestCode == REQ_PICK_SFX && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val outFile = File(filesDir, "custom_notif_sfx.audio")
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    outFile.outputStream().use { out -> inp.copyTo(out) }
+                }
+                var displayName = ""
+                try {
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+                        if (cur.moveToFirst()) displayName = cur.getString(0).orEmpty()
+                    }
+                } catch (_: Throwable) {}
+                if (displayName.isBlank()) {
+                    displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Custom SFX"
+                }
+                put("customNotifSfxEnabled", true)
+                put("customNotifSfxName", displayName)
+                renderActiveTab()
+                SettleIslandService.playCustomNotifSfx(this, forcePreview = true)
+                toast("Loaded SFX: $displayName")
+            } catch (t: Throwable) {
+                toast("Audio import failed: ${t.message}")
             }
         }
     }
@@ -1156,6 +1181,61 @@ class MainActivity : AppCompatActivity() {
         addM3Switch(behaviorCard, "Notification Popups", "Expand island briefly when new alerts arrive", c.notifEnabled) { put("notifEnabled", it) }
         addM3Switch(behaviorCard, "Compact Peek Mode", "Show compact preview ticker instead of full banner", c.peek) { put("peek", it) }
         addM3Slider(behaviorCard, "Popup Duration", c.notifDuration, 2, 15, "s") { put("notifDuration", it) }
+        addM3Switch(
+            behaviorCard,
+            "Custom Notification SFX",
+            if (c.customNotifSfxName.isNotBlank()) "Picked sound: ${c.customNotifSfxName}" else "Pick your own audio file to play on incoming notifications",
+            c.customNotifSfxEnabled
+        ) { put("customNotifSfxEnabled", it) }
+        addM3Slider(behaviorCard, "Custom SFX Volume", c.customNotifSfxVol, 10, 100, "%") { put("customNotifSfxVol", it) }
+
+        val sfxRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        val pickSfxBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = if (c.customNotifSfxName.isNotBlank()) "Change SFX" else "Pick Audio SFX"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply { marginEnd = dp(4) }
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                }
+                startActivityForResult(pick, REQ_PICK_SFX)
+            }
+        }
+        val testSfxBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Preview"
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(4)
+                if (c.customNotifSfxName.isNotBlank()) marginEnd = dp(4)
+            }
+            setOnClickListener {
+                val f = File(filesDir, "custom_notif_sfx.audio")
+                if (!f.exists() || f.length() <= 0L) {
+                    toast("Pick an audio file first")
+                } else {
+                    SettleIslandService.playCustomNotifSfx(this@MainActivity, forcePreview = true)
+                }
+            }
+        }
+        sfxRow.addView(pickSfxBtn)
+        sfxRow.addView(testSfxBtn)
+        if (c.customNotifSfxName.isNotBlank()) {
+            val clearSfxBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = "Clear"
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f).apply { marginStart = dp(4) }
+                setOnClickListener {
+                    try { File(filesDir, "custom_notif_sfx.audio").delete() } catch (_: Throwable) {}
+                    put("customNotifSfxEnabled", false)
+                    put("customNotifSfxName", "")
+                    renderActiveTab()
+                    toast("Cleared custom notification SFX")
+                }
+            }
+            sfxRow.addView(clearSfxBtn)
+        }
+        behaviorCard.addView(sfxRow)
         addM3Slider(behaviorCard, "Auto-Collapse Expanded Delay", c.collapse, 0, 30, "s") { put("collapse", it) }
         addM3Slider(behaviorCard, "Auto-Hide Idle Pill After", c.hideAfter, 0, 60, "s") { put("hideAfter", it) }
         addM3Switch(behaviorCard, "Tap Outside to Collapse", "Close expanded island when tapping outside", c.outsideCollapse) { put("outsideCollapse", it) }

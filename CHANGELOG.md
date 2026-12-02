@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.0 — The Promising (Phase 2)
+
+### Stacked Multi-Activity Cards & Custom Notification SFX
+- Added vertical multi-card stacking when expanding with both an active Timer/Stopwatch and Flashlight, with independent Pause, Reset, Power, and beam brightness controls.
+- Added a live Timer header sub-card when expanding Media playback alongside an active Timer or Stopwatch.
+- Added Custom Notification SFX picker (`ACTION_OPEN_DOCUMENT` audio/*), persistent local audio storage, volume slider, preview button, and ringer-aware notification sound playback.
+
 ## v3.0 — The Promising (Phase 1)
 
 ### Interactive Flashlight Beam Card
