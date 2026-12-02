@@ -769,7 +769,7 @@ class IslandView(ctx: Context) : View(ctx) {
             return
         }
         val mode = cfg.notifParticles
-        if (mode == "off") return
+        if (mode == "off" || mode == "none") return
         val cx = max(wE(), dp(260f)) / 2f
         val cy = dp(52f)
 
@@ -1449,7 +1449,10 @@ class IslandView(ctx: Context) : View(ctx) {
     override fun onMeasure(w: Int, h: Int) {
         val activeBig = expanded || k > 0.005f || particles.isNotEmpty()
         if (activeBig) {
-            setMeasuredDimension((wE() + dp(32f)).roundToInt(), (hE() + dp(40f)).roundToInt())
+            val tightBlur = particles.isEmpty() && (cfg.bg == "glass" || cfg.bg == "frosted") && cfg.glassBlurRadius > 0
+            val padX = if (tightBlur) dp(18f) else dp(32f)
+            val padY = if (tightBlur) dp(14f) else dp(40f)
+            setMeasuredDimension((wE() + padX).roundToInt(), (hE() + padY).roundToInt())
         } else {
             val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
             setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt())
@@ -3683,8 +3686,9 @@ class IslandView(ctx: Context) : View(ctx) {
         bass += (rawBass - bass) * (if (rawBass > bass) 0.65f else 0.22f)
 
         val sc = (1f - .035f * press) * (1f + bass * .014f)
-        val scX = sc * (1f + jellyX - jellyY * 0.35f)
-        val scY = sc * (1f + jellyY - jellyX * 0.35f)
+        val liquidStretch = ((velKW - velKH) * 0.011f).coerceIn(-0.05f, 0.05f)
+        val scX = sc * (1f + jellyX - jellyY * 0.35f + liquidStretch)
+        val scY = sc * (1f + jellyY - jellyX * 0.35f - liquidStretch * 0.65f)
         c.save()
         if (touchHeld || wobblyActive) {
             val pressSquashX = if (touchHeld) 0.028f else 0f
@@ -3716,68 +3720,21 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
             }
             "glass", "frosted" -> {
-                val opFrac = (cfg.glassOpacity.coerceIn(5, 95) / 100f)
-                val shimmerFrac = (cfg.glassBlurRadius.coerceIn(0, 60) / 50f).coerceIn(0f, 1.2f)
-
-                // 1. Sculpted smoked-crystal translucent base (deep optical depth, zero muddy blur)
-                val topAlpha = ((105f + opFrac * 95f) * dim).toInt().coerceIn(88, 224)
-                val midAlpha = ((128f + opFrac * 96f) * dim).toInt().coerceIn(108, 238)
-                val botAlpha = ((116f + opFrac * 94f) * dim).toInt().coerceIn(96, 230)
-
+                // Liquid Glass: frosted body, caustic colour blobs, chromatic rim, rotating specular, morph shine
+                val glint = ((abs(velKW) + abs(velKH)) * 0.20f).coerceIn(0f, 1f)
+                LiquidGlass.drawBody(c, p, clip, w, h, d, acc, acc2, t, dim, cfg.glassOpacity, glint, press)
+            }
+            "art", "gradient" -> {
+                val ga = if (cfg.bg == "art") artAccent else acc
+                val gb = if (cfg.bg == "art") artAccent2 else acc2
                 p.shader = LinearGradient(
-                    0f, 0f, 0f, h,
-                    intArrayOf(
-                        Color.argb(topAlpha, 28, 36, 56),
-                        Color.argb(midAlpha, 11, 15, 26),
-                        Color.argb(botAlpha, 18, 25, 42)
-                    ),
-                    floatArrayOf(0f, 0.50f, 1f),
+                    0f, 0f, w, h,
+                    Color.rgb((Color.red(ga) * .34f * dim).toInt(), (Color.green(ga) * .34f * dim).toInt(), (Color.blue(ga) * .34f * dim).toInt()),
+                    Color.rgb((Color.red(gb) * .16f * dim).toInt(), (Color.green(gb) * .16f * dim).toInt(), (Color.blue(gb) * .16f * dim).toInt()),
                     Shader.TileMode.CLAMP
                 )
                 c.drawPath(clip, p)
                 p.shader = null
-
-                // 2. Reactive ambient album-art prism glow inside the crystal
-                if (playing || demo || art != null) {
-                    val glowA = ((48f + shimmerFrac * 34f) * dim).toInt().coerceIn(32, 96)
-                    p.shader = android.graphics.RadialGradient(
-                        dp(28f), h * 0.48f, max(w * 0.68f, dp(48f)),
-                        intArrayOf(
-                            Color.argb(glowA, Color.red(acc), Color.green(acc), Color.blue(acc)),
-                            Color.argb((glowA * 0.50f).toInt(), Color.red(acc2), Color.green(acc2), Color.blue(acc2)),
-                            Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0f, 0.52f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    c.drawPath(clip, p)
-                    p.shader = null
-                }
-
-                // 3. Slow animated diagonal caustic light sweep across the crystal surface
-                if (shimmerFrac > 0.05f) {
-                    val phase = ((SystemClock.elapsedRealtime() % 6400L) / 6400f)
-                    val sweepX = lerp(-w * 0.35f, w * 1.35f, phase)
-                    val causticA = ((32f + shimmerFrac * 34f) * dim).toInt().coerceIn(18, 78)
-                    p.shader = LinearGradient(
-                        sweepX - w * 0.28f, 0f,
-                        sweepX + w * 0.28f, h,
-                        intArrayOf(
-                            Color.TRANSPARENT,
-                            Color.argb((causticA * 0.55f).toInt(), 165, 225, 255),
-                            Color.argb(causticA, 255, 255, 255),
-                            Color.argb((causticA * 0.50f).toInt(), 215, 195, 255),
-                            Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0f, 0.32f, 0.50f, 0.68f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    c.drawPath(clip, p)
-                    p.shader = null
-                }
-
-                // 4. Prismatic chromatic dispersion rim, glossy top meniscus & dual Fresnel edge
-                drawLiquidGlassLayer(c, w, h, rad, acc)
             }
             "neon" -> {
                 p.color = Color.rgb(6, 6, 10)
@@ -4135,7 +4092,6 @@ class IslandView(ctx: Context) : View(ctx) {
             val ay = lerp((hc - s) / 2f, o + dp(18f), kc)
             c.save()
             edge.reset(); edge.addCircle(ax + s / 2f, ay + s / 2f, s / 2f, Path.Direction.CW); c.clipPath(edge)
-        if (cfg.bg == "glass" || cfg.bg == "frosted") drawLiquidGlassLayer(c, w, h, rad, acc)
             artLayer(c, callIcon, ax, ay, s, acc, 255)
             c.restore()
 
@@ -4733,6 +4689,8 @@ class IslandView(ctx: Context) : View(ctx) {
             val al = (cg * 255).toInt()
             val cy = o + dp(150f) + (1f - cg) * dp(12f); val cx = w / 2; val q = dp(8f)
 
+            val glassUi = (cfg.bg == "glass" || cfg.bg == "frosted")
+            if (glassUi) LiquidGlass.drawCapsule(c, p, cx - dp(104f), cy - dp(27f), cx + dp(104f), cy + dp(27f), d, acc, t, al)
             p.style = Paint.Style.FILL
             p.color = Color.argb((al * 0.12f).toInt(), 255, 255, 255)
             c.drawCircle(cx - dp(72f), cy, dp(18f), p)
@@ -4743,8 +4701,8 @@ class IslandView(ctx: Context) : View(ctx) {
             tri(c, cx + dp(72f) - dp(4f), cy, dp(7f), 1); c.drawRect(cx + dp(72f) + dp(5f), cy - dp(8f), cx + dp(72f) + dp(8f), cy + dp(8f), p)
 
             c.save(); val bs = (.82f + .18f * pop) * (1f - .06f * press); c.scale(bs, bs, cx, cy)
-            c.drawCircle(cx, cy, dp(23f), p)
-            p.color = Color.argb(al, 0, 0, 0)
+            if (glassUi) LiquidGlass.drawLens(c, p, cx, cy, dp(23f), d, acc, t, al) else c.drawCircle(cx, cy, dp(23f), p)
+            p.color = if (glassUi) Color.argb(al, 255, 255, 255) else Color.argb(al, 0, 0, 0)
             if (playing) {
                 c.drawRoundRect(cx - q * .8f, cy - q, cx - q * .2f, cy + q, 2f, 2f, p)
                 c.drawRoundRect(cx + q * .2f, cy - q, cx + q * .8f, cy + q, 2f, 2f, p)

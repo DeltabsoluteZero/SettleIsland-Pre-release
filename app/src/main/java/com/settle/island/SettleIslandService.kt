@@ -191,6 +191,7 @@ class SettleIslandService : NotificationListenerService() {
     private var vizSessionId = -1
     private var lastVizAttemptMs = 0L
     private var pausedHide = false
+    private var lastLpSig = Int.MIN_VALUE
     private var lastNotifIntent: PendingIntent? = null
     private var lastNotifActions: List<NotifActionItem> = emptyList()
     private var activeTimerKey: String? = null
@@ -503,7 +504,12 @@ class SettleIslandService : NotificationListenerService() {
         // Live lyric line extraction if current media player posts ongoing lyric text
         if (sbn.packageName == ctl?.packageName && (n.flags and Notification.FLAG_ONGOING_EVENT) != 0) {
             val lyric = text.ifEmpty { title }
-            if (lyric.isNotEmpty() && lyric != ctl?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)) {
+            val md = ctl?.metadata
+            val known = listOf(
+                MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM,
+                MediaMetadata.METADATA_KEY_ALBUM_ARTIST, MediaMetadata.METADATA_KEY_DISPLAY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE
+            ).mapNotNull { md?.getString(it) } + appName
+            if (lyric.isNotEmpty() && known.none { it.equals(lyric, ignoreCase = true) }) {
                 h.post { island?.setLyricLine(lyric) }
             }
             return
@@ -562,6 +568,11 @@ class SettleIslandService : NotificationListenerService() {
         d.setBounds(0, 0, w, h)
         d.draw(c)
         return bmp
+    }
+
+    private fun supportsAction(c: MediaController?, action: Long): Boolean {
+        val acts = c?.playbackState?.actions ?: return false
+        return acts == 0L || (acts and action) != 0L
     }
 
     private fun sendExplicitKey(c: MediaController?, code: Int) {
@@ -692,8 +703,9 @@ class SettleIslandService : NotificationListenerService() {
 
     private fun start() {
         instance = this
-        try { requestRebind(ComponentName(this, SettleIslandService::class.java)) } catch (_: Throwable) {}
-        if (island != null || !Settings.canDrawOverlays(this)) return
+        if (island != null) return
+        if (!Prefs.sp(this).getBoolean("enabled", true)) return
+        if (!Settings.canDrawOverlays(this)) return
         wm = getSystemService(WindowManager::class.java)
         msm = getSystemService(MediaSessionManager::class.java)
         am = getSystemService(AudioManager::class.java)
@@ -765,12 +777,12 @@ class SettleIslandService : NotificationListenerService() {
                     val isPlaying = c?.playbackState?.state == PlaybackState.STATE_PLAYING ||
                         c?.playbackState?.state == PlaybackState.STATE_BUFFERING
                     when (a) {
-                        "prev" -> if (t != null) {
+                        "prev" -> if (t != null && supportsAction(c, PlaybackState.ACTION_SKIP_TO_PREVIOUS)) {
                             try { t.skipToPrevious() } catch (_: Exception) { sendExplicitKey(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
                         } else {
                             sendExplicitKey(null, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                         }
-                        "next" -> if (t != null) {
+                        "next" -> if (t != null && supportsAction(c, PlaybackState.ACTION_SKIP_TO_NEXT)) {
                             try { t.skipToNext() } catch (_: Exception) { sendExplicitKey(c, KeyEvent.KEYCODE_MEDIA_NEXT) }
                         } else {
                             sendExplicitKey(null, KeyEvent.KEYCODE_MEDIA_NEXT)
@@ -831,7 +843,7 @@ class SettleIslandService : NotificationListenerService() {
         try { cm?.registerTorchCallback(torchCb, h) } catch (_: Exception) {}
         try { cm?.registerAvailabilityCallback(camAvailCb, h) } catch (_: Exception) {}
         try {
-            registerReceiver(sysReceiver, IntentFilter().apply {
+            val sysFilter = IntentFilter().apply {
                 addAction(Intent.ACTION_BATTERY_CHANGED)
                 addAction(Intent.ACTION_POWER_CONNECTED)
                 addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -840,7 +852,15 @@ class SettleIslandService : NotificationListenerService() {
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
                 addAction("android.media.VOLUME_CHANGED_ACTION")
-            })
+            }
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(sysReceiver, sysFilter, Context.RECEIVER_EXPORTED) else registerReceiver(sysReceiver, sysFilter)
+        } catch (_: Exception) {}
+        try {
+            val evFilter = IntentFilter().apply {
+                addAction(Intent.ACTION_BATTERY_CHANGED)
+                addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+            }
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(sysEventsReceiver, evFilter, Context.RECEIVER_EXPORTED) else registerReceiver(sysEventsReceiver, evFilter)
         } catch (_: Exception) {}
         pick(msm.getActiveSessions(cn))
         pushTelemetry()
@@ -899,25 +919,16 @@ class SettleIslandService : NotificationListenerService() {
     fun enableOverlay() {
         try {
             instance = this
-            if (island == null) {
-                start()
-            }
+            h.removeCallbacks(loop)
+            loop.run()
             isOverlayActive = (island != null)
-            refresh()
         } catch (_: Throwable) {}
     }
 
     fun disableOverlay() {
-        try {
-            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as? android.view.WindowManager
-            island?.let { v ->
-                try { wm?.removeViewImmediate(v) } catch (_: Throwable) {
-                    try { wm?.removeView(v) } catch (_: Throwable) {}
-                }
-            }
-            island = null
-            isOverlayActive = false
-        } catch (_: Throwable) {}
+        try { h.removeCallbacks(loop) } catch (_: Throwable) {}
+        cleanup()
+        isOverlayActive = false
     }
 
     fun forwardLyricLine(line: String) {
@@ -1092,7 +1103,7 @@ class SettleIslandService : NotificationListenerService() {
     fun refresh() {
         IslandView.forceReloadConfig(this)
         updateForegroundGameState()
-        val latestCfg = Prefs.read(this)
+        val latestCfg = if (::cfg.isInitialized) cfg else Prefs.read(this)
         island?.let { v ->
             isOverlayActive = true
             LiveActivityHub.refreshMediaSessions(this)
@@ -1122,7 +1133,8 @@ class SettleIslandService : NotificationListenerService() {
                         if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius =(cfg.glassBlurRadius.coerceIn(1, 60) * resources.displayMetrics.density * 1.25f).toInt().coerceIn(28, 150)
                         rvNow.background = null
                     }
-                    wm.updateViewLayout(rvNow, lp)
+                    val lpSig = lp.flags * 31 + blurPx
+                    if (lpSig != lastLpSig) { lastLpSig = lpSig; wm.updateViewLayout(rvNow, lp) }
                 }
             } catch (_: Throwable) {}
         }
@@ -1317,6 +1329,7 @@ class SettleIslandService : NotificationListenerService() {
             try { cm?.unregisterTorchCallback(torchCb) } catch (_: Exception) {}
             try { cm?.unregisterAvailabilityCallback(camAvailCb) } catch (_: Exception) {}
             try { unregisterReceiver(sysReceiver) } catch (_: Exception) {}
+            try { unregisterReceiver(sysEventsReceiver) } catch (_: Exception) {}
             try { wm.removeView(rootView)
             isOverlayActive = false } catch (_: Exception) {}
             rootView = null

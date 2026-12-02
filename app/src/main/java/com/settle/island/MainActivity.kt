@@ -166,21 +166,13 @@ class MainActivity : AppCompatActivity() {
                 }
                 val svc = SettleIslandService.instance
                 val running = SettleIslandService.isOverlayActive || (SettleIslandService.instance?.isViewAttached() == true)
-                val intent = Intent(this@MainActivity, SettleIslandService::class.java)
                 if (running) {
+                    Prefs.sp(this@MainActivity).edit().putBoolean("enabled", false).apply()
                     svc?.disableOverlay()
-                    stopService(intent)
                     toast("SettleIsland stopped")
                 } else {
-                    if (svc != null) {
-                        svc.enableOverlay()
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        startForegroundService(intent)
-                    } else {
-                        startService(intent)
-                    }
-                    toast("SettleIsland started")
+                    Prefs.sp(this@MainActivity).edit().putBoolean("enabled", true).apply()
+                    startIslandService(true)
                 }
                 refreshHeaderState()
                 root.postDelayed({ refreshHeaderState() }, 200L)
@@ -535,10 +527,11 @@ class MainActivity : AppCompatActivity() {
         addSectionHeader(glassCard, "Island Shape")
         addM3ChipGroup(
             glassCard,
-            listOf("Pill" to "PILL", "Split" to "SPLIT", "Notch" to "NOTCH"),
-            c.shape.name
+            Prefs.Shape.values().map { it.label to it.key },
+            c.shape.key
         ) { sh ->
             put("shape", sh)
+            put("gap", Prefs.Shape.of(sh).gap)
             renderActiveTab()
         }
 
@@ -583,7 +576,7 @@ class MainActivity : AppCompatActivity() {
             put("bg", "glass")
         }
         addM3Slider(glassCard, "Outer Rim Glow", (c.glow * 100f).toInt(), 0, 100, "%") { v ->
-            put("glow", v / 100f)
+            put("glow", v.toFloat())
         }
 
         val geomCard = addM3Card("Position & Scale", "Align with your camera cutout and adjust pill size")
@@ -601,8 +594,8 @@ class MainActivity : AppCompatActivity() {
         addM3Switch(geomCard, "Force Expanded Preview", "Keep island expanded while tuning layout", c.preview) { put("preview", it) }
         addM3Slider(geomCard, "Horizontal Offset (X)", c.x.toInt(), -220, 220, "px") { put("x", it.toFloat()) }
         addM3Slider(geomCard, "Vertical Offset (Y)", c.y.toInt(), 0, 180, "px") { put("y", it.toFloat()) }
-        addM3Slider(geomCard, "Island Scale", (c.scale * 100f).toInt(), 70, 150, "%") { put("scale", it / 100f) }
-        addM3Slider(geomCard, "Split Pill Gap", c.gap.toInt(), 0, 48, "dp") { put("gap", it.toFloat()) }
+        addM3Slider(geomCard, "Island Scale", (c.scale * 100f).toInt(), 70, 150, "%") { put("size", it.toFloat()) }
+        addM3Slider(geomCard, "Camera Gap", c.gap.toInt(), 0, 140, "dp") { put("gap", it.toFloat()) }
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -622,15 +615,7 @@ class MainActivity : AppCompatActivity() {
         addSectionHeader(partCard, "Particle Color")
         addM3ChipGroup(
             partCard,
-            listOf(
-                "Accent" to "accent",
-                "Album Sync" to "art",
-                "Gold" to "gold",
-                "Cyan" to "cyan",
-                "Rose" to "rose",
-                "Emerald" to "emerald",
-                "Rainbow" to "rainbow"
-            ),
+            Prefs.SPARK_COLORS.map { it.second to it.first },
             c.sparkColor
         ) { col ->
             put("sparkColor", col)
@@ -640,7 +625,7 @@ class MainActivity : AppCompatActivity() {
         addSectionHeader(partCard, "Trigger Conditions")
         addM3ChipGroup(
             partCard,
-            listOf("All Alerts" to "all", "VIP Only" to "vip", "Music Only" to "music"),
+            Prefs.PARTICLE_TRIGGERS.map { it.second to it.first },
             c.particleTriggers
         ) { trig ->
             put("particleTriggers", trig)
@@ -657,7 +642,7 @@ class MainActivity : AppCompatActivity() {
             renderActiveTab()
         }
         addM3Slider(vizCard, "Visualizer Gain", (c.vizGain * 100f).toInt(), 50, 250, "%") { v ->
-            put("vizGain", v / 100f)
+            put("vizGain", v.toFloat())
         }
         addM3Switch(vizCard, "Compact Visualizer", "Show mini equalizer inside compact pill", c.showVizCompact) { put("showVizCompact", it) }
         addM3Switch(vizCard, "Squiggly Waveform Seekbar", "Interactive audio wave progress bar in player", c.waveProgress) { put("waveProgress", it) }
@@ -1209,11 +1194,8 @@ class MainActivity : AppCompatActivity() {
             text = "Export JSON"
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
             setOnClickListener {
-                val all = getSharedPreferences("island", Context.MODE_PRIVATE).all
-                val obj = JSONObject()
-                for ((k, v) in all) if (v != null && v !is Set<*>) obj.put(k, v)
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Config", obj.toString(2)))
+                cm?.setPrimaryClip(ClipData.newPlainText("SettleIsland Config", Prefs.exportJson(this@MainActivity)))
                 toast("Copied JSON backup to clipboard")
             }
         }
@@ -1223,25 +1205,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(this@MainActivity)?.toString().orEmpty()
-                try {
-                    val obj = JSONObject(raw)
-                    val ed = getSharedPreferences("island", Context.MODE_PRIVATE).edit()
-                    val keys = obj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        when (val v = obj.get(k)) {
-                            is Boolean -> ed.putBoolean(k, v)
-                            is Int -> ed.putInt(k, v)
-                            is Long -> ed.putLong(k, v)
-                            is Double -> ed.putFloat(k, v.toFloat())
-                            is String -> ed.putString(k, v)
-                        }
-                    }
-                    ed.apply()
+                if (Prefs.importJson(this@MainActivity, raw)) {
                     syncOverlay()
                     renderActiveTab()
                     toast("Restored config from clipboard")
-                } catch (_: Throwable) {
+                } else {
                     toast("No valid JSON found in clipboard")
                 }
             }
@@ -1354,13 +1322,30 @@ class MainActivity : AppCompatActivity() {
     private fun syncOverlay() {
         try {
             val svc = SettleIslandService.instance
-            if (svc != null) {
-                svc.refresh()
-            } else if (Settings.canDrawOverlays(this)) {
-                val intent = Intent(this, SettleIslandService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-            }
+            if (svc != null) svc.refresh() else if (Settings.canDrawOverlays(this)) startIslandService(false)
         } catch (_: Throwable) {}
+    }
+
+    /** SettleIslandService is a NotificationListenerService: Android starts it, we can only ask for a (re)bind. */
+    private fun startIslandService(verbose: Boolean) {
+        val svc = SettleIslandService.instance
+        if (svc != null) {
+            svc.enableOverlay()
+            if (verbose) toast("SettleIsland started")
+            return
+        }
+        try {
+            android.service.notification.NotificationListenerService.requestRebind(
+                android.content.ComponentName(this, SettleIslandService::class.java)
+            )
+        } catch (_: Throwable) {}
+        val granted = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty().contains(packageName)
+        if (!granted) {
+            if (verbose) {
+                toast("Allow Notification access for SettleIsland first")
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            }
+        } else if (verbose) toast("Starting SettleIsland...")
     }
 
     private fun showBlockedAppsDialog() {
@@ -1673,14 +1658,17 @@ class MainActivity : AppCompatActivity() {
             val cutout = window.decorView.rootWindowInsets?.displayCutout
             val rect = cutout?.boundingRects?.firstOrNull()
             if (rect != null && rect.width() > 0) {
-                val offsetX = (rect.centerX() - (screenW / 2)).toFloat()
-                val offsetY = (rect.top - dp(2)).coerceAtLeast(0).toFloat()
-                val splitGap = ((rect.width() / density) + 8f).coerceIn(0f, 48f)
+                val wDp = rect.width() / density
+                val k = if (wDp < 44f) "punch" else if (wDp < 110f) "drop" else "notch"
+                val sh = Prefs.Shape.of(k)
+                val offsetX = (rect.centerX() - (screenW / 2)) / density
+                val offsetY = (rect.exactCenterY() / density - sh.ch / 2f).coerceAtLeast(0f)
+                put("shape", k)
+                put("gap", (wDp + 8f).coerceIn(10f, 140f))
                 put("x", offsetX)
                 put("y", offsetY)
-                put("gap", splitGap)
                 renderActiveTab()
-                toast("Snapped to camera cutout (X=${offsetX.toInt()}, Y=${offsetY.toInt()})")
+                toast("Snapped to your ${sh.label.lowercase()} (X=${offsetX.toInt()}dp, Y=${offsetY.toInt()}dp)")
                 return
             }
         }
