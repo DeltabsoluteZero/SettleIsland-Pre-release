@@ -71,7 +71,7 @@ class SettleIslandService : NotificationListenerService() {
         }
 
         fun togglePlayPause(ctx: android.content.Context, hintWasPlaying: Boolean? = null) {
-            var handled = false
+            var wantPlay = (hintWasPlaying != true)
             try {
                 val msm = ctx.getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
                 val cn = ComponentName(ctx, SettleIslandService::class.java)
@@ -93,24 +93,33 @@ class SettleIslandService : NotificationListenerService() {
                         st == android.media.session.PlaybackState.STATE_PLAYING ||
                         st == android.media.session.PlaybackState.STATE_BUFFERING ||
                         (st == null && hintWasPlaying == true)
+                    wantPlay = !isPlayingNow
                     if (isPlayingNow) {
                         targetCtrl.transportControls.pause()
                     } else {
                         targetCtrl.transportControls.play()
                     }
-                    handled = true
                 }
             } catch (_: Throwable) {}
 
-            // Always pair with explicit media key fallback if MediaSession is unbound or playbackState was null
-            if (!handled) {
-                if (hintWasPlaying == true) {
-                    sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE)
-                } else if (hintWasPlaying == false) {
-                    sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
-                }
-                sendMediaKey(ctx, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-            }
+            val appCtx = ctx.applicationContext
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try {
+                    val msm = appCtx.getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+                    val cn = ComponentName(appCtx, SettleIslandService::class.java)
+                    val nowPlaying = msm?.getActiveSessions(cn).orEmpty().any {
+                        it.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING ||
+                            it.playbackState?.state == android.media.session.PlaybackState.STATE_BUFFERING
+                    }
+                    if (wantPlay != nowPlaying) {
+                        sendMediaKey(
+                            appCtx,
+                            if (wantPlay) android.view.KeyEvent.KEYCODE_MEDIA_PLAY else android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+                        )
+                    }
+                    instance?.refresh()
+                } catch (_: Throwable) {}
+            }, 180L)
             instance?.refresh()
         }
 
@@ -1138,9 +1147,9 @@ class SettleIslandService : NotificationListenerService() {
                         (latestCfg.glassBlurRadius * resources.displayMetrics.density * 1.45f).toInt().coerceIn(4, 180)
                     } else 0
                     if (blurPx > 0) {
-                        lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
+                        lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
                         lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = blurPx
                         rvNow.background = null
                     } else {
                         lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()

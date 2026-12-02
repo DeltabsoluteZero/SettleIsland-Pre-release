@@ -1547,7 +1547,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        val activeBig = expanded || k > 0.005f || particles.isNotEmpty()
+        val activeBig = expanded || k > 0.003f || kW > 0.003f || kH > 0.003f || particles.isNotEmpty()
         if (activeBig) {
             val tightBlur = particles.isEmpty() && (cfg.bg == "glass" || cfg.bg == "frosted") && cfg.glassBlurRadius > 0
             val padX = if (tightBlur) dp(18f) else dp(32f)
@@ -1727,10 +1727,10 @@ class IslandView(ctx: Context) : View(ctx) {
 
         fun collapseNow() {
             quickDockOpen = false; lyricsDrawerOpen = false; expanded = false
-            springVelK = -1.55f
-            velKW = -1.25f
-            velKH = -1.95f
-            collapseCooldownUntil = now + 140L
+            springVelK = -0.35f
+            velKW = -0.25f
+            velKH = -0.45f
+            collapseCooldownUntil = now + 160L
             if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
             postInvalidateOnAnimation()
             SettleIslandService.instance?.refresh()
@@ -1923,7 +1923,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off()
         val localX = ev.x - bLeft
         val seekTop = o + dp(76f)
-        val ctrlTop = o + dp(133f)
+        val ctrlTop = o + dp(122f)
         val dockStripTop = bh - dp(54f)
         val hasMediaTrack = playing || demo || title.isNotEmpty() || artist.isNotEmpty() || duration > 0L || playerPkg.isNotEmpty()
 
@@ -1932,7 +1932,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 touchHeld = true
                 swipeDownX = ev.x
                 swipeDownY = ev.y
-                val volTop = o + dp(111f)
+                val volTop = o + dp(122f)
                 val volBot = o + dp(132f)
                 if (hasMediaTrack && !quickDockOpen && ev.y in volTop..volBot && localX in dp(18f)..(bw - dp(18f))) {
                     scrubbingVolume = true
@@ -2071,6 +2071,22 @@ class IslandView(ctx: Context) : View(ctx) {
                     SettleIslandService.instance?.toggleCallMute()
                     invalidate()
                     return true
+                }
+
+                if (hasMediaTrack) {
+                    val centerX = bw * 0.5f
+                    when {
+                        localX < centerX - dp(36f) -> SettleIslandService.skipPrev(context)
+                        localX <= centerX + dp(36f) -> {
+                            val wasPlaying = playing
+                            playing = !wasPlaying
+                            optimisticUntil = now + 1100L
+                            pop = 0f
+                            SettleIslandService.togglePlayPause(context, wasPlaying)
+                        }
+                        else -> SettleIslandService.skipNext(context)
+                    }
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                 }
 
                 if (hasMediaTrack) {
@@ -4471,30 +4487,36 @@ class IslandView(ctx: Context) : View(ctx) {
             abs(velKH) > 0.0005f
 
         if (activeAnim) {
-            // Width blooms first on open; height tucks in first on close
-            val stiffW = if (expanded) 285f else 275f
-            val dampW  = if (expanded) 17.6f else 21.8f
-            val stiffH = if (expanded) 235f else 315f
-            val dampH  = if (expanded) 16.2f else 23.5f
-            val stiffK = if (expanded) 260f else 295f
-            val dampK  = if (expanded) 17.2f else 22.8f
+            val stiffW = if (expanded) 340f else 380f
+            val dampW  = if (expanded) 29.0f else 41.0f
+            val stiffH = if (expanded) 285f else 410f
+            val dampH  = if (expanded) 26.5f else 43.0f
+            val stiffK = if (expanded) 310f else 390f
+            val dampK  = if (expanded) 27.5f else 42.0f
 
             for (step in 0 until subSteps) {
                 val aW = (targetK - kW) * stiffW - velKW * dampW
                 velKW += aW * subDt
-                kW = (kW + velKW * subDt).coerceIn(0f, 1.09f)
+                kW = (kW + velKW * subDt).coerceIn(0f, 1.04f)
 
                 val aH = (targetK - kH) * stiffH - velKH * dampH
                 velKH += aH * subDt
-                kH = (kH + velKH * subDt).coerceIn(0f, 1.09f)
+                kH = (kH + velKH * subDt).coerceIn(0f, 1.04f)
 
                 val aK = (targetK - k) * stiffK - springVelK * dampK
                 springVelK += aK * subDt
-                k = (k + springVelK * subDt).coerceIn(0f, 1.09f)
+                k = (k + springVelK * subDt).coerceIn(0f, 1.04f)
+
+                if (!expanded) {
+                    if (kW <= 0.002f) { kW = 0f; velKW = 0f }
+                    if (kH <= 0.002f) { kH = 0f; velKH = 0f }
+                    if (k  <= 0.002f) { k  = 0f; springVelK = 0f }
+                }
             }
 
-            if (abs(targetK - kW) < 0.0015f && abs(velKW) < 0.004f &&
-                abs(targetK - kH) < 0.0015f && abs(velKH) < 0.004f) {
+            if (abs(targetK - kW) < 0.002f && abs(velKW) < 0.006f &&
+                abs(targetK - kH) < 0.002f && abs(velKH) < 0.006f &&
+                abs(targetK - k)  < 0.002f && abs(springVelK) < 0.006f) {
                 k = targetK
                 kW = targetK
                 kH = targetK
@@ -4503,7 +4525,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 velKH = 0f
             }
 
-            val nowBig = expanded || kW > 0.004f || kH > 0.004f || particles.isNotEmpty()
+            val nowBig = expanded || k > 0.003f || kW > 0.003f || kH > 0.003f || particles.isNotEmpty()
             if (nowBig != wasExpandedLayout) {
                 wasExpandedLayout = nowBig
                 requestLayout()
@@ -4721,7 +4743,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
         }
         if (cfg.bg != "glass" && cfg.bg != "frosted") {
-            drawReactiveIslandGlow(c, w, h, rad, acc, acc2, kc)
+            if (cfg.bg != "glass" && cfg.bg != "frosted") drawReactiveIslandGlow(c, w, h, rad, acc, acc2, kc)
         }
 
         drawMetaballTwinBridge(c, w, h, kc, acc, dim)
@@ -5640,25 +5662,25 @@ class IslandView(ctx: Context) : View(ctx) {
             val al = (cg * 255).toInt()
             val cy = o + dp(150f) + (1f - cg) * dp(12f); val cx = w / 2; val q = dp(8f)
 
-            val glassUi = (cfg.bg == "glass" || cfg.bg == "frosted")
-            if (glassUi) LiquidGlass.drawCapsule(c, p, cx - dp(104f), cy - dp(27f), cx + dp(104f), cy + dp(27f), d, acc, t, al)
             p.style = Paint.Style.FILL
-            p.color = Color.argb((al * 0.12f).toInt(), 255, 255, 255)
-            c.drawCircle(cx - dp(72f), cy, dp(18f), p)
-            c.drawCircle(cx + dp(72f), cy, dp(18f), p)
+            p.color = Color.argb((al * 0.14f).toInt(), 255, 255, 255)
+            c.drawCircle(cx - dp(72f), cy, dp(19f), p)
+            c.drawCircle(cx + dp(72f), cy, dp(19f), p)
 
             p.color = Color.argb(al, 255, 255, 255)
             tri(c, cx - dp(72f) + dp(4f), cy, dp(7f), -1); c.drawRect(cx - dp(72f) - dp(8f), cy - dp(8f), cx - dp(72f) - dp(5f), cy + dp(8f), p)
             tri(c, cx + dp(72f) - dp(4f), cy, dp(7f), 1); c.drawRect(cx + dp(72f) + dp(5f), cy - dp(8f), cx + dp(72f) + dp(8f), cy + dp(8f), p)
 
             c.save(); val bs = (.82f + .18f * pop) * (1f - .06f * press); c.scale(bs, bs, cx, cy)
-            if (glassUi) LiquidGlass.drawLens(c, p, cx, cy, dp(23f), d, acc, t, al) else c.drawCircle(cx, cy, dp(23f), p)
-            p.color = if (glassUi) Color.argb(al, 255, 255, 255) else Color.argb(al, 0, 0, 0)
+            p.color = Color.argb(al, 255, 255, 255)
+            c.drawCircle(cx, cy, dp(23f), p)
+            p.color = Color.argb(al, 12, 14, 18)
             if (playing) {
                 c.drawRoundRect(cx - q * .8f, cy - q, cx - q * .2f, cy + q, 2f, 2f, p)
                 c.drawRoundRect(cx + q * .2f, cy - q, cx + q * .8f, cy + q, 2f, 2f, p)
             } else tri(c, cx + dp(1.5f), cy, q * .9f, 1)
             c.restore()
+
             if (!wave2DrawnThisFrame) {
                 wave2DrawnThisFrame = true
                 drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
