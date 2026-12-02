@@ -1714,6 +1714,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val bRight = bLeft + bw + splitExtraW()
 
         fun resetTouchState() {
+            if (touchHeld) triggerTouchReleaseWobble()
             touchHeld = false
             scrubbingTrack = false
             scrubbingVolume = false
@@ -4471,25 +4472,25 @@ class IslandView(ctx: Context) : View(ctx) {
 
         if (activeAnim) {
             // Width blooms first on open; height tucks in first on close
-            val stiffW = if (expanded) 295f else 270f
-            val dampW  = if (expanded) 21.2f else 24.2f
-            val stiffH = if (expanded) 232f else 325f
-            val dampH  = if (expanded) 18.8f else 26.2f
-            val stiffK = if (expanded) 265f else 300f
-            val dampK  = if (expanded) 20.2f else 25.2f
+            val stiffW = if (expanded) 285f else 275f
+            val dampW  = if (expanded) 17.6f else 21.8f
+            val stiffH = if (expanded) 235f else 315f
+            val dampH  = if (expanded) 16.2f else 23.5f
+            val stiffK = if (expanded) 260f else 295f
+            val dampK  = if (expanded) 17.2f else 22.8f
 
             for (step in 0 until subSteps) {
                 val aW = (targetK - kW) * stiffW - velKW * dampW
                 velKW += aW * subDt
-                kW = (kW + velKW * subDt).coerceIn(0f, 1.055f)
+                kW = (kW + velKW * subDt).coerceIn(0f, 1.09f)
 
                 val aH = (targetK - kH) * stiffH - velKH * dampH
                 velKH += aH * subDt
-                kH = (kH + velKH * subDt).coerceIn(0f, 1.055f)
+                kH = (kH + velKH * subDt).coerceIn(0f, 1.09f)
 
                 val aK = (targetK - k) * stiffK - springVelK * dampK
                 springVelK += aK * subDt
-                k = (k + springVelK * subDt).coerceIn(0f, 1.055f)
+                k = (k + springVelK * subDt).coerceIn(0f, 1.09f)
             }
 
             if (abs(targetK - kW) < 0.0015f && abs(velKW) < 0.004f &&
@@ -4654,11 +4655,11 @@ class IslandView(ctx: Context) : View(ctx) {
         val scY = sc * (1f + jellyY - jellyX * 0.35f - liquidStretch * 0.65f)
         c.save()
         if (touchHeld || wobblyActive) {
-            val pressSquashX = if (touchHeld) 0.028f else 0f
-            val pressSquashY = if (touchHeld) -0.042f else 0f
-            val sx = (1f + wobblyX + pressSquashX).coerceIn(0.88f, 1.14f)
-            val sy = (1f + wobblyY + pressSquashY).coerceIn(0.86f, 1.16f)
-            c.scale(sx, sy, w * 0.5f, h * 0.5f)
+            val pressSquashX = if (touchHeld) 0.036f else 0f
+            val pressSquashY = if (touchHeld) -0.052f else 0f
+            val sx = (1f + wobblyX + pressSquashX).coerceIn(0.86f, 1.16f)
+            val sy = (1f + wobblyY + pressSquashY).coerceIn(0.84f, 1.18f)
+            c.scale(sx, sy, bodyLeft() + w * 0.5f, h * 0.5f)
             if (wobblyActive) postInvalidateOnAnimation()
         }
         c.translate(burnShiftX, burnShiftY)
