@@ -4720,15 +4720,14 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
             }
         }
-        drawReactiveIslandGlow(c, w, h, rad, acc, acc2, kc)
-        if (cfg.bg == "glass" || cfg.bg == "frosted" || cfg.bg == "art" || cfg.bg == "poster" || cfg.bg == "album") {
-            drawFabulousPrismaticBeam(c, w, h, rad, acc, acc2, kc)
+        if (cfg.bg != "glass" && cfg.bg != "frosted") {
+            drawReactiveIslandGlow(c, w, h, rad, acc, acc2, kc)
         }
 
         drawMetaballTwinBridge(c, w, h, kc, acc, dim)
 
         // Diagonal Left (top-left) to South-Right (bottom-right) moving gradient color wash
-        if (cfg.movingGradient) {
+        if (cfg.movingGradient && cfg.bg != "glass" && cfg.bg != "frosted") {
             val baseAlpha = when (cfg.bg) {
                 "black" -> 104
                 "transparent" -> 88
@@ -4778,7 +4777,7 @@ class IslandView(ctx: Context) : View(ctx) {
             } else {
                 val c1 = Color.argb(glowAlpha, Color.red(acc), Color.green(acc), Color.blue(acc))
                 val c2 = Color.argb(glowAlpha, Color.red(acc2), Color.green(acc2), Color.blue(acc2))
-                if (cfg.movingGradient) {
+                if (cfg.movingGradient && cfg.bg != "glass" && cfg.bg != "frosted") {
                     val diagLen = hypot(w, h).coerceAtLeast(1f)
                     val ux = w / diagLen
                     val uy = h / diagLen
@@ -5302,23 +5301,7 @@ class IslandView(ctx: Context) : View(ctx) {
             val pa = prevArt
             if (artT < 1f && pa != null) { artLayer(c, pa, ax, ay, s, acc, 255); artLayer(c, art, ax, ay, s, acc, (artT * 255).toInt()) }
             else artLayer(c, art, ax, ay, s, acc, 255)
-            if (!wave2DrawnThisFrame) {
-            wave2DrawnThisFrame = true
-            drawWave2VolumeSlider(c, w, o, kc, acc)
-            drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
-            drawWave2OtpOverlay(c, w, h, kc)
-            drawWave3GameModeHud(c, w, h, kc)
-            drawWave3HardwarePopIn(c, w, h, kc)
-        }
-        updateAndDrawPoofParticles(c, frameDt)
-        drawSharedElementCoverMorph(c, w, h, o, kc, acc, acc2)
-        drawOrbitingAudioSparks(c, w, h, o, kc, acc, acc2)
-        drawKeepScreenOnChip(c, w, h, kc)
-        drawLiveDownloadOverlay(c, w, h, kc)
-        drawLiveNavigationOverlay(c, w, h, kc)
-        drawClipboardStashAndShizukuDock(c, w, h, kc)
-        drawActiveCallOverlay(c, w, h, o, kc)
-        c.restore()
+            c.restore()
         }
 
         val contentStartX = if (cfg.showAlbumArt) {
@@ -5450,23 +5433,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.clipRect(tx, ty + fm.ascent - dp(4f), tx + maxW, ty + fm.descent + dp(4f))
                 drawShadowedText(c, displayTitle, tx - shift, ty, p)
                 drawShadowedText(c, displayTitle, tx - shift + span, ty, p)
-                if (!wave2DrawnThisFrame) {
-            wave2DrawnThisFrame = true
-            drawWave2VolumeSlider(c, w, o, kc, acc)
-            drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
-            drawWave2OtpOverlay(c, w, h, kc)
-            drawWave3GameModeHud(c, w, h, kc)
-            drawWave3HardwarePopIn(c, w, h, kc)
-        }
-        updateAndDrawPoofParticles(c, frameDt)
-        drawSharedElementCoverMorph(c, w, h, o, kc, acc, acc2)
-        drawOrbitingAudioSparks(c, w, h, o, kc, acc, acc2)
-        drawKeepScreenOnChip(c, w, h, kc)
-        drawLiveDownloadOverlay(c, w, h, kc)
-        drawLiveNavigationOverlay(c, w, h, kc)
-        drawClipboardStashAndShizukuDock(c, w, h, kc)
-        drawActiveCallOverlay(c, w, h, o, kc)
-        c.restore()
+                c.restore()
             }
         }
 
@@ -5691,23 +5658,17 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(cx - q * .8f, cy - q, cx - q * .2f, cy + q, 2f, 2f, p)
                 c.drawRoundRect(cx + q * .2f, cy - q, cx + q * .8f, cy + q, 2f, 2f, p)
             } else tri(c, cx + dp(1.5f), cy, q * .9f, 1)
+            c.restore()
             if (!wave2DrawnThisFrame) {
-            wave2DrawnThisFrame = true
-            drawWave2VolumeSlider(c, w, o, kc, acc)
-            drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
-            drawWave2OtpOverlay(c, w, h, kc)
-            drawWave3GameModeHud(c, w, h, kc)
-            drawWave3HardwarePopIn(c, w, h, kc)
-        }
-        updateAndDrawPoofParticles(c, frameDt)
-        drawSharedElementCoverMorph(c, w, h, o, kc, acc, acc2)
-        drawOrbitingAudioSparks(c, w, h, o, kc, acc, acc2)
-        drawKeepScreenOnChip(c, w, h, kc)
-        drawLiveDownloadOverlay(c, w, h, kc)
-        drawLiveNavigationOverlay(c, w, h, kc)
-        drawClipboardStashAndShizukuDock(c, w, h, kc)
-        drawActiveCallOverlay(c, w, h, o, kc)
-        c.restore()
+                wave2DrawnThisFrame = true
+                drawWave2InteractiveTimerCard(c, w, h, o, kc, acc)
+                drawWave2OtpOverlay(c, w, h, kc)
+                drawWave3GameModeHud(c, w, h, kc)
+                drawWave3HardwarePopIn(c, w, h, kc)
+            }
+            drawLiveDownloadOverlay(c, w, h, kc)
+            drawLiveNavigationOverlay(c, w, h, kc)
+            drawActiveCallOverlay(c, w, h, o, kc)
         }
 
         // ---- DOUBLE-TAP +/-10s RIPPLE FEEDBACK ----------------------------------------------
