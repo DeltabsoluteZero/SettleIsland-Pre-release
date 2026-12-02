@@ -1669,10 +1669,6 @@ class SettleIslandService : NotificationListenerService() {
     private fun updateForegroundGameState() {
         try {
             if (android.os.Build.VERSION.SDK_INT < 26) return
-            if (::cfg.isInitialized && !cfg.gameMode) {
-                IslandView.isGameForeground = false
-                return
-            }
             val nowElapsed = SystemClock.elapsedRealtime()
             if (nowElapsed - lastGameCheckMs < 15_000L) return
             lastGameCheckMs = nowElapsed
