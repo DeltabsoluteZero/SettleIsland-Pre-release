@@ -313,7 +313,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
-        registerWave3HardwareReceiver() h.removeCallbacks(loop); loop.run() }
+        registerWave3HardwareReceiver(); h.removeCallbacks(loop); loop.run() }
     override fun onListenerDisconnected() = cleanup()
     override fun onDestroy() {
         unregisterWave3HardwareReceiver()
@@ -1410,16 +1410,16 @@ class SettleIslandService : NotificationListenerService() {
                                 IslandView.triggerHardwarePopIn("RING", "Sound On", android.graphics.Color.rgb(56, 189, 248), -1f)
                         }
                     }
-                    android.bluetooth.device.BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED -> {
                         val dev: android.bluetooth.BluetoothDevice? =
                             if (android.os.Build.VERSION.SDK_INT >= 33) {
                                 intent.getParcelableExtra(
-                                    android.bluetooth.device.BluetoothDevice.EXTRA_DEVICE,
+                                    android.bluetooth.BluetoothDevice.EXTRA_DEVICE,
                                     android.bluetooth.BluetoothDevice::class.java
                                 )
                             } else {
                                 @Suppress("DEPRECATION")
-                                intent.getParcelableExtra(android.bluetooth.device.BluetoothDevice.EXTRA_DEVICE)
+                                intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
                             }
                         val devName = try {
                             dev?.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
@@ -1440,7 +1440,7 @@ class SettleIslandService : NotificationListenerService() {
                 addAction(android.content.Intent.ACTION_POWER_CONNECTED)
                 addAction(android.content.Intent.ACTION_POWER_DISCONNECTED)
                 addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
-                addAction(android.bluetooth.device.BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
             }
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(wave3HardwareReceiver, f, android.content.Context.RECEIVER_EXPORTED)
