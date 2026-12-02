@@ -748,15 +748,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     
-    fun seekToFraction(frac: Float) {
-        try {
-            val msm = getSystemService(android.content.Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
-            val ctrls = msm?.getActiveSessions(android.content.ComponentName(this, NotificationListenerService::class.java))
-            val ctrl = ctrls?.firstOrNull() ?: return
-            val dur = ctrl.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
-            if (dur > 0L) ctrl.transportControls.seekTo((dur * frac.coerceIn(0f, 1f)).toLong())
-        } catch (_: Throwable) {}
-    }
+    
 
 
 
@@ -850,8 +842,25 @@ class SettleIslandService : NotificationListenerService() {
         } catch (_: Throwable) {}
     }
 
+    
+
+    
+
+    
+
+
+    private fun resolveActiveController(): android.media.session.MediaController? {
+        ctl?.let { return it }
+        val picked = try { validSessions().firstOrNull() } catch (_: Throwable) { null }
+        if (picked != null) {
+            ctl = picked
+            return picked
+        }
+        return LiveActivityHub.refreshMediaSessions(this)
+    }
+
     fun mediaPrev() {
-        val ctrl = LiveActivityHub.refreshMediaSessions(this)
+        val ctrl = resolveActiveController()
         if (ctrl != null) {
             try { ctrl.transportControls.skipToPrevious() } catch (_: Throwable) {}
         } else {
@@ -861,16 +870,20 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun mediaPlayPause() {
-        val ctrl = LiveActivityHub.refreshMediaSessions(this)
+        val ctrl = resolveActiveController()
         if (ctrl != null) {
             try {
                 val st = ctrl.playbackState?.state
-                if (st == android.media.session.PlaybackState.STATE_PLAYING) {
+                val isPlayingNow = st == android.media.session.PlaybackState.STATE_PLAYING ||
+                    st == android.media.session.PlaybackState.STATE_BUFFERING
+                if (isPlayingNow) {
                     ctrl.transportControls.pause()
                 } else {
                     ctrl.transportControls.play()
                 }
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+                dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            }
         } else {
             dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         }
@@ -878,12 +891,23 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun mediaNext() {
-        val ctrl = LiveActivityHub.refreshMediaSessions(this)
+        val ctrl = resolveActiveController()
         if (ctrl != null) {
             try { ctrl.transportControls.skipToNext() } catch (_: Throwable) {}
         } else {
             dispatchFallbackMediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
         }
+        refresh()
+    }
+
+    fun seekToFraction(frac: Float) {
+        val ctrl = resolveActiveController() ?: return
+        try {
+            val dur = ctrl.metadata?.getLong(android.media.MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+            if (dur > 0L) {
+                ctrl.transportControls.seekTo((dur * frac.coerceIn(0f, 1f)).toLong())
+            }
+        } catch (_: Throwable) {}
         refresh()
     }
 

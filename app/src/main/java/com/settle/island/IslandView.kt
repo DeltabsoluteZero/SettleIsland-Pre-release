@@ -1496,13 +1496,14 @@ class IslandView(ctx: Context) : View(ctx) {
         val o = off()
         val localX = ev.x - bLeft
         val seekTop = o + dp(76f)
-        val ctrlTop = o + dp(128f)
+        val ctrlTop = o + dp(122f)
+        val hasMediaTrack = playing || demo || title.isNotEmpty() || duration > 0L
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 swipeDownX = ev.x
                 swipeDownY = ev.y
-                if ((playing || demo) && ev.y in seekTop..ctrlTop && localX in dp(16f)..(bw - dp(16f))) {
+                if (hasMediaTrack && ev.y in seekTop..ctrlTop && localX in dp(16f)..(bw - dp(16f))) {
                     scrubbingTrack = true
                     scrubFrac = fracAt(ev.x)
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -1517,7 +1518,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 val dy = if (startY >= 0f) ev.y - startY else 0f
                 resetTouchState()
 
-                val isTap = abs(dx) < dp(14f) && abs(dy) < dp(14f)
+                val isTap = abs(dx) < dp(18f) && abs(dy) < dp(18f)
 
                 // Swipe up on top header collapses cleanly
                 if (dy < -dp(24f) && startY < seekTop) {
@@ -1545,14 +1546,14 @@ class IslandView(ctx: Context) : View(ctx) {
                         return true
                     }
                     // B. Top-right Player / Output Switcher chip
-                    if ((playing || demo) && localX >= bw - dp(54f) && ev.y <= o + dp(46f)) {
+                    if (hasMediaTrack && localX >= bw - dp(54f) && ev.y <= o + dp(46f)) {
                         SettleIslandService.instance?.cycleAudioOutput()
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                         invalidate()
                         return true
                     }
                     // C. Lyrics toggle chip next to player badge
-                    if ((playing || demo) && localX in (bw - dp(92f))..(bw - dp(54f)) && ev.y <= o + dp(46f)) {
+                    if (hasMediaTrack && localX in (bw - dp(92f))..(bw - dp(54f)) && ev.y <= o + dp(46f)) {
                         lyricsDrawerOpen = !lyricsDrawerOpen
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                         invalidate()
@@ -1573,7 +1574,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 }
 
                 // Zone 2: Middle Seekbar Strip (seekTop..ctrlTop)
-                if (ev.y < ctrlTop && (playing || demo)) {
+                if (ev.y < ctrlTop && hasMediaTrack) {
                     if (localX in dp(16f)..(bw - dp(16f))) {
                         SettleIslandService.instance?.seekToFraction(fracAt(ev.x))
                         if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
@@ -1597,10 +1598,14 @@ class IslandView(ctx: Context) : View(ctx) {
                     return true
                 }
 
-                if (playing || demo) {
+                if (hasMediaTrack) {
                     when {
                         localX < bw * 0.36f -> SettleIslandService.instance?.mediaPrev()
-                        localX <= bw * 0.64f -> SettleIslandService.instance?.mediaPlayPause()
+                        localX <= bw * 0.64f -> {
+                            playing = !playing
+                            optimisticUntil = now + 900L
+                            SettleIslandService.instance?.mediaPlayPause()
+                        }
                         else -> SettleIslandService.instance?.mediaNext()
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
