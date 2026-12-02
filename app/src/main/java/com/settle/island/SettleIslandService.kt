@@ -1501,6 +1501,8 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     private var wave3ReceiverRegistered = false
+    private var lastWifiStateSeen: Int = -1
+    private var lastAirplaneStateSeen: Boolean? = null
     private val wave3HardwareReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(ctx: android.content.Context?, intent: android.content.Intent?) {
             val act = intent?.action ?: return
@@ -1536,7 +1538,49 @@ class SettleIslandService : NotificationListenerService() {
                                 IslandView.triggerHardwarePopIn("RING", "Sound On", android.graphics.Color.rgb(56, 189, 248), -1f)
                         }
                     }
-                    android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    android.content.Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
+                        val enabled = intent.getBooleanExtra("state", false)
+                        if (lastAirplaneStateSeen != enabled) {
+                            lastAirplaneStateSeen = enabled
+                            IslandView.triggerHardwarePopIn(
+                                if (enabled) "AIRPLANE ON" else "AIRPLANE OFF",
+                                if (enabled) "Radios Off" else "Radios Active",
+                                if (enabled) android.graphics.Color.rgb(251, 146, 60) else android.graphics.Color.rgb(56, 189, 248),
+                                -1f
+                            )
+                        }
+                    }
+                    android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION -> {
+                        val state = intent.getIntExtra(
+                            android.net.wifi.WifiManager.EXTRA_WIFI_STATE,
+                            android.net.wifi.WifiManager.WIFI_STATE_UNKNOWN
+                        )
+                        if (lastWifiStateSeen == -1) {
+                            lastWifiStateSeen = state
+                        } else if (state != lastWifiStateSeen) {
+                            lastWifiStateSeen = state
+                            when (state) {
+                                android.net.wifi.WifiManager.WIFI_STATE_ENABLED ->
+                                    IslandView.triggerHardwarePopIn("WI-FI ON", "Wireless Ready", android.graphics.Color.rgb(56, 189, 248), -1f)
+                                android.net.wifi.WifiManager.WIFI_STATE_DISABLED ->
+                                    IslandView.triggerHardwarePopIn("WI-FI OFF", "Disconnected", android.graphics.Color.rgb(148, 163, 184), -1f)
+                            }
+                        }
+                    }
+                    android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                        val btState = intent.getIntExtra(
+                            android.bluetooth.BluetoothAdapter.EXTRA_STATE,
+                            android.bluetooth.BluetoothAdapter.ERROR
+                        )
+                        when (btState) {
+                            android.bluetooth.BluetoothAdapter.STATE_ON ->
+                                IslandView.triggerHardwarePopIn("BLUETOOTH ON", "Ready", android.graphics.Color.rgb(96, 165, 250), -1f)
+                            android.bluetooth.BluetoothAdapter.STATE_OFF ->
+                                IslandView.triggerHardwarePopIn("BLUETOOTH OFF", "Disabled", android.graphics.Color.rgb(148, 163, 184), -1f)
+                        }
+                    }
+                    android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED,
+                    android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                         val dev: android.bluetooth.BluetoothDevice? =
                             if (android.os.Build.VERSION.SDK_INT >= 33) {
                                 intent.getParcelableExtra(
@@ -1548,11 +1592,17 @@ class SettleIslandService : NotificationListenerService() {
                                 intent.getParcelableExtra(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
                             }
                         val devName = try {
-                            dev?.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
+                            dev?.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Device"
                         } catch (_: SecurityException) {
-                            "Bluetooth Audio"
+                            "Bluetooth Device"
                         }
-                        IslandView.triggerHardwarePopIn("BT CONNECTED", devName, android.graphics.Color.rgb(96, 165, 250), -1f)
+                        val connected = act == android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED
+                        IslandView.triggerHardwarePopIn(
+                            if (connected) "BT CONNECTED" else "BT DISCONNECTED",
+                            devName,
+                            if (connected) android.graphics.Color.rgb(96, 165, 250) else android.graphics.Color.rgb(148, 163, 184),
+                            -1f
+                        )
                     }
                 }
             } catch (_: Throwable) {}
@@ -1566,7 +1616,11 @@ class SettleIslandService : NotificationListenerService() {
                 addAction(android.content.Intent.ACTION_POWER_CONNECTED)
                 addAction(android.content.Intent.ACTION_POWER_DISCONNECTED)
                 addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(android.content.Intent.ACTION_AIRPLANE_MODE_CHANGED)
+                addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
                 addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_DISCONNECTED)
             }
             if (android.os.Build.VERSION.SDK_INT >= 33) {
                 registerReceiver(wave3HardwareReceiver, f, android.content.Context.RECEIVER_EXPORTED)

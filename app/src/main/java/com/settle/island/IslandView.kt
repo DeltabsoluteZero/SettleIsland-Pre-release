@@ -399,8 +399,12 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun hasSplitBubble(): Boolean {
         val primaryPlaying = playing || demo
-        val secondaryActive = hasActiveTimer || hasDownloadProgress || localStopwatchRunning
+        val secondaryActive = (IslandView.timerMode != 0) || hasActiveTimer || hasDownloadProgress || localStopwatchRunning
         return primaryPlaying && secondaryActive && !notifActive && !sysAlertActive && !navActive && !callActive && !torchActive && !cfg.dragMode
+    }
+
+    private fun isExpandedLayoutBounds(): Boolean {
+        return expanded || k > 0.002f || kW > 0.002f || kH > 0.002f || particles.isNotEmpty()
     }
 
     private fun wC(): Float {
@@ -1500,29 +1504,20 @@ class IslandView(ctx: Context) : View(ctx) {
 
     // ---- animation ---------------------------------------------------------------------------
     private fun setExpanded(e: Boolean) {
-        var big = expanded
         if (expanded == e) return
-        expanded = e; anim?.cancel()
+        expanded = e
+        anim?.cancel()
+        anim = null
         updateFpsLoop()
         if (e) {
-            big = true
+            wasExpandedLayout = true
             requestLayout()
+        } else {
+            springVelK = -1.55f
+            velKW = -1.25f
+            velKH = -1.95f
         }
-        anim = ValueAnimator.ofFloat(k, if (e) 1f else 0f).apply {
-            duration = 620; interpolator = SpringInterp()
-            addUpdateListener { k = it.animatedValue as Float; invalidate() }
-            addListener(object : AnimatorListenerAdapter() {
-                private var cancelled = false
-                override fun onAnimationCancel(a: Animator) { cancelled = true }
-                override fun onAnimationEnd(a: Animator) {
-                    if (!cancelled && !expanded) {
-                        big = false
-                        requestLayout()
-                    }
-                }
-            })
-            start()
-        }
+        postInvalidateOnAnimation()
     }
 
     private fun peek() { setExpanded(true); removeCallbacks(collapse); postDelayed(collapse, cfg.collapse * 1000L) }
@@ -1576,8 +1571,16 @@ class IslandView(ctx: Context) : View(ctx) {
         }
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (!expanded && oldw > 0 && w != oldw) {
+            jellyX = 0f
+            jellyY = 0f
+        }
+    }
+
     override fun onMeasure(w: Int, h: Int) {
-        val activeBig = expanded || k > 0.003f || kW > 0.003f || kH > 0.003f || particles.isNotEmpty()
+        val activeBig = isExpandedLayoutBounds()
         val tightGlass = particles.isEmpty() && (cfg.bg == "glass" || cfg.bg == "frosted") && cfg.glassBlurRadius > 0
         if (activeBig) {
             val padX = if (tightGlass) dp(4f) else dp(32f)
@@ -1758,13 +1761,12 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
         fun collapseNow() {
+            anim?.cancel()
+            anim = null
             quickDockOpen = false; lyricsDrawerOpen = false; expanded = false
-            touchHeld = false
-            wobblyX = 0f; wobblyY = 0f; wobblyVelX = 0f; wobblyVelY = 0f
-            jellyX = 0f; jellyY = 0f
-            springVelK = -0.35f
-            velKW = -0.25f
-            velKH = -0.45f
+            springVelK = -1.55f
+            velKW = -1.25f
+            velKH = -1.95f
             collapseCooldownUntil = now + 180L
             if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
             postInvalidateOnAnimation()
@@ -2571,7 +2573,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val cy = r
 
         val fillCol = if (cfg.bg == "glass" || cfg.bg == "frosted" || cfg.bg == "transparent") {
-            Color.argb((alpha * 0.82f).toInt(), 16, 18, 24)
+            Color.argb((alpha * 0.84f).toInt(), 16, 18, 24)
         } else {
             Color.argb(alpha, 0, 0, 0)
         }
@@ -2594,15 +2596,35 @@ class IslandView(ctx: Context) : View(ctx) {
 
         c.drawCircle(cx, cy, r, p)
 
+        val secondaryCol = when {
+            IslandView.timerMode == 1 -> Color.rgb(251, 146, 60)
+            IslandView.timerMode == 2 -> Color.rgb(56, 189, 248)
+            else -> acc
+        }
+
         p.style = Paint.Style.STROKE
         p.strokeWidth = dp(1.4f)
-        p.color = Color.argb((alpha * 0.65f * dim).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+        p.color = Color.argb((alpha * 0.65f * dim).toInt(), Color.red(secondaryCol), Color.green(secondaryCol), Color.blue(secondaryCol))
         c.drawCircle(cx, cy, r - dp(0.8f), p)
 
-        if (hasDownloadProgress) {
-            val rRing = r - dp(3.5f)
-            p.strokeWidth = dp(2.2f)
-            p.strokeCap = Paint.Cap.ROUND
+        val rRing = r - dp(3.5f)
+        p.strokeWidth = dp(2.2f)
+        p.strokeCap = Paint.Cap.ROUND
+
+        if (IslandView.timerMode != 0) {
+            p.color = Color.argb(alpha / 3, 255, 255, 255)
+            c.drawCircle(cx, cy, rRing, p)
+            p.color = Color.argb(alpha, Color.red(secondaryCol), Color.green(secondaryCol), Color.blue(secondaryCol))
+            c.drawArc(RectF(cx - rRing, cy - rRing, cx + rRing, cy + rRing), -90f, 360f * IslandView.getTimerProgress(), false, p)
+            p.style = Paint.Style.FILL
+            p.typeface = boldTypeface
+            p.textSize = dp(7.8f)
+            p.color = Color.argb(alpha, 255, 255, 255)
+            p.textAlign = Paint.Align.CENTER
+            val shortTxt = IslandView.formatTimerText().let { if (it.length > 5) it.takeLast(5) else it }
+            drawShadowedText(c, shortTxt, cx, cy + dp(2.8f), p)
+            p.textAlign = Paint.Align.LEFT
+        } else if (hasDownloadProgress) {
             p.color = Color.argb(alpha / 3, 255, 255, 255)
             c.drawCircle(cx, cy, rRing, p)
             p.color = Color.argb(alpha, Color.red(acc), Color.green(acc), Color.blue(acc))
@@ -3639,10 +3661,10 @@ class IslandView(ctx: Context) : View(ctx) {
         val cy = h * 0.5f
         val col = hwPopColor
         val ringCx = dp(20f)
-        val ringR = dp(10f)
+        val ringR = dp(10.5f)
 
         p.style = Paint.Style.STROKE
-        p.strokeWidth = dp(2.3f)
+        p.strokeWidth = dp(2.2f)
         p.color = Color.argb(60, Color.red(col), Color.green(col), Color.blue(col))
         c.drawCircle(ringCx, cy, ringR, p)
 
@@ -3650,10 +3672,56 @@ class IslandView(ctx: Context) : View(ctx) {
         p.color = col
         c.drawArc(ringCx - ringR, cy - ringR, ringCx + ringR, cy + ringR, -90f, sweep, false, p)
 
-        p.style = Paint.Style.FILL
-        p.color = col
-        c.drawCircle(ringCx, cy, dp(3.5f), p)
+        val upperTitle = hwPopTitle.uppercase()
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        when {
+            upperTitle.contains("AIRPLANE") -> {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(1.6f)
+                c.drawLine(ringCx - dp(4.5f), cy, ringCx + dp(4.5f), cy, p)
+                c.drawLine(ringCx - dp(0.5f), cy - dp(4.5f), ringCx + dp(1.5f), cy, p)
+                c.drawLine(ringCx - dp(0.5f), cy + dp(4.5f), ringCx + dp(1.5f), cy, p)
+                c.drawLine(ringCx - dp(4f), cy - dp(2.2f), ringCx - dp(2.8f), cy, p)
+                c.drawLine(ringCx - dp(4f), cy + dp(2.2f), ringCx - dp(2.8f), cy, p)
+            }
+            upperTitle.contains("WI-FI") || upperTitle.contains("WIFI") -> {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(1.5f)
+                c.drawArc(ringCx - dp(5f), cy - dp(3.5f), ringCx + dp(5f), cy + dp(5.5f), -135f, 90f, false, p)
+                c.drawArc(ringCx - dp(2.8f), cy - dp(1.3f), ringCx + dp(2.8f), cy + dp(4.3f), -135f, 90f, false, p)
+                p.style = Paint.Style.FILL
+                c.drawCircle(ringCx, cy + dp(3.2f), dp(1.2f), p)
+            }
+            upperTitle.contains("BT") || upperTitle.contains("BLUETOOTH") -> {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(1.45f)
+                c.drawLine(ringCx, cy - dp(4.6f), ringCx, cy + dp(4.6f), p)
+                c.drawLine(ringCx, cy - dp(4.6f), ringCx + dp(3.2f), cy - dp(2.1f), p)
+                c.drawLine(ringCx + dp(3.2f), cy - dp(2.1f), ringCx - dp(2.8f), cy + dp(2.2f), p)
+                c.drawLine(ringCx, cy + dp(4.6f), ringCx + dp(3.2f), cy + dp(2.1f), p)
+                c.drawLine(ringCx + dp(3.2f), cy + dp(2.1f), ringCx - dp(2.8f), cy - dp(2.2f), p)
+            }
+            upperTitle.contains("CHARG") || upperTitle.contains("UNPLUG") -> {
+                p.style = Paint.Style.FILL
+                val bolt = android.graphics.Path().apply {
+                    moveTo(ringCx + dp(1.2f), cy - dp(5f))
+                    lineTo(ringCx - dp(2.8f), cy + dp(0.6f))
+                    lineTo(ringCx - dp(0.2f), cy + dp(0.6f))
+                    lineTo(ringCx - dp(1.2f), cy + dp(5f))
+                    lineTo(ringCx + dp(2.8f), cy - dp(0.6f))
+                    lineTo(ringCx + dp(0.2f), cy - dp(0.6f))
+                    close()
+                }
+                c.drawPath(bolt, p)
+            }
+            else -> {
+                p.style = Paint.Style.FILL
+                c.drawCircle(ringCx, cy, dp(3.4f), p)
+            }
+        }
 
+        p.style = Paint.Style.FILL
         p.textSize = if (kc > 0.5f) dp(14f) else dp(11.5f)
         p.color = Color.WHITE
         drawShadowedText(c, hwPopTitle, dp(36f), cy + dp(4f), p)
@@ -4679,9 +4747,15 @@ class IslandView(ctx: Context) : View(ctx) {
                 velKH = 0f
             }
 
-            val nowBig = expanded || k > 0.003f || kW > 0.003f || kH > 0.003f || particles.isNotEmpty()
+            val nowBig = isExpandedLayoutBounds()
             if (nowBig != wasExpandedLayout) {
                 wasExpandedLayout = nowBig
+                if (!nowBig) {
+                    smoothHE = hE()
+                    velHE = 0f
+                    jellyX = 0f
+                    jellyY = 0f
+                }
                 requestLayout()
             }
             postInvalidateOnAnimation()
@@ -4692,9 +4766,15 @@ class IslandView(ctx: Context) : View(ctx) {
             springVelK = 0f
             velKW = 0f
             velKH = 0f
-            val nowBig = expanded || particles.isNotEmpty()
+            val nowBig = isExpandedLayoutBounds()
             if (nowBig != wasExpandedLayout) {
                 wasExpandedLayout = nowBig
+                if (!nowBig) {
+                    smoothHE = hE()
+                    velHE = 0f
+                    jellyX = 0f
+                    jellyY = 0f
+                }
                 requestLayout()
             }
         }
