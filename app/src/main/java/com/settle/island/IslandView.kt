@@ -1235,7 +1235,7 @@ class IslandView(ctx: Context) : View(ctx) {
             setMeasuredDimension((wE() + dp(32f)).roundToInt(), (hE() + dp(40f)).roundToInt())
         } else {
             val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
-            setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f)).roundToInt())
+            setMeasuredDimension((wC() + dp(8f)).roundToInt() + splitPad, (hC() + dp(6f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt())
         }
     }
 
@@ -2550,6 +2550,142 @@ class IslandView(ctx: Context) : View(ctx) {
         p.style = Paint.Style.FILL
     }
 
+
+    private val metaballPath = android.graphics.Path()
+    private val lyricRect = android.graphics.RectF()
+    private var currentLyricLine = ""
+
+    fun setLyricLine(line: String) {
+        currentLyricLine = line.trim()
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawMetaballTwinBridge(c: Canvas, w: Float, h: Float, kc: Float, acc: Int, dim: Float) {
+        if (!hasSplitBubble()) return
+        val bridgeStrength = (1f - kc * 1.85f).coerceIn(0f, 1f)
+        if (bridgeStrength <= 0.02f) return
+
+        val hc = hC()
+        val gapPx = dp(10f)
+        val cy = hc * 0.5f
+        val leftAnchorX = w - min(hc * 0.34f, dp(12f))
+        val rightAnchorX = w + gapPx + min(hc * 0.34f, dp(12f))
+        val midX = (leftAnchorX + rightAnchorX) * 0.5f
+        val waistHalfH = (hc * 0.24f * bridgeStrength).coerceAtLeast(dp(2.2f))
+
+        metaballPath.reset()
+        metaballPath.moveTo(leftAnchorX, cy - hc * 0.36f * bridgeStrength)
+        metaballPath.quadTo(midX, cy - waistHalfH, rightAnchorX, cy - hc * 0.34f * bridgeStrength)
+        metaballPath.lineTo(rightAnchorX, cy + hc * 0.34f * bridgeStrength)
+        metaballPath.quadTo(midX, cy + waistHalfH, leftAnchorX, cy + hc * 0.36f * bridgeStrength)
+        metaballPath.close()
+
+        p.style = Paint.Style.FILL
+        p.color = when (cfg.bg) {
+            "tint" -> Color.rgb(
+                (Color.red(acc) * 0.22f * dim).toInt(),
+                (Color.green(acc) * 0.22f * dim).toInt(),
+                (Color.blue(acc) * 0.22f * dim).toInt()
+            )
+            "glass", "frosted" -> Color.argb((145 * bridgeStrength).toInt().coerceIn(24, 165), 24, 30, 44)
+            else -> Color.BLACK
+        }
+        c.drawPath(metaballPath, p)
+
+        // Subtle rim highlight along the pinched liquid neck
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(0.9f)
+        p.color = Color.argb((85 * bridgeStrength).toInt().coerceIn(0, 110), 255, 255, 255)
+        c.drawPath(metaballPath, p)
+        p.style = Paint.Style.FILL
+    }
+
+    private fun drawExpandedLyricStrip(c: Canvas, w: Float, o: Float, kc: Float, acc: Int) {
+        if (!lyricsDrawerOpen || kc < 0.72f) return
+        if (!(playing || demo || title.isNotEmpty())) return
+
+        val alphaFrac = ((kc - 0.72f) / 0.28f).coerceIn(0f, 1f)
+        val stripTop = o + dp(51f)
+        val stripBot = o + dp(73f)
+        val padX = dp(16f)
+
+        lyricRect.set(padX, stripTop, w - padX, stripBot)
+        p.style = Paint.Style.FILL
+        p.color = Color.argb((125 * alphaFrac).toInt(), 255, 255, 255).let {
+            Color.argb((42 * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+        }
+        c.drawRoundRect(lyricRect, dp(8f), dp(8f), p)
+
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(0.8f)
+        p.color = Color.argb((65 * alphaFrac).toInt(), 255, 255, 255)
+        c.drawRoundRect(lyricRect, dp(8f), dp(8f), p)
+        p.style = Paint.Style.FILL
+
+        // Pulsing lyric indicator dot
+        p.color = Color.argb((235 * alphaFrac).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
+        c.drawCircle(padX + dp(10f), (stripTop + stripBot) * 0.5f, dp(3.0f), p)
+
+        val fallbackLine = buildString {
+            append(title.ifEmpty { "Now Playing" })
+            if (artist.isNotEmpty()) append("  •  ").append(artist)
+            else if (albumName.isNotEmpty()) append("  •  ").append(albumName)
+        }
+        val line = currentLyricLine.ifEmpty { fallbackLine }
+
+        p.textSize = dp(10.5f)
+        p.color = Color.argb((235 * alphaFrac).toInt(), 245, 248, 255)
+        val textLeft = padX + dp(18f)
+        val textRight = w - padX - dp(8f)
+        c.save()
+        c.clipRect(textLeft, stripTop, textRight, stripBot)
+        val tw = p.measureText(line)
+        val avail = (textRight - textLeft).coerceAtLeast(1f)
+        val scrollX = if (tw > avail) {
+            val overflow = tw - avail + dp(16f)
+            val phase = ((SystemClock.elapsedRealtime() % 7000L) / 7000f)
+            textLeft - overflow * phase
+        } else {
+            textLeft
+        }
+        c.drawText(line, scrollX, (stripTop + stripBot) * 0.5f + dp(3.6f), p)
+        c.restore()
+    }
+
+    private fun drawDragAlignmentHud(c: Canvas, w: Float, h: Float) {
+        if (!cfg.dragMode) return
+        val cx = w * 0.5f
+        val cyan = Color.rgb(56, 189, 248)
+
+        // Precision center reticle ticks for camera punch-hole / notch alignment
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(1.5f)
+        p.color = cyan
+        c.drawLine(cx, -dp(4f), cx, dp(10f), p)
+        c.drawLine(cx - dp(10f), dp(3f), cx + dp(10f), dp(3f), p)
+
+        // Floating coordinate readout pill below the island
+        val hudText = "X:${cfg.x.toInt()}  Y:${cfg.y.toInt()}  GAP:${cfg.gap.toInt()}"
+        p.textSize = dp(10f)
+        val tw = p.measureText(hudText)
+        val boxW = tw + dp(16f)
+        val boxH = dp(18f)
+        val boxTop = h + dp(5f)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.argb(215, 10, 15, 26)
+        c.drawRoundRect(cx - boxW * 0.5f, boxTop, cx + boxW * 0.5f, boxTop + boxH, dp(9f), dp(9f), p)
+
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = dp(1f)
+        p.color = Color.argb(170, 56, 189, 248)
+        c.drawRoundRect(cx - boxW * 0.5f, boxTop, cx + boxW * 0.5f, boxTop + boxH, dp(9f), dp(9f), p)
+
+        p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        c.drawText(hudText, cx - tw * 0.5f, boxTop + dp(12.5f), p)
+    }
+
     override fun onDraw(c: Canvas) {
         // Nanosecond frame delta + 4x sub-stepped asymmetric liquid spring solver
         val nowNano = System.nanoTime()
@@ -2845,6 +2981,8 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawPath(clip, p)
             }
         }
+
+        drawMetaballTwinBridge(c, w, h, kc, acc, dim)
 
         // Diagonal Left (top-left) to South-Right (bottom-right) moving gradient color wash
         if (cfg.movingGradient) {
@@ -3819,6 +3957,8 @@ class IslandView(ctx: Context) : View(ctx) {
         c.restore() // end main pill body
         drawSplitSecondaryBubble(c, acc, dim)
         updateAndDrawParticles(c, dt)
+        drawExpandedLyricStrip(c, w, o, kc, acc)
+        drawDragAlignmentHud(c, w, h)
         c.restore() // end burn-in translate
         if (particles.isNotEmpty() || boomFlash > 0.01f || cfg.movingGradient || cfg.borderBeam || playing || hasActiveTimer || localStopwatchRunning || marqueeActive || bars.any { it > .08f }) postInvalidateOnAnimation()
     
