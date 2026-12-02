@@ -861,7 +861,7 @@ class SettleIslandService : NotificationListenerService() {
         if (Build.VERSION.SDK_INT >= 31) {
             try {
                 if (cfg.bg == "glass") {
-                    lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv(); lp.dimAmount = 0f
+                    lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
                     lp.dimAmount = 0f
                 lp.blurBehindRadius = (22 * d).toInt()
                 } else {
@@ -1111,14 +1111,14 @@ class SettleIslandService : NotificationListenerService() {
                         (latestCfg.glassBlurRadius * resources.displayMetrics.density * 1.45f).toInt().coerceIn(4, 180)
                     } else 0
                     if (blurPx > 0) {
-                        lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv(); lp.dimAmount = 0f
+                        lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
                         lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = (cfg.glassBlurRadius.coerceIn(1, 60) * resources.displayMetrics.density * 1.25f).toInt().coerceIn(28, 150)
                         rvNow.background = null
                     } else {
                         lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
                         lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius =0
+                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius =(cfg.glassBlurRadius.coerceIn(1, 60) * resources.displayMetrics.density * 1.25f).toInt().coerceIn(28, 150)
                         rvNow.background = null
                     }
                     wm.updateViewLayout(rvNow, lp)
