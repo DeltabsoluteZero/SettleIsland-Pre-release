@@ -1023,7 +1023,7 @@ class SettleIslandService : NotificationListenerService() {
                 openInlineReply(item)
                 return
             }
-            item.action.actionIntent?.send()
+            item.intent?.send()
             island?.dismissNotification()
             refresh()
         } catch (_: Throwable) {}
