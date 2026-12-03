@@ -1274,7 +1274,7 @@ class SettleIslandService : NotificationListenerService() {
         updateBatteryTemperature()
         IslandView.forceReloadConfig(this)
         updateForegroundGameState()
-        val latestCfg = if (::cfg.isInitialized) cfg else Prefs.read(this)
+        cfg = Prefs.read(this); val latestCfg = cfg
         island?.let { v ->
             isOverlayActive = true
             LiveActivityHub.refreshMediaSessions(this)

@@ -732,7 +732,7 @@ class MainActivity : AppCompatActivity() {
                     .putInt("animAppearBounce", 42).putInt("animAppearSnap", 390)
                     .putInt("animSplitBounce", 34).putInt("animSplitSnap", 340)
                     .apply()
-                SettleIslandService.instance?.reloadPrefs()
+                SettleIslandService.instance?.refresh(); IslandView.forceReloadConfig(this@MainActivity)
                 rebuildCurveSliders()
                 curveGraph.invalidate()
                 toast("Animation curves reset")
