@@ -2036,7 +2036,6 @@ class IslandView(ctx: Context) : View(ctx) {
                         wasExpandedLayout = true
                         requestLayout()
                         postInvalidateOnAnimation()
-                        SettleIslandService.instance?.refresh()
                     }
                     invalidate()
                     return true
@@ -4913,6 +4912,7 @@ class IslandView(ctx: Context) : View(ctx) {
             velHE = 0f
         }
         syncAutoLayoutBounds()
+        syncAutoLayoutBounds()
 
         // Notification arrival spring (smooth drop-in + scale settle)
         if (notifActive && !prevNotifActive) {
@@ -6523,9 +6523,6 @@ class IslandView(ctx: Context) : View(ctx) {
             postInvalidateOnAnimation()
         } else if (wasAnimatingSlide) {
             wasAnimatingSlide = false
-            if (!expanded) {
-                post { SettleIslandService.instance?.refresh() }
-            }
         }
 }
 }
