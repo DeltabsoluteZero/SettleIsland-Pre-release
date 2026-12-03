@@ -987,6 +987,13 @@ class SettleIslandService : NotificationListenerService() {
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         place()
+        v.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob ->
+            if ((r - l) != (or_ - ol) || (b - t) != (ob - ot)) {
+                try {
+                    if (container.isAttachedToWindow) wm.updateViewLayout(container, lp)
+                } catch (_: Exception) {}
+            }
+        }
         wm.addView(container, lp)
             isOverlayActive = true
         rootView = container

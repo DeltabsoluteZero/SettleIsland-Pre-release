@@ -412,7 +412,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun isExpandedLayoutBounds(): Boolean {
-        return expanded || k > 0.002f || kW > 0.002f || kH > 0.002f
+        return expanded || k > 0.18f || kW > 0.18f || kH > 0.18f
     }
 
     private fun wC(): Float {
@@ -1443,6 +1443,7 @@ class IslandView(ctx: Context) : View(ctx) {
             baseTime = if (s.lastPositionUpdateTime > 0) s.lastPositionUpdateTime else now
         }
         speed = if (s.playbackSpeed > 0f) s.playbackSpeed else 1f
+        syncAutoLayoutBounds()
         invalidate()
     }
 
@@ -1461,6 +1462,7 @@ class IslandView(ctx: Context) : View(ctx) {
         } else {
             removeCallbacks(collapse)
         }
+        syncAutoLayoutBounds()
         invalidate()
     }
 
@@ -1602,16 +1604,15 @@ class IslandView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(w: Int, h: Int) {
         val activeBig = isExpandedLayoutBounds()
-        val tightGlass = particles.isEmpty() && (cfg.bg == "glass" || cfg.bg == "frosted") && cfg.glassBlurRadius > 0
         if (activeBig) {
-            val padX = if (tightGlass) dp(4f) else dp(32f)
-            val padY = if (tightGlass) dp(4f) else dp(40f)
-            setMeasuredDimension((wE() + padX).roundToInt(), (hE() + padY).roundToInt())
+            val targetH = max(hE(), smoothHE)
+            setMeasuredDimension((wE() + dp(6f)).roundToInt(), (targetH + dp(6f)).roundToInt())
         } else {
-            val splitPad = if (hasSplitBubble()) (hC() + dp(12f)).roundToInt() else 0
-            val padX = if (tightGlass) dp(2f) else dp(8f)
-            val padY = if (tightGlass) dp(2f) else dp(6f)
-            setMeasuredDimension((wC() + padX).roundToInt() + splitPad, (hC() + padY + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt())
+            val splitPad = if (hasSplitBubble()) (hC() + dp(10f)).roundToInt() else 0
+            setMeasuredDimension(
+                (wC() + dp(4f)).roundToInt() + splitPad,
+                (hC() + dp(4f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt()
+            )
         }
     }
 
@@ -4911,6 +4912,7 @@ class IslandView(ctx: Context) : View(ctx) {
             smoothHE = targetHE
             velHE = 0f
         }
+        syncAutoLayoutBounds()
 
         // Notification arrival spring (smooth drop-in + scale settle)
         if (notifActive && !prevNotifActive) {
