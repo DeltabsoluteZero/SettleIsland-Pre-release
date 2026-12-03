@@ -2973,7 +2973,15 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private var lastMeasuredLayoutSig: String = ""
     private fun computeLayoutSig(): String =
-        "${cfg.shape.key}:${cfg.scale}:${cfg.gap}:${cfg.dragMode}:${isExpandedLayoutBounds()}:${hasSplitBubble()}"
+        "${cfg.shape.key}:${cfg.scale}:${cfg.gap}:${cfg.dragMode}:${isExpandedLayoutBounds()}:${hasSplitBubble()}:${wC().roundToInt()}:${hE().roundToInt()}"
+
+    private fun syncAutoLayoutBounds() {
+        val sig = computeLayoutSig()
+        if (sig != lastMeasuredLayoutSig) {
+            lastMeasuredLayoutSig = sig
+            requestLayout()
+        }
+    }
 
     fun applyConfig(newCfg: Prefs.Cfg) {
         cfg = newCfg
@@ -4911,7 +4919,6 @@ class IslandView(ctx: Context) : View(ctx) {
             smoothHE = targetHE
             velHE = 0f
         }
-        syncAutoLayoutBounds()
         syncAutoLayoutBounds()
 
         // Notification arrival spring (smooth drop-in + scale settle)
