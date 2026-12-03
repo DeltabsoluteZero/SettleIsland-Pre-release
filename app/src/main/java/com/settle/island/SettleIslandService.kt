@@ -166,10 +166,8 @@ class SettleIslandService : NotificationListenerService() {
                             if (wantPlay) android.view.KeyEvent.KEYCODE_MEDIA_PLAY else android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
                         )
                     }
-                    instance?.refresh()
                 } catch (_: Throwable) {}
             }, 180L)
-            instance?.refresh()
         }
 
         fun skipPrev(ctx: android.content.Context) {
@@ -1069,6 +1067,7 @@ class SettleIslandService : NotificationListenerService() {
         val old = cfg
         cfg = Prefs.read(this)
         v.cfg = cfg
+        IslandView.forceReloadConfig(this)
         place()
         refresh()
         try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
@@ -1279,7 +1278,6 @@ class SettleIslandService : NotificationListenerService() {
 
     fun refresh() {
         updateBatteryTemperature()
-        IslandView.forceReloadConfig(this)
         updateForegroundGameState()
         cfg = Prefs.read(this); val latestCfg = cfg
         island?.let { v ->

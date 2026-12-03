@@ -1791,8 +1791,11 @@ class IslandView(ctx: Context) : View(ctx) {
             springVelK = -1.35f
             velKW = -1.35f
             velKH = -1.45f
-            collapseCooldownUntil = now + 180L
-            if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
+            collapseCooldownUntil = 0L
+            if (cfg.preview) {
+                demo = false
+                Prefs.sp(context).edit().putBoolean("preview", false).apply()
+            }
             postInvalidateOnAnimation()
         }
 
@@ -2027,7 +2030,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     carouselAnimX = carouselDragX
                     carouselDragX = 0f
                     dismissDragY = 0f
-                    if (abs(dx) < dp(16f) && abs(dy) < dp(16f) && now >= collapseCooldownUntil) {
+                    if (abs(dx) < dp(16f) && abs(dy) < dp(16f)) {
                         expanded = true
                         springVelK = 1.75f; velKW = 2.15f; velKH = 1.35f
                         jellyY = 0.045f
@@ -2307,20 +2310,6 @@ class IslandView(ctx: Context) : View(ctx) {
                             playing = !wasPlaying
                             optimisticUntil = now + 1100L
                             pop = 0f
-                            SettleIslandService.togglePlayPause(context, wasPlaying)
-                        }
-                        else -> SettleIslandService.skipNext(context)
-                    }
-                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                }
-
-                if (hasMediaTrack) {
-                    when {
-                        localX < bw * 0.32f -> SettleIslandService.skipPrev(context)
-                        localX <= bw * 0.68f -> {
-                            val wasPlaying = playing
-                            playing = !wasPlaying
-                            optimisticUntil = now + 900L
                             SettleIslandService.togglePlayPause(context, wasPlaying)
                         }
                         else -> SettleIslandService.skipNext(context)
