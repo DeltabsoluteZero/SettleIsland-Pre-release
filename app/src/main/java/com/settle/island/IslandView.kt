@@ -397,10 +397,18 @@ class IslandView(ctx: Context) : View(ctx) {
     private fun hasGap() = cfg.shape.gap > 0f
     private fun off() = if (hasGap()) dp(30f) else 0f
 
+    private var splitSwapped = false
+
     private fun hasSplitBubble(): Boolean {
         val primaryPlaying = playing || demo
         val secondaryActive = (IslandView.timerMode != 0) || hasActiveTimer || hasDownloadProgress || localStopwatchRunning
-        return primaryPlaying && secondaryActive && !notifActive && !sysAlertActive && !navActive && !callActive && !torchActive && !cfg.dragMode
+        val torchPlusTimer = torchActive && cfg.flashlightPill && secondaryActive
+        return ((primaryPlaying && secondaryActive) || torchPlusTimer) && !notifActive && !sysAlertActive && !navActive && !callActive && !cfg.dragMode
+    }
+
+    private fun isStackedMediaNav(): Boolean {
+        val hasMedia = playing || demo || title.isNotEmpty() || artist.isNotEmpty() || duration > 0L || playerPkg.isNotEmpty()
+        return hasMedia && navActive && !notifActive && !callActive && !torchActive && !sysAlertActive
     }
 
     private fun isExpandedLayoutBounds(): Boolean {
@@ -433,9 +441,10 @@ class IslandView(ctx: Context) : View(ctx) {
             base + replyExtra + off()
         }
         callActive -> dp(136f) + off()
+        isStackedMediaNav() -> dp(284f) + off()
         navActive -> dp(116f) + off()
         isStackedTimerTorch() -> dp(196f) + off()
-        torchActive -> dp(116f) + off()
+        torchActive -> dp(164f) + off()
         sysAlertActive -> dp(86f) + off()
         isStackedMediaTimer() -> dp(238f) + off()
         else -> dp(196f) + off()
@@ -1962,6 +1971,19 @@ class IslandView(ctx: Context) : View(ctx) {
                         }
                     }
 
+                    // B0. Swipe left/right when Split Bubble is active swaps primary <-> secondary pill
+                    if (hasSplitBubble() && abs(dx) > dp(22f) && abs(dx) > abs(dy) * 1.15f) {
+                        splitSwapped = !splitSwapped
+                        carouselAnimX = if (dx < 0f) bw * 0.28f else -bw * 0.28f
+                        carouselDragX = 0f
+                        dismissDragY = 0f
+                        jellyX = if (dx < 0f) -0.075f else 0.075f
+                        jellyY = -0.038f
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        postInvalidateOnAnimation()
+                        return true
+                    }
+
                     // B. Swipe left/right cycles Music <-> Notifications <-> Live Cards
                     val totalSlots = (if (playing) LiveActivityHub.activeSessions.size.coerceAtLeast(1) else 0) +
                         LiveActivityHub.getSwipeableCards().size
@@ -2076,6 +2098,25 @@ class IslandView(ctx: Context) : View(ctx) {
                 }
 
                 if (!isTap) {
+                    invalidate()
+                    return true
+                }
+
+                // Stacked Media + Navigation bottom action pills (Exit Nav / Open Maps)
+                if (isStackedMediaNav() && ev.y >= bh - dp(56f)) {
+                    if (localX < bw * 0.5f) {
+                        clearNavigation()
+                    } else {
+                        try {
+                            val launch = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
+                            if (launch != null) {
+                                launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(launch)
+                            }
+                        } catch (_: Throwable) {}
+                        collapseNow()
+                    }
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     invalidate()
                     return true
                 }
@@ -2639,7 +2680,13 @@ class IslandView(ctx: Context) : View(ctx) {
         p.strokeWidth = dp(2.2f)
         p.strokeCap = Paint.Cap.ROUND
 
-        if (IslandView.timerMode != 0) {
+        if (splitSwapped && (playing || demo)) {
+            val artPad = dp(2.5f)
+            c.save()
+            edge.reset(); edge.addCircle(cx, cy, r - artPad, Path.Direction.CW); c.clipPath(edge)
+            artLayer(c, art, cx - r + artPad, cy - r + artPad, (r - artPad) * 2f, acc, alpha)
+            c.restore()
+        } else if (IslandView.timerMode != 0) {
             p.color = Color.argb(alpha / 3, 255, 255, 255)
             c.drawCircle(cx, cy, rRing, p)
             p.color = Color.argb(alpha, Color.red(secondaryCol), Color.green(secondaryCol), Color.blue(secondaryCol))
@@ -4752,12 +4799,15 @@ class IslandView(ctx: Context) : View(ctx) {
             abs(velKH) > 0.0005f
 
         if (activeAnim) {
-            val stiffW = if (expanded) 340f else 380f
-            val dampW  = if (expanded) 29.0f else 41.0f
-            val stiffH = if (expanded) 285f else 410f
-            val dampH  = if (expanded) 26.5f else 43.0f
-            val stiffK = if (expanded) 310f else 390f
-            val dampK  = if (expanded) 27.5f else 42.0f
+            val baseSnap = (if (expanded) cfg.animExpandSnap else cfg.animAppearSnap).coerceIn(160, 700).toFloat()
+            val bounceFrac = ((if (expanded) cfg.animExpandBounce else cfg.animAppearBounce).coerceIn(0, 85)) / 100f
+            val zeta = (1.02f - bounceFrac * 0.78f).coerceIn(0.24f, 1.05f)
+            val stiffW = baseSnap * 0.96f
+            val dampW  = 2f * zeta * kotlin.math.sqrt(stiffW)
+            val stiffH = baseSnap * 0.88f
+            val dampH  = 2f * zeta * kotlin.math.sqrt(stiffH)
+            val stiffK = baseSnap * 0.92f
+            val dampK  = 2f * zeta * kotlin.math.sqrt(stiffK)
 
             for (step in 0 until subSteps) {
                 val aW = (targetK - kW) * stiffW - velKW * dampW
@@ -5449,6 +5499,27 @@ class IslandView(ctx: Context) : View(ctx) {
                     c.drawRoundRect(cardL, o + stackOffset, cardR, h - dp(8f), dp(22f), dp(22f), p)
                 }
 
+                if (!stacked) {
+                    val coneBaseCx = w * 0.5f
+                    val coneBaseY = h - dp(38f)
+                    val coneTopY = o + dp(14f) + (coneBaseY - (o + dp(14f))) * (1f - torchFrac.coerceIn(0.08f, 1f))
+                    val spreadHalfW = dp(24f) + dp(46f) * torchFrac
+                    edge.reset()
+                    edge.moveTo(coneBaseCx - dp(8f), coneBaseY)
+                    edge.lineTo(coneBaseCx - spreadHalfW, coneTopY)
+                    edge.lineTo(coneBaseCx + spreadHalfW, coneTopY)
+                    edge.lineTo(coneBaseCx + dp(8f), coneBaseY)
+                    edge.close()
+                    p.shader = LinearGradient(
+                        coneBaseCx, coneBaseY, coneBaseCx, coneTopY,
+                        Color.argb(((150f + 95f * torchFrac) * contentA).toInt().coerceIn(0, 255), 255, 236, 155),
+                        Color.TRANSPARENT,
+                        Shader.TileMode.CLAMP
+                    )
+                    c.drawPath(edge, p)
+                    p.shader = null
+                }
+
                 val emitterCx = dp(32f)
                 val emitterCy = o + stackOffset + dp(30f)
                 val emitterR = dp(17f)
@@ -5608,8 +5679,8 @@ class IslandView(ctx: Context) : View(ctx) {
             return
         }
 
-        // ---- TURN-BY-TURN NAVIGATION PILL ---------------------------------------------------
-        if (navActive && !notifActive && !sysAlertActive) {
+        // ---- TURN-BY-TURN NAVIGATION PILL (standalone when no media playing) -----------------
+        if (navActive && !isStackedMediaNav() && !notifActive && !sysAlertActive) {
             val s = lerp(dp(22f), dp(44f), kc)
             val ax = dp(14f)
             val ay = lerp((hc - s) / 2f, o + (h - o - s) / 2f, kc)
@@ -5646,12 +5717,37 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawCircle(ax + s / 2f, ay + s / 2f, s / 2f, p)
             p.color = sysColor
             val cx = ax + s / 2f; val cy = ay + s / 2f; val r = s * 0.28f
-            if (sysIconKind == "bell") {
-                c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r * 0.7f), 180f, 180f, true, p)
-                c.drawRect(cx - r, cy, cx + r, cy + r * 0.6f, p)
-                c.drawCircle(cx, cy + r * 0.85f, r * 0.25f, p)
-            } else {
-                drawBoltIcon(c, cx, cy, r * 1.15f)
+            when (sysIconKind) {
+                "airplane" -> {
+                    c.drawRoundRect(cx - r * 1.1f, cy - r * 0.16f, cx + r * 1.1f, cy + r * 0.16f, r * 0.15f, r * 0.15f, p)
+                    edge.reset()
+                    edge.moveTo(cx - r * 0.1f, cy - r * 1.05f)
+                    edge.lineTo(cx + r * 0.35f, cy)
+                    edge.lineTo(cx - r * 0.1f, cy + r * 1.05f)
+                    edge.lineTo(cx - r * 0.32f, cy)
+                    edge.close()
+                    c.drawPath(edge, p)
+                }
+                "vibrate" -> {
+                    c.drawRoundRect(cx - r * 0.45f, cy - r * 0.8f, cx + r * 0.45f, cy + r * 0.8f, r * 0.2f, r * 0.2f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.5f)
+                    c.drawLine(cx - r * 0.78f, cy - r * 0.45f, cx - r * 0.78f, cy + r * 0.45f, p)
+                    c.drawLine(cx + r * 0.78f, cy - r * 0.45f, cx + r * 0.78f, cy + r * 0.45f, p)
+                    p.style = Paint.Style.FILL
+                }
+                "silent" -> {
+                    c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r * 0.7f), 180f, 180f, true, p)
+                    c.drawRect(cx - r, cy, cx + r, cy + r * 0.6f, p)
+                    p.style = Paint.Style.STROKE; p.strokeWidth = dp(1.8f); p.color = Color.WHITE
+                    c.drawLine(cx - r * 0.95f, cy - r * 0.95f, cx + r * 0.95f, cy + r * 0.95f, p)
+                    p.style = Paint.Style.FILL; p.color = sysColor
+                }
+                "bell" -> {
+                    c.drawArc(RectF(cx - r, cy - r, cx + r, cy + r * 0.7f), 180f, 180f, true, p)
+                    c.drawRect(cx - r, cy, cx + r, cy + r * 0.6f, p)
+                    c.drawCircle(cx, cy + r * 0.85f, r * 0.25f, p)
+                }
+                else -> drawBoltIcon(c, cx, cy, r * 1.15f)
             }
 
             val tx = ax + s + dp(12f)
@@ -5827,6 +5923,40 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(false)
             c.restore(); c.restore()
             if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
+            return
+        }
+
+        // ---- SWAPPED SPLIT-BUBBLE PRIMARY SLOT (Timer/Stopwatch/Download in main pill) ------
+        if (hasSplitBubble() && splitSwapped && kc < 0.35f) {
+            val swapCol = when {
+                IslandView.timerMode == 1 -> Color.rgb(251, 146, 60)
+                IslandView.timerMode == 2 -> Color.rgb(56, 189, 248)
+                else -> acc
+            }
+            val rBadge = dp(9f)
+            val bx = dp(18f)
+            val by = hc * 0.5f
+            p.style = Paint.Style.FILL
+            p.color = Color.argb(56, Color.red(swapCol), Color.green(swapCol), Color.blue(swapCol))
+            c.drawCircle(bx, by, rBadge, p)
+            p.color = swapCol
+            c.drawCircle(bx, by, rBadge * 0.48f, p)
+
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(12.5f); p.color = Color.WHITE
+            val primarySwapTxt = when {
+                IslandView.timerMode != 0 -> IslandView.formatTimerText()
+                hasActiveTimer -> timerDisplay()
+                hasDownloadProgress -> "$dlTitle ($dlPct%)"
+                else -> fmt(localStopwatchMs())
+            }
+            drawShadowedText(c, fitText(primarySwapTxt, w - dp(42f)), bx + rBadge + dp(8f), by + dp(4.2f), p)
+            applyTextShadow(false)
+            c.restore()
+            drawSplitSecondaryBubble(c, acc, dim)
+            updateAndDrawParticles(c, dt)
+            c.restore()
+            postInvalidateOnAnimation()
             return
         }
 
@@ -6244,6 +6374,45 @@ class IslandView(ctx: Context) : View(ctx) {
             c.drawRoundRect(bx, by, bx + bW, by + bH, dp(10f), dp(10f), p)
             p.typeface = boldTypeface; p.textSize = dp(10.5f); p.color = Color.WHITE; p.textAlign = Paint.Align.CENTER
             drawShadowedText(c, "$volumePct%", bx + bW / 2f, by + dp(13.5f), p)
+            p.textAlign = Paint.Align.LEFT
+        }
+
+        // ---- STACKED MEDIA + NAVIGATION BOTTOM CARD -----------------------------------------
+        if (isStackedMediaNav() && kc > 0.35f) {
+            val na = ((kc - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val nAlpha = (255f * na).toInt().coerceIn(0, 255)
+            val cardL = dp(12f)
+            val cardR = w - dp(12f)
+            val cardT = h - dp(86f)
+            val cardB = h - dp(10f)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb((42f * na).toInt(), 255, 255, 255)
+            c.drawRoundRect(cardL, cardT, cardR, cardB, dp(20f), dp(20f), p)
+
+            p.color = Color.argb((64f * na).toInt(), 77, 171, 247)
+            c.drawCircle(cardL + dp(22f), cardT + dp(22f), dp(14f), p)
+            p.color = Color.argb(nAlpha, 77, 171, 247)
+            drawNavArrow(c, cardL + dp(22f), cardT + dp(22f), dp(8.5f), navDir)
+
+            applyTextShadow(true)
+            p.typeface = boldTypeface; p.textSize = dp(13f); p.color = Color.argb(nAlpha, 255, 255, 255)
+            val navHead = if (navDistance.isNotEmpty()) "$navDistance - $navStreet" else navStreet.ifEmpty { "Active Navigation" }
+            drawShadowedText(c, fitText(navHead, cardR - cardL - dp(54f)), cardL + dp(44f), cardT + dp(26f), p)
+            applyTextShadow(false)
+
+            val btnY0 = cardB - dp(32f)
+            val btnY1 = cardB - dp(8f)
+            val midBtn = (cardL + cardR) * 0.5f
+            p.color = Color.argb((65f * na).toInt(), 255, 92, 92)
+            c.drawRoundRect(cardL + dp(8f), btnY0, midBtn - dp(4f), btnY1, dp(12f), dp(12f), p)
+            p.color = Color.argb((65f * na).toInt(), 77, 171, 247)
+            c.drawRoundRect(midBtn + dp(4f), btnY0, cardR - dp(8f), btnY1, dp(12f), dp(12f), p)
+
+            p.typeface = boldTypeface; p.textSize = dp(11f); p.textAlign = Paint.Align.CENTER
+            p.color = Color.argb(nAlpha, 255, 160, 160)
+            c.drawText("Exit navigation", (cardL + dp(8f) + midBtn - dp(4f)) * 0.5f, btnY0 + dp(16f), p)
+            p.color = Color.argb(nAlpha, 160, 215, 255)
+            c.drawText("Open", (midBtn + dp(4f) + cardR - dp(8f)) * 0.5f, btnY0 + dp(16f), p)
             p.textAlign = Paint.Align.LEFT
         }
 

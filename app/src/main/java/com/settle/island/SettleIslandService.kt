@@ -257,6 +257,7 @@ class SettleIslandService : NotificationListenerService() {
     private var activeNavKey: String? = null
     private var activeCallKey: String? = null
     private var lastRingerMode = -1
+    private var lastAirplaneModeState = -1
     private var torchCameraId: String? = null
     private var torchLevel: Int = 1
 
@@ -359,8 +360,25 @@ class SettleIslandService : NotificationListenerService() {
             when (intent?.action) {
                 Intent.ACTION_POWER_CONNECTED -> {
                     val (pct, _) = DeviceTelemetry.batteryInfo(this@SettleIslandService)
-                    island?.showSystemAlert("Charging", "$pct% Battery", Color.rgb(61, 220, 151), "bolt")
+                    val watts = DeviceTelemetry.chargingWatts(this@SettleIslandService)
+                    val titleTxt = if (watts > 0) "${watts}W Charging" else "Charging"
+                    island?.showSystemAlert(titleTxt, "$pct%", Color.rgb(61, 220, 151), "bolt", 2800L)
                     refresh()
+                }
+                Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
+                    val enabled = intent.getBooleanExtra("state", false)
+                    val stateInt = if (enabled) 1 else 0
+                    if (lastAirplaneModeState != stateInt) {
+                        lastAirplaneModeState = stateInt
+                        island?.showSystemAlert(
+                            "Airplane Mode",
+                            if (enabled) "On" else "Off",
+                            if (enabled) Color.rgb(251, 146, 60) else Color.rgb(148, 163, 184),
+                            "airplane",
+                            2400L
+                        )
+                        refresh()
+                    }
                 }
                 Intent.ACTION_BATTERY_LOW -> {
                     val (pct, _) = DeviceTelemetry.batteryInfo(this@SettleIslandService)
@@ -370,12 +388,12 @@ class SettleIslandService : NotificationListenerService() {
                 AudioManager.RINGER_MODE_CHANGED_ACTION -> {
                     val mode = am.ringerMode
                     if (lastRingerMode != -1 && mode != lastRingerMode) {
-                        val (title, sub, col) = when (mode) {
-                            AudioManager.RINGER_MODE_SILENT -> Triple("Silent Mode", "Calls & alerts muted", Color.rgb(255, 107, 107))
-                            AudioManager.RINGER_MODE_VIBRATE -> Triple("Vibrate Mode", "Ring muted - Vibrate on", Color.rgb(255, 212, 59))
-                            else -> Triple("Ring Mode", "Sound alerts active", Color.rgb(77, 171, 247))
+                        val (title, sub, col, icon) = when (mode) {
+                            AudioManager.RINGER_MODE_SILENT -> listOf("Silent", "Muted", Color.rgb(255, 107, 107), "silent")
+                            AudioManager.RINGER_MODE_VIBRATE -> listOf("Vibrate", "Haptic", Color.rgb(255, 212, 59), "vibrate")
+                            else -> listOf("Ring", "Sound", Color.rgb(77, 171, 247), "bell")
                         }
-                        island?.showSystemAlert(title, sub, col, "bell", 2400L)
+                        island?.showSystemAlert(title as String, sub as String, col as Int, icon as String, 2400L)
                         refresh()
                     }
                     lastRingerMode = mode
@@ -992,6 +1010,7 @@ class SettleIslandService : NotificationListenerService() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
+                addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
                 addAction("android.media.VOLUME_CHANGED_ACTION")
             }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(sysReceiver, sysFilter, Context.RECEIVER_EXPORTED) else registerReceiver(sysReceiver, sysFilter)
@@ -1003,6 +1022,9 @@ class SettleIslandService : NotificationListenerService() {
             }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(sysEventsReceiver, evFilter, Context.RECEIVER_EXPORTED) else registerReceiver(sysEventsReceiver, evFilter)
         } catch (_: Exception) {}
+        lastAirplaneModeState = try {
+            android.provider.Settings.Global.getInt(contentResolver, android.provider.Settings.Global.AIRPLANE_MODE_ON, 0)
+        } catch (_: Throwable) { 0 }
         pick(msm.getActiveSessions(cn))
         pushTelemetry()
         refresh()

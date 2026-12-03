@@ -190,4 +190,20 @@ object DeviceTelemetry {
         val chg = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
         return pct to chg
     }
+
+    fun chargingWatts(c: Context): Int {
+        return try {
+            val bm = c.getSystemService(BatteryManager::class.java)
+            val rawCur = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0
+            val absCur = kotlin.math.abs(rawCur.toLong())
+            if (absCur == 0L) return 0
+            val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val mv = (i?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0).coerceAtLeast(3700)
+            val microAmps = if (absCur < 25_000L) absCur * 1000L else absCur
+            val watts = ((microAmps * mv.toLong()) / 1_000_000_000.0).toInt()
+            if (watts in 1..240) watts else 0
+        } catch (_: Throwable) {
+            0
+        }
+    }
 }

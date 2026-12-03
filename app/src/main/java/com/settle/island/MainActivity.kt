@@ -632,6 +632,114 @@ class MainActivity : AppCompatActivity() {
     // TAB 1: EFFECTS (Particles, Visualizer, Shaders & Motion)
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderEffectsTab(c: Prefs.Cfg) {
+
+        // ── INTERACTIVE ANIMATION CURVES CARD (Expand / Appear / Split) ────
+        val curveCard = addM3Card("Animation Curves", "Tune spring overshoot and settle speed with live curve preview")
+        var curveMode = "expand"
+        val curveGraph = object : View(this) {
+            private val linePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = dp(2).toFloat()
+                strokeCap = android.graphics.Paint.Cap.ROUND
+            }
+            private val guidePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = dp(1).toFloat()
+                pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(5).toFloat(), dp(5).toFloat()), 0f)
+            }
+            private val curvePath = android.graphics.Path()
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+                val cfgNow = Prefs.read(this@MainActivity)
+                val (bounceVal, snapVal) = when (curveMode) {
+                    "appear" -> cfgNow.animAppearBounce to cfgNow.animAppearSnap
+                    "split" -> cfgNow.animSplitBounce to cfgNow.animSplitSnap
+                    else -> cfgNow.animExpandBounce to cfgNow.animExpandSnap
+                }
+                val w = width.toFloat()
+                val h = height.toFloat()
+                val padX = dp(14).toFloat()
+                val padTop = dp(18).toFloat()
+                val padBot = dp(14).toFloat()
+                val targetY = padTop + (h - padTop - padBot) * 0.28f
+                guidePaint.color = resolveAttrColor(com.google.android.material.R.attr.colorOutline)
+                canvas.drawLine(padX, targetY, w - padX, targetY, guidePaint)
+
+                val zeta = (1.02f - (bounceVal / 100f) * 0.78f).coerceIn(0.24f, 1.05f)
+                val k = snapVal.coerceIn(160, 700).toFloat()
+                val cDamp = 2f * zeta * kotlin.math.sqrt(k)
+                var pos = 0f
+                var vel = 0f
+                val dt = 0.006f
+                val steps = 110
+                curvePath.reset()
+                for (i in 0..steps) {
+                    val x = padX + (w - padX * 2f) * (i.toFloat() / steps.toFloat())
+                    val y = (h - padBot) - (h - padBot - targetY) * pos
+                    if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
+                    val a = (1f - pos) * k - vel * cDamp
+                    vel += a * dt
+                    pos += vel * dt
+                }
+                linePaint.color = resolveAttrColor(com.google.android.material.R.attr.colorPrimary)
+                canvas.drawPath(curvePath, linePaint)
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(112)).apply {
+                topMargin = dp(6)
+                bottomMargin = dp(8)
+            }
+            setBackgroundColor(android.graphics.Color.argb(26, 128, 138, 160))
+        }
+
+        val curveSlidersHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun rebuildCurveSliders() {
+            curveSlidersHost.removeAllViews()
+            val cur = Prefs.read(this)
+            val (bKey, sKey, bCur, sCur) = when (curveMode) {
+                "appear" -> listOf("animAppearBounce", "animAppearSnap", cur.animAppearBounce, cur.animAppearSnap)
+                "split" -> listOf("animSplitBounce", "animSplitSnap", cur.animSplitBounce, cur.animSplitSnap)
+                else -> listOf("animExpandBounce", "animExpandSnap", cur.animExpandBounce, cur.animExpandSnap)
+            }
+            addM3Slider(curveSlidersHost, "Bounce", bCur as Int, 0, 80, "%") { v ->
+                put(bKey as String, v)
+                curveGraph.invalidate()
+            }
+            addM3Slider(curveSlidersHost, "Snap", sCur as Int, 180, 650, "") { v ->
+                put(sKey as String, v)
+                curveGraph.invalidate()
+            }
+        }
+
+        addM3ChipGroup(
+            curveCard,
+            listOf("Expand" to "expand", "Appear" to "appear", "Split" to "split"),
+            curveMode
+        ) { mode ->
+            curveMode = mode
+            rebuildCurveSliders()
+            curveGraph.invalidate()
+        }
+        curveCard.addView(curveGraph)
+        curveCard.addView(curveSlidersHost)
+        rebuildCurveSliders()
+
+        val resetCurveBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Reset Curves"
+            setOnClickListener {
+                Prefs.sp(this@MainActivity).edit()
+                    .putInt("animExpandBounce", 38).putInt("animExpandSnap", 360)
+                    .putInt("animAppearBounce", 42).putInt("animAppearSnap", 390)
+                    .putInt("animSplitBounce", 34).putInt("animSplitSnap", 340)
+                    .apply()
+                SettleIslandService.instance?.reloadPrefs()
+                rebuildCurveSliders()
+                curveGraph.invalidate()
+                toast("Animation curves reset")
+            }
+        }
+        curveCard.addView(resetCurveBtn)
+
         val partCard = addM3Card("Notification Particles", "Burst animations when notifications arrive")
         addM3ChipGroup(
             partCard,

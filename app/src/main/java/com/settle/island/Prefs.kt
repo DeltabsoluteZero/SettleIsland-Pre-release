@@ -100,7 +100,13 @@ object Prefs {
         val glassOpacity: Int = 18,
         val customNotifSfxEnabled: Boolean = false,
         val customNotifSfxName: String = "",
-        val customNotifSfxVol: Int = 85
+        val customNotifSfxVol: Int = 85,
+        val animExpandBounce: Int = 38,
+        val animExpandSnap: Int = 360,
+        val animAppearBounce: Int = 42,
+        val animAppearSnap: Int = 390,
+        val animSplitBounce: Int = 34,
+        val animSplitSnap: Int = 340
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -258,7 +264,13 @@ object Prefs {
             glassOpacity = readInt(s, "glassOpacity", 18),
             customNotifSfxEnabled = readBool(s, "customNotifSfxEnabled", false),
             customNotifSfxName = readStr(s, "customNotifSfxName", ""),
-            customNotifSfxVol = readInt(s, "customNotifSfxVol", 85)
+            customNotifSfxVol = readInt(s, "customNotifSfxVol", 85),
+            animExpandBounce = readInt(s, "animExpandBounce", 38),
+            animExpandSnap = readInt(s, "animExpandSnap", 360),
+            animAppearBounce = readInt(s, "animAppearBounce", 42),
+            animAppearSnap = readInt(s, "animAppearSnap", 390),
+            animSplitBounce = readInt(s, "animSplitBounce", 34),
+            animSplitSnap = readInt(s, "animSplitSnap", 340)
         )
     }
 
