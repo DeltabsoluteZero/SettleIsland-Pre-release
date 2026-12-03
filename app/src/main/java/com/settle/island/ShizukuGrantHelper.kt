@@ -52,8 +52,12 @@ object ShizukuGrantHelper {
     fun hasRoot(): Boolean {
         return try {
             val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "id"))
+            val finished = p.waitFor(1500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (!finished) {
+                p.destroyForcibly()
+                return false
+            }
             val out = BufferedReader(InputStreamReader(p.inputStream)).readText()
-            p.waitFor()
             out.contains("uid=0")
         } catch (_: Throwable) {
             false

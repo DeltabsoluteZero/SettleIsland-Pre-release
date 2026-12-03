@@ -404,7 +404,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun isExpandedLayoutBounds(): Boolean {
-        return expanded || k > 0.002f || kW > 0.002f || kH > 0.002f || particles.isNotEmpty()
+        return expanded || k > 0.002f || kW > 0.002f || kH > 0.002f
     }
 
     private fun wC(): Float {
@@ -1776,9 +1776,11 @@ class IslandView(ctx: Context) : View(ctx) {
             anim?.cancel()
             anim = null
             quickDockOpen = false; lyricsDrawerOpen = false; expanded = false
-            springVelK = -1.55f
-            velKW = -1.25f
-            velKH = -1.95f
+            updateFpsLoop()
+            wobblyX = 0f; wobblyY = 0f; wobblyVelX = 0f; wobblyVelY = 0f
+            springVelK = -1.35f
+            velKW = -1.35f
+            velKH = -1.45f
             collapseCooldownUntil = now + 180L
             if (cfg.preview) Prefs.sp(context).edit().putBoolean("preview", false).apply()
             postInvalidateOnAnimation()
@@ -3873,17 +3875,17 @@ class IslandView(ctx: Context) : View(ctx) {
     
 
     private fun triggerTouchReleaseWobble() {
-        // Volume-preserving counter-phase jelly impulse (expands X while compressing Y, then oscillates)
-        wobblyVelX = 4.6f
-        wobblyVelY = -5.4f
+        if (!expanded && (k > 0.002f || kW > 0.002f || kH > 0.002f)) return
+        wobblyVelX = 2.1f
+        wobblyVelY = -2.4f
         postInvalidateOnAnimation()
     }
 
     private fun stepWobblySpring(dt: Float): Boolean {
         val sub = 6
         val hDt = (dt.coerceIn(0.001f, 0.05f)) / sub.toFloat()
-        val stiffness = 285f
-        val damping = 10.8f
+        val stiffness = 310f
+        val damping = 22.0f
         for (i in 0 until sub) {
             val ax = -stiffness * wobblyX - damping * wobblyVelX
             val ay = -stiffness * wobblyY - damping * wobblyVelY
@@ -3896,6 +3898,8 @@ class IslandView(ctx: Context) : View(ctx) {
             kotlin.math.abs(wobblyVelX) > 0.002f || kotlin.math.abs(wobblyVelY) > 0.002f)
         if (!active) {
             wobblyX = 0f
+            wobblyY = 0f
+            wobblyVelX = 0f
             wobblyVelY = 0f
         }
         return active
@@ -4794,6 +4798,10 @@ class IslandView(ctx: Context) : View(ctx) {
                     velHE = 0f
                     jellyX = 0f
                     jellyY = 0f
+                    wobblyX = 0f
+                    wobblyY = 0f
+                    wobblyVelX = 0f
+                    wobblyVelY = 0f
                 }
                 requestLayout()
             }
@@ -4813,6 +4821,10 @@ class IslandView(ctx: Context) : View(ctx) {
                     velHE = 0f
                     jellyX = 0f
                     jellyY = 0f
+                    wobblyX = 0f
+                    wobblyY = 0f
+                    wobblyVelX = 0f
+                    wobblyVelY = 0f
                 }
                 requestLayout()
             }

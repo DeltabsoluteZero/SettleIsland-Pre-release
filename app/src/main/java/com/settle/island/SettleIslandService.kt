@@ -1819,18 +1819,15 @@ class SettleIslandService : NotificationListenerService() {
             else -> return
         }
         try {
-            val shizukuCls = Class.forName("rikka.shizuku.Shizuku")
-            val pingBinder = shizukuCls.getMethod("pingBinder").invoke(null) as? Boolean ?: false
-            if (!pingBinder) {
+            if (!rikka.shizuku.Shizuku.pingBinder()) {
                 android.widget.Toast.makeText(this, "Start Shizuku service first to use $action", android.widget.Toast.LENGTH_SHORT).show()
                 return
             }
-            val perm = shizukuCls.getMethod("checkSelfPermission").invoke(null) as? Int ?: -1
-            if (perm != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                shizukuCls.getMethod("requestPermission", Int::class.javaPrimitiveType).invoke(null, 4091)
+            if (rikka.shizuku.Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                rikka.shizuku.Shizuku.requestPermission(ShizukuGrantHelper.REQ_CODE_SHIZUKU)
                 return
             }
-            val newProc = shizukuCls.getDeclaredMethod(
+            val newProc = rikka.shizuku.Shizuku::class.java.getDeclaredMethod(
                 "newProcess",
                 Array<String>::class.java,
                 Array<String>::class.java,
@@ -1840,7 +1837,7 @@ class SettleIslandService : NotificationListenerService() {
             newProc.invoke(null, arrayOf("sh", "-c", cmd), null, null)
             IslandView.triggerHardwarePopIn("SHIZUKU", action.uppercase(), android.graphics.Color.rgb(168, 85, 247), -1f)
         } catch (_: Throwable) {
-            android.widget.Toast.makeText(this, "Shizuku API not linked in build", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(this, "Shizuku action failed", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
 
