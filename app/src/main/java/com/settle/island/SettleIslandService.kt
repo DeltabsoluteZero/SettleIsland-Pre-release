@@ -1227,15 +1227,18 @@ class SettleIslandService : NotificationListenerService() {
         }
         updateBatteryTemperature()
         updateForegroundGameState()
+        val prevCfg = if (::cfg.isInitialized) cfg else null
         cfg = Prefs.read(this); val latestCfg = cfg
         island?.let { v ->
             isOverlayActive = true
             LiveActivityHub.refreshMediaSessions(this)
             LiveActivityHub.refreshOutputLabel(this)
             val hideNow = LiveActivityHub.shouldHideIsland(this, latestCfg)
-            v.visibility = if (hideNow) android.view.View.GONE else android.view.View.VISIBLE
-            v.applyConfig(latestCfg)
-            v.invalidate()
+            val nextVis = if (hideNow) android.view.View.GONE else android.view.View.VISIBLE
+            if (v.visibility != nextVis) v.visibility = nextVis
+            if (prevCfg != latestCfg) {
+                v.applyConfig(latestCfg)
+            }
             try {
                 val rvNow = rootView
                 if (rvNow != null && ::wm.isInitialized && ::lp.isInitialized) {

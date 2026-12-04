@@ -1607,7 +1607,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val activeBig = isExpandedLayoutBounds()
         if (activeBig) {
             val targetH = hE()
-            setMeasuredDimension((wE() + dp(6f)).roundToInt(), (targetH + dp(10f)).roundToInt())
+            setMeasuredDimension((wE() + dp(24f)).roundToInt(), (targetH + dp(20f)).roundToInt())
         } else {
             val splitPad = if (hasSplitBubble()) (hC() + dp(10f)).roundToInt() else 0
             setMeasuredDimension(
@@ -3020,27 +3020,6 @@ class IslandView(ctx: Context) : View(ctx) {
         val smoothK = (1f - kotlin.math.exp(-22f * springDt)).coerceIn(0.08f, 0.65f)
         if (playing) {
             AudioSyncEngine.ensureRunning(context)
-            if (bars.isNotEmpty()) {
-                if (AudioSyncEngine.isRealFftActive) {
-                    val src = AudioSyncEngine.levels
-                    for (i in bars.indices) {
-                        val srcIdx = (i * src.size) / bars.size
-                        bars[i] = src[srcIdx.coerceIn(0, src.size - 1)]
-                    }
-                } else {
-                    // Smooth multi-band rhythm synthesis when Mic FFT permission is off/blocked
-                    val t = android.os.SystemClock.uptimeMillis() / 1000.0
-                    for (i in bars.indices) {
-                        val phase = i * 0.72
-                        val beat = (kotlin.math.sin(t * 7.4 + phase) * 0.34 +
-                                    kotlin.math.sin(t * 12.1 - phase * 1.4) * 0.24 +
-                                    kotlin.math.cos(t * 3.8 + i * 0.4) * 0.18 + 0.46)
-                        val target = (beat * cfg.vizGain).toFloat().coerceIn(0.12f, 1.15f)
-                        bars[i] = bars[i] * 0.45f + target * 0.55f
-                    }
-                }
-                postInvalidateOnAnimation()
-            }
         }
         if (kotlin.math.abs(pageSlideOffset) > 0.5f) {
             pageSlideOffset *= 0.72f
@@ -3958,8 +3937,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun triggerTouchReleaseWobble() {
         if (!expanded && (k > 0.002f || kW > 0.002f || kH > 0.002f)) return
-        wobblyVelX = 2.1f
-        wobblyVelY = -2.4f
+        wobblyVelX = 0.45f
+        wobblyVelY = -0.55f
         postInvalidateOnAnimation()
     }
 
@@ -5049,14 +5028,14 @@ class IslandView(ctx: Context) : View(ctx) {
         val rawBass = max(bars[0], (bars[0] + bars[1]) * 0.55f)
         bass += (rawBass - bass) * (if (rawBass > bass) 0.65f else 0.22f)
 
-        val sc = (1f - .035f * press) * (1f + bass * .014f)
+        val sc = (1f - .022f * press)
         val liquidStretch = ((velKW - velKH) * 0.011f).coerceIn(-0.05f, 0.05f)
         val scX = sc * (1f + jellyX - jellyY * 0.35f + liquidStretch)
         val scY = sc * (1f + jellyY - jellyX * 0.35f - liquidStretch * 0.65f)
         c.save()
         if (touchHeld || wobblyActive) {
-            val pressSquashX = if (touchHeld) 0.036f else 0f
-            val pressSquashY = if (touchHeld) -0.052f else 0f
+            val pressSquashX = if (touchHeld) 0.014f else 0f
+            val pressSquashY = if (touchHeld) -0.020f else 0f
             val sx = (1f + wobblyX + pressSquashX).coerceIn(0.86f, 1.16f)
             val sy = (1f + wobblyY + pressSquashY).coerceIn(0.84f, 1.18f)
             c.scale(sx, sy, bodyLeft() + w * 0.5f, h * 0.5f)
