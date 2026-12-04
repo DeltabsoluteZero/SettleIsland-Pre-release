@@ -3956,16 +3956,16 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun triggerTouchReleaseWobble() {
         if (!expanded && (k > 0.002f || kW > 0.002f || kH > 0.002f)) return
-        wobblyVelX = 0.45f
-        wobblyVelY = -0.55f
+        wobblyVelX = 0.28f
+        wobblyVelY = -0.32f
         postInvalidateOnAnimation()
     }
 
     private fun stepWobblySpring(dt: Float): Boolean {
         val sub = 6
         val hDt = (dt.coerceIn(0.001f, 0.05f)) / sub.toFloat()
-        val stiffness = 310f
-        val damping = 22.0f
+        val stiffness = 460f
+        val damping = 36.0f
         for (i in 0 until sub) {
             val ax = -stiffness * wobblyX - damping * wobblyVelX
             val ay = -stiffness * wobblyY - damping * wobblyVelY
@@ -4846,10 +4846,20 @@ class IslandView(ctx: Context) : View(ctx) {
                 max(0f, cubicProgress - step)
             }
             val interp = getCubicInterpolator()
-            val eased = if (expanded) interp.getInterpolation(cubicProgress) else (1f - interp.getInterpolation(1f - cubicProgress))
-            k = eased.coerceIn(0f, 1.03f)
-            kW = k
-            kH = k
+            if (expanded) {
+                val pW = min(1f, cubicProgress * 1.12f)
+                val pH = cubicProgress
+                k = interp.getInterpolation(cubicProgress).coerceIn(0f, 1.02f)
+                kW = interp.getInterpolation(pW).coerceIn(0f, 1.02f)
+                kH = interp.getInterpolation(pH).coerceIn(0f, 1.02f)
+            } else {
+                val inv = 1f - cubicProgress
+                val pW = inv
+                val pH = min(1f, inv * 1.10f)
+                k = (1f - interp.getInterpolation(inv)).coerceIn(0f, 1.02f)
+                kW = (1f - interp.getInterpolation(pW)).coerceIn(0f, 1.02f)
+                kH = (1f - interp.getInterpolation(pH)).coerceIn(0f, 1.02f)
+            }
             springVelK = 0f; velKW = 0f; velKH = 0f
             val nowBig = isExpandedLayoutBounds()
             if (nowBig != wasExpandedLayout) {
@@ -4920,6 +4930,7 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             postInvalidateOnAnimation()
         } else {
+            cubicProgress = targetK
             k = targetK
             kW = targetK
             kH = targetK
