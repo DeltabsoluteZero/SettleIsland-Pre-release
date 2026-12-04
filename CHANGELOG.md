@@ -1,5 +1,29 @@
 # Changelog
 
+## v3.1 — The Opium
+
+### The Opium UI Redesign
+- Redesigned `MainActivity` with the dark **Opium** obsidian card palette (`#12151E`, `22dp` corner radius, hairline borders) and added `34dp` top clearance so the header never hides behind the Dynamic Island.
+- Fixed System Health and Tools row insertion order so `SettleIsland • Opium` stays cleanly pinned at the top.
+- Replaced wrapped multi-line tool buttons with crisp single-line Material 3 pill buttons (`Share`, `Changelog`, `Tutorial`) and shortened `"Smart Hub"` to `"Hub"` in bottom navigation.
+- Added a **4-step Interactive Tutorial** on first launch with **Skip**, **Back**, **Next / Finish**, and a **Tutorial** replay button.
+
+### Smooth Motion & Cubic-Bezier Engine
+- Added **Animation Curve Templates** (*Silk Cubic*, *Snappy Expo*, *Soft Cushion*, *iOS Spring*, and *Custom Cubic*) with live `Cubic P1 X/Y` & `Cubic P2 X/Y` sliders and real-time graph preview.
+- Implemented segment-based cubic interpolation (`cubicStartK -> targetK`) so spam-tapping mid-animation reverses smoothly from the current position with zero frame teleports.
+- Eliminated `onDraw()` synchronous `requestLayout()` calls, redundant `wm.updateViewLayout()` jitter, bass-driven whole-island scale shake, and 2.5s periodic visualizer jumps.
+- Tuned tap-release wobble to a crisp, critically-damped cushion (`stiffness = 460f`, `damping = 36f`) and expanded compact pill vertical touch margin to `12dp`.
+
+### Flashlight Cone Beam & Controls
+- Upgraded the expanded Flashlight card with a glowing **cone-beam slider** and curved wavefront arc that scales with drag intensity.
+- Wired `ACTION_DOWN` / `ACTION_MOVE` / `ACTION_UP` touch scrubbing (`scrubbingTorch`) and the top-right **Power Off** button.
+- Improved camera torch selection (`resolveBestTorchCameraId`) to target the primary rear flash with the highest hardware brightness levels, while preserving smooth visual beam scrubbing on On/Off-only camera HALs.
+
+### New Features & Core Bug Fixes
+- **Long-Press Gesture Customizer:** Configure compact pill long-press to *Open App*, *Toggle Quick Dock*, *Play / Pause*, *Skip Next*, *Screenshot (Shizuku)*, or *Lock Screen (Shizuku)*.
+- **Multi-Activity Side Brackets & Badge Guard:** Added `(  )` side-bracket indicators for multi-activity pills and fixed `FPS` / `NetSpeed` overlapping device/battery labels.
+- **Reliability Fixes:** Fixed invisible inline-reply close button (`✕`), marshaled `refresh()` to the main Looper thread, matched `LiveActivityHub` removals by `sbn.key`, fixed `Prefs` preset/backup `JSONArray` handling, added semver OTA comparison, moved Shizuku permission grants off the UI thread, and removed dead duplicate files.
+
 ## v3.0 — The Promising
 
 ### Visuals & Motion

@@ -833,7 +833,7 @@ class SettleIslandService : NotificationListenerService() {
             onToggleTorchOff = {
                 try {
                     val manager = cm
-                    val id = torchCameraId ?: manager?.cameraIdList?.firstOrNull()
+                    val id = torchCameraId ?: resolveBestTorchCameraId(manager)
                     if (manager != null && id != null) {
                         manager.setTorchMode(id, false)
                     }
@@ -845,7 +845,7 @@ class SettleIslandService : NotificationListenerService() {
             onSetTorchLevel = { level ->
                 try {
                     val manager = cm
-                    val id = torchCameraId ?: manager?.cameraIdList?.firstOrNull()
+                    val id = torchCameraId ?: resolveBestTorchCameraId(manager)
                     if (manager != null && id != null) {
                         torchCameraId = id
                         val maxLvl = resolveTorchMaxLevel(manager, id)

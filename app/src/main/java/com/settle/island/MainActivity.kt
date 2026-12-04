@@ -154,7 +154,7 @@ class MainActivity : AppCompatActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(10))
+            setPadding(dp(20), dp(34), dp(20), dp(10))
         }
 
         val titleCol = LinearLayout(this).apply {
@@ -162,9 +162,9 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val titleTv = TextView(this).apply {
-            text = "SettleIsland"
+            text = "SettleIsland • Opium"
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
-            setTextColor(resolveAttrColor(com.google.android.material.R.attr.colorOnSurface))
+            setTextColor(android.graphics.Color.WHITE)
         }
         statusSubtitle = TextView(this).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
@@ -804,6 +804,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
         curveCard.addView(resetCurveBtn)
+
+        val gestureCard = addM3Card("Long-Press Gesture", "Choose what happens when you hold the compact pill")
+        addM3ChipGroup(
+            gestureCard,
+            listOf(
+                "Open App" to "open",
+                "Quick Dock" to "dock",
+                "Play/Pause" to "play_pause",
+                "Next Track" to "next",
+                "Screenshot" to "screenshot",
+                "Lock Screen" to "lock"
+            ),
+            c.pillLongPressAction
+        ) { act ->
+            put("pillLongPressAction", act)
+            renderActiveTab()
+        }
 
         val partCard = addM3Card("Notification Particles", "Burst animations when notifications arrive")
         addM3ChipGroup(
@@ -1642,11 +1659,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun addM3Card(title: String, subtitle: String): LinearLayout {
         val card = MaterialCardView(this).apply {
-            radius = dp(20).toFloat()
-            cardElevation = dp(1).toFloat()
+            radius = dp(22).toFloat()
+            cardElevation = 0f
             strokeWidth = dp(1)
-            strokeColor = resolveAttrColor(com.google.android.material.R.attr.colorOutlineVariant)
-            setCardBackgroundColor(resolveAttrColor(com.google.android.material.R.attr.colorSurfaceContainer))
+            strokeColor = android.graphics.Color.argb(72, 148, 163, 184)
+            setCardBackgroundColor(android.graphics.Color.rgb(18, 21, 30))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(14) }
@@ -2236,22 +2253,31 @@ class MainActivity : AppCompatActivity() {
                 ).apply { setMargins(m, 0, m, m) }
             }
 
-            val shareBtn = android.widget.Button(this).apply {
-                text = "Preset Share Code"
+            val shareBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = "Share"
                 isAllCaps = false
-                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                isSingleLine = true
+                textSize = 12f
+                insetTop = 0; insetBottom = 0
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
                 setOnClickListener { showPresetShareCodeDialog() }
             }
-            val otaBtn = android.widget.Button(this).apply {
-                text = "OTA Changelog"
+            val otaBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = "Changelog"
                 isAllCaps = false
-                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                isSingleLine = true
+                textSize = 12f
+                insetTop = 0; insetBottom = 0
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(6) }
                 setOnClickListener { checkGitHubOtaChangelogAndInstall() }
             }
-            val tutBtn = android.widget.Button(this).apply {
+            val tutBtn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                 text = "Tutorial"
                 isAllCaps = false
-                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f)
+                isSingleLine = true
+                textSize = 12f
+                insetTop = 0; insetBottom = 0
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener { showInteractiveTutorial(0) }
             }
             row.addView(shareBtn)

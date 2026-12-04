@@ -666,7 +666,18 @@ class IslandView(ctx: Context) : View(ctx) {
             if (clipPocketOpen) postDelayed(clearClipPocket, 9000L)
             invalidate()
         } else {
-            onAction("open")
+            when (cfg.pillLongPressAction) {
+                "dock" -> {
+                    expanded = true
+                    quickDockOpen = true
+                    postInvalidateOnAnimation()
+                }
+                "play_pause" -> onAction("play")
+                "next" -> onAction("next")
+                "screenshot" -> SettleIslandService.instance?.performShizukuQuickAction("screenshot")
+                "lock" -> SettleIslandService.instance?.performShizukuQuickAction("lock")
+                else -> onAction("open")
+            }
         }
     }
 
@@ -1918,7 +1929,7 @@ class IslandView(ctx: Context) : View(ctx) {
                         torchFrac = (step.toFloat() / torchMaxLevel.toFloat()).coerceIn(0.05f, 1f)
                         onSetTorchLevel(step)
                     } else {
-                        torchFrac = 1f
+                        torchFrac = frac.coerceIn(0.05f, 1f)
                     }
                     invalidate()
                     return true
@@ -5644,7 +5655,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 val subLabel = if (torchMaxLevel > 1) {
                     "Intensity $pctInt%  •  Level $torchLevel/$torchMaxLevel"
                 } else {
-                    "Beam Active  •  Slide left to turn off"
+                    "Hardware: On/Off only  •  Slide left to turn off"
                 }
                 drawShadowedText(c, subLabel, tx, o + stackOffset + dp(44f), p)
                 applyTextShadow(false)
