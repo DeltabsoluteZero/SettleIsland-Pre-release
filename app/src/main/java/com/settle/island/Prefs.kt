@@ -106,7 +106,12 @@ object Prefs {
         val animAppearBounce: Int = 42,
         val animAppearSnap: Int = 390,
         val animSplitBounce: Int = 34,
-        val animSplitSnap: Int = 340
+        val animSplitSnap: Int = 340,
+        val animCurveTemplate: String = "silk_cubic",
+        val cubicX1: Float = 0.22f,
+        val cubicY1: Float = 1.00f,
+        val cubicX2: Float = 0.36f,
+        val cubicY2: Float = 1.00f
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -270,7 +275,12 @@ object Prefs {
             animAppearBounce = readInt(s, "animAppearBounce", 42),
             animAppearSnap = readInt(s, "animAppearSnap", 390),
             animSplitBounce = readInt(s, "animSplitBounce", 34),
-            animSplitSnap = readInt(s, "animSplitSnap", 340)
+            animSplitSnap = readInt(s, "animSplitSnap", 340),
+            animCurveTemplate = readStr(s, "animCurveTemplate", "silk_cubic"),
+            cubicX1 = readFloat(s, "cubicX1", 0.22f).coerceIn(0.01f, 0.99f),
+            cubicY1 = readFloat(s, "cubicY1", 1.00f).coerceIn(0f, 1.5f),
+            cubicX2 = readFloat(s, "cubicX2", 0.36f).coerceIn(0.01f, 0.99f),
+            cubicY2 = readFloat(s, "cubicY2", 1.00f).coerceIn(0f, 1.5f)
         )
     }
 

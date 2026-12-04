@@ -245,7 +245,7 @@ class MainActivity : AppCompatActivity() {
             labelVisibilityMode = BottomNavigationView.LABEL_VISIBILITY_LABELED
             menu.add(Menu.NONE, 0, 0, "Studio").setIcon(android.R.drawable.ic_menu_edit)
             menu.add(Menu.NONE, 1, 1, "Effects").setIcon(android.R.drawable.ic_menu_compass)
-            menu.add(Menu.NONE, 2, 2, "Smart Hub").setIcon(android.R.drawable.ic_menu_manage)
+            menu.add(Menu.NONE, 2, 2, "Hub").setIcon(android.R.drawable.ic_menu_manage)
             menu.add(Menu.NONE, 3, 3, "Updates").setIcon(android.R.drawable.stat_sys_download_done)
             menu.add(Menu.NONE, 4, 4, "System").setIcon(android.R.drawable.ic_menu_preferences)
             setOnItemSelectedListener { item ->
@@ -260,6 +260,9 @@ class MainActivity : AppCompatActivity() {
         refreshHeaderState()
         renderActiveTab()
         if (Prefs.read(this).autoScanUpdates) checkGitHubUpdates(silent = true)
+        if (!Prefs.sp(this).getBoolean("tutorial_done", false)) {
+            root.post { if (!isFinishing && !isDestroyed) showInteractiveTutorial(0) }
+        }
     
         } catch (t: Throwable) {
             if (t is ClassCastException) {
@@ -648,7 +651,21 @@ class MainActivity : AppCompatActivity() {
     private fun renderEffectsTab(c: Prefs.Cfg) {
 
         // ── INTERACTIVE ANIMATION CURVES CARD (Expand / Appear / Split) ────
-        val curveCard = addM3Card("Animation Curves", "Tune spring overshoot and settle speed with live curve preview")
+        val curveCard = addM3Card("Animation Curves", "Pick a smooth cubic template or tune custom spring/bezier motion")
+        addM3ChipGroup(
+            curveCard,
+            listOf(
+                "Silk Cubic" to "silk_cubic",
+                "Snappy Expo" to "snappy_expo",
+                "Soft Cushion" to "soft_cushion",
+                "iOS Spring" to "ios_spring",
+                "Custom Cubic" to "custom_cubic"
+            ),
+            c.animCurveTemplate
+        ) { tpl ->
+            put("animCurveTemplate", tpl)
+            renderActiveTab()
+        }
         var curveMode = "expand"
         val curveGraph = object : View(this) {
             private val linePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -679,21 +696,41 @@ class MainActivity : AppCompatActivity() {
                 guidePaint.color = resolveAttrColor(com.google.android.material.R.attr.colorOutline)
                 canvas.drawLine(padX, targetY, w - padX, targetY, guidePaint)
 
-                val zeta = (1.02f - (bounceVal / 100f) * 0.78f).coerceIn(0.24f, 1.05f)
-                val k = snapVal.coerceIn(160, 700).toFloat()
-                val cDamp = 2f * zeta * kotlin.math.sqrt(k)
-                var pos = 0f
-                var vel = 0f
-                val dt = 0.006f
-                val steps = 110
                 curvePath.reset()
-                for (i in 0..steps) {
-                    val x = padX + (w - padX * 2f) * (i.toFloat() / steps.toFloat())
-                    val y = (h - padBot) - (h - padBot - targetY) * pos
-                    if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
-                    val a = (1f - pos) * k - vel * cDamp
-                    vel += a * dt
-                    pos += vel * dt
+                val steps = 110
+                if (cfgNow.animCurveTemplate == "ios_spring") {
+                    val zeta = (1.02f - (bounceVal / 100f) * 0.78f).coerceIn(0.24f, 1.05f)
+                    val k = snapVal.coerceIn(160, 700).toFloat()
+                    val cDamp = 2f * zeta * kotlin.math.sqrt(k)
+                    var pos = 0f
+                    var vel = 0f
+                    val dt = 0.006f
+                    for (i in 0..steps) {
+                        val x = padX + (w - padX * 2f) * (i.toFloat() / steps.toFloat())
+                        val y = (h - padBot) - (h - padBot - targetY) * pos
+                        if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
+                        val a = (1f - pos) * k - vel * cDamp
+                        vel += a * dt
+                        pos += vel * dt
+                    }
+                } else {
+                    val (x1, y1, x2, y2) = when (cfgNow.animCurveTemplate) {
+                        "snappy_expo" -> listOf(0.16f, 1.0f, 0.30f, 1.0f)
+                        "soft_cushion" -> listOf(0.25f, 0.90f, 0.35f, 1.0f)
+                        "custom_cubic" -> listOf(
+                            cfgNow.cubicX1.coerceIn(0.01f, 0.99f), cfgNow.cubicY1.coerceIn(0f, 1.5f),
+                            cfgNow.cubicX2.coerceIn(0.01f, 0.99f), cfgNow.cubicY2.coerceIn(0f, 1.5f)
+                        )
+                        else -> listOf(0.22f, 1.0f, 0.36f, 1.0f)
+                    }
+                    val interp = android.view.animation.PathInterpolator(x1, y1, x2, y2)
+                    for (i in 0..steps) {
+                        val tNorm = i.toFloat() / steps.toFloat()
+                        val pos = interp.getInterpolation(tNorm)
+                        val x = padX + (w - padX * 2f) * tNorm
+                        val y = (h - padBot) - (h - padBot - targetY) * pos
+                        if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
+                    }
                 }
                 linePaint.color = resolveAttrColor(com.google.android.material.R.attr.colorPrimary)
                 canvas.drawPath(curvePath, linePaint)
@@ -722,6 +759,20 @@ class MainActivity : AppCompatActivity() {
             addM3Slider(curveSlidersHost, "Snap", sCur as Int, 180, 650, "") { v ->
                 put(sKey as String, v)
                 curveGraph.invalidate()
+            }
+            if (cur.animCurveTemplate == "custom_cubic") {
+                addM3Slider(curveSlidersHost, "Cubic P1 X", (cur.cubicX1 * 100).toInt(), 1, 99, "%") { v ->
+                    put("cubicX1", v / 100f); curveGraph.invalidate()
+                }
+                addM3Slider(curveSlidersHost, "Cubic P1 Y", (cur.cubicY1 * 100).toInt(), 0, 140, "%") { v ->
+                    put("cubicY1", v / 100f); curveGraph.invalidate()
+                }
+                addM3Slider(curveSlidersHost, "Cubic P2 X", (cur.cubicX2 * 100).toInt(), 1, 99, "%") { v ->
+                    put("cubicX2", v / 100f); curveGraph.invalidate()
+                }
+                addM3Slider(curveSlidersHost, "Cubic P2 Y", (cur.cubicY2 * 100).toInt(), 0, 140, "%") { v ->
+                    put("cubicY2", v / 100f); curveGraph.invalidate()
+                }
             }
         }
 
@@ -2130,6 +2181,37 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun showInteractiveTutorial(step: Int) {
+        if (isFinishing || isDestroyed) return
+        val steps = listOf(
+            "1. Enable SettleIsland" to "Tap 'Start' at the top and grant Display Over Other Apps + Notification Access so media, timers, and alerts appear in the island.",
+            "2. Touch & Gesture Controls" to "Tap the compact pill to expand. Swipe left/right on the pill to switch between Music, Timers, and Alerts. Swipe up on an expanded card to dismiss.",
+            "3. Smooth Cubic & Templates" to "Open Effects -> Animation Curves to pick Silk Cubic, Snappy Expo, Soft Cushion, iOS Spring, or tune your own Custom Cubic Bezier curve.",
+            "4. Snap to Your Camera" to "Open Studio -> Auto-Snap to Camera Cutout (or enable Drag Mode) to align the island perfectly with your punch-hole or notch."
+        )
+        val idx = step.coerceIn(0, steps.lastIndex)
+        val (title, body) = steps[idx]
+        val isLast = idx == steps.lastIndex
+        val dlg = MaterialAlertDialogBuilder(this)
+            .setTitle("$title  (${idx + 1}/${steps.size})")
+            .setMessage(body)
+            .setPositiveButton(if (isLast) "Finish" else "Next") { _, _ ->
+                if (isLast) {
+                    Prefs.sp(this).edit().putBoolean("tutorial_done", true).apply()
+                } else {
+                    showInteractiveTutorial(idx + 1)
+                }
+            }
+            .setNeutralButton("Skip") { _, _ ->
+                Prefs.sp(this).edit().putBoolean("tutorial_done", true).apply()
+                toast("Tutorial skipped (reopen anytime via Tutorial button)")
+            }
+        if (idx > 0) {
+            dlg.setNegativeButton("Back") { _, _ -> showInteractiveTutorial(idx - 1) }
+        }
+        dlg.show()
+    }
+
     private fun attachWave5ToolsCardIfNeeded() {
         try {
             val content = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
@@ -2166,8 +2248,15 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener { checkGitHubOtaChangelogAndInstall() }
             }
+            val tutBtn = android.widget.Button(this).apply {
+                text = "Tutorial"
+                isAllCaps = false
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f)
+                setOnClickListener { showInteractiveTutorial(0) }
+            }
             row.addView(shareBtn)
             row.addView(otaBtn)
+            row.addView(tutBtn)
             val insertIdx = (0 until container.childCount).firstOrNull { container.getChildAt(it) is ScrollView } ?: container.childCount
             container.addView(row, insertIdx)
         } catch (_: Throwable) {}

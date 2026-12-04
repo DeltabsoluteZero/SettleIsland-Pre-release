@@ -598,6 +598,26 @@ class IslandView(ctx: Context) : View(ctx) {
 
     // Animation, jelly morph, double-tap ripple & touch state
     private var k = 0f
+    private var cubicProgress = 0f
+    private var lastCubicKey = ""
+    private var cachedCubicInterp: android.view.animation.PathInterpolator? = null
+    private fun getCubicInterpolator(): android.view.animation.PathInterpolator {
+        val key = "${cfg.animCurveTemplate}:${cfg.cubicX1}:${cfg.cubicY1}:${cfg.cubicX2}:${cfg.cubicY2}"
+        cachedCubicInterp?.let { if (lastCubicKey == key) return it }
+        val (x1, y1, x2, y2) = when (cfg.animCurveTemplate) {
+            "snappy_expo" -> listOf(0.16f, 1.0f, 0.30f, 1.0f)
+            "soft_cushion" -> listOf(0.25f, 0.90f, 0.35f, 1.0f)
+            "custom_cubic" -> listOf(
+                cfg.cubicX1.coerceIn(0.01f, 0.99f), cfg.cubicY1.coerceIn(0f, 1.5f),
+                cfg.cubicX2.coerceIn(0.01f, 0.99f), cfg.cubicY2.coerceIn(0f, 1.5f)
+            )
+            else -> listOf(0.22f, 1.0f, 0.36f, 1.0f) // silk_cubic
+        }
+        val interp = android.view.animation.PathInterpolator(x1, y1, x2, y2)
+        cachedCubicInterp = interp
+        lastCubicKey = key
+        return interp
+    }
     private var expanded = false
     private var carouselDragX = 0f
     private var carouselAnimX = 0f
@@ -1826,8 +1846,8 @@ class IslandView(ctx: Context) : View(ctx) {
 
         // 0B. Pill Hitbox Gate (includes right-side '....' visualizer dots with generous 8dp edge margin)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && !scrubbingTrack) {
-            val tolX = dp(8f)
-            val tolY = dp(6f)
+            val tolX = dp(10f)
+            val tolY = dp(12f)
             if (ev.x < bLeft - tolX || ev.x > bRight + tolX || ev.y < -tolY || ev.y > bh + tolY) {
                 if (expanded && !cfg.dragMode) {
                     collapseNow()
@@ -4805,14 +4825,44 @@ class IslandView(ctx: Context) : View(ctx) {
         val subSteps = 6
         val subDt = frameDt / subSteps
 
-        val activeAnim = abs(targetK - k) > 0.0005f ||
-            abs(targetK - kW) > 0.0005f ||
-            abs(targetK - kH) > 0.0005f ||
-            abs(springVelK) > 0.0005f ||
-            abs(velKW) > 0.0005f ||
-            abs(velKH) > 0.0005f
+        val useCubic = cfg.animCurveTemplate != "ios_spring"
+        val activeAnim = if (useCubic) {
+            abs(targetK - cubicProgress) > 0.001f || abs(targetK - k) > 0.001f
+        } else {
+            abs(targetK - k) > 0.0005f ||
+                abs(targetK - kW) > 0.0005f ||
+                abs(targetK - kH) > 0.0005f ||
+                abs(springVelK) > 0.0005f ||
+                abs(velKW) > 0.0005f ||
+                abs(velKH) > 0.0005f
+        }
 
-        if (activeAnim) {
+        if (activeAnim && useCubic) {
+            val baseSnap = (if (expanded) cfg.animExpandSnap else cfg.animAppearSnap).coerceIn(160, 700).toFloat()
+            val durSec = (480f / baseSnap).coerceIn(0.18f, 0.55f)
+            val step = frameDt / durSec
+            cubicProgress = if (targetK > cubicProgress) {
+                min(1f, cubicProgress + step)
+            } else {
+                max(0f, cubicProgress - step)
+            }
+            val interp = getCubicInterpolator()
+            val eased = if (expanded) interp.getInterpolation(cubicProgress) else (1f - interp.getInterpolation(1f - cubicProgress))
+            k = eased.coerceIn(0f, 1.03f)
+            kW = k
+            kH = k
+            springVelK = 0f; velKW = 0f; velKH = 0f
+            val nowBig = isExpandedLayoutBounds()
+            if (nowBig != wasExpandedLayout) {
+                wasExpandedLayout = nowBig
+                if (!nowBig) {
+                    smoothHE = hE(); velHE = 0f
+                    jellyX = 0f; jellyY = 0f; wobblyX = 0f; wobblyY = 0f; wobblyVelX = 0f; wobblyVelY = 0f
+                }
+                post { requestLayout() }
+            }
+            postInvalidateOnAnimation()
+        } else if (activeAnim) {
             val baseSnap = (if (expanded) cfg.animExpandSnap else cfg.animAppearSnap).coerceIn(160, 700).toFloat()
             val bounceFrac = ((if (expanded) cfg.animExpandBounce else cfg.animAppearBounce).coerceIn(0, 85)) / 100f
             val zeta = (1.02f - bounceFrac * 0.78f).coerceIn(0.24f, 1.05f)
