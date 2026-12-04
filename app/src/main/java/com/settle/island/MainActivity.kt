@@ -2067,8 +2067,11 @@ class MainActivity : AppCompatActivity() {
             }
             card.addView(titleTv)
 
+            val blurOk = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(android.view.WindowManager::class.java)?.isCrossWindowBlurEnabled == true)
+            } else false
             val statusTv = android.widget.TextView(this).apply {
-                text = "Overlay: ${if (overlayOk) "OK" else "Missing"}  |  Notifications: ${if (notifOk) "OK" else "Missing"}  |  Battery: ${if (batteryOk) "Unrestricted" else "Restricted"}"
+                text = "Overlay: ${if (overlayOk) "OK" else "Missing"}  |  Notifications: ${if (notifOk) "OK" else "Missing"}  |  Battery: ${if (batteryOk) "Unrestricted" else "Restricted"}  |  Blur: ${if (blurOk) "On" else "Blocked"}"
                 textSize = 12f
                 setTextColor(android.graphics.Color.rgb(203, 213, 225))
             }

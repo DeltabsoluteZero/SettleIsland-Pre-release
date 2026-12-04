@@ -339,9 +339,9 @@ object LiquidGlassAppTheme {
             paint.shader = LinearGradient(
                 0f, 0f, w, h,
                 intArrayOf(
-                    Color.argb(112, 9, 14, 26),
-                    Color.argb(132, 14, 22, 42),
-                    Color.argb(148, 8, 12, 22)
+                    Color.argb(42, 9, 14, 26),
+                    Color.argb(54, 14, 22, 42),
+                    Color.argb(68, 8, 12, 22)
                 ),
                 floatArrayOf(0f, 0.5f, 1f),
                 Shader.TileMode.CLAMP
