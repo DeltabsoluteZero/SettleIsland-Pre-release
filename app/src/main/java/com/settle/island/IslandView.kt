@@ -599,6 +599,10 @@ class IslandView(ctx: Context) : View(ctx) {
     // Animation, jelly morph, double-tap ripple & touch state
     private var k = 0f
     private var cubicProgress = 0f
+    private var cubicStartK = 0f
+    private var cubicStartKW = 0f
+    private var cubicStartKH = 0f
+    private var cubicLastTarget = -1f
     private var lastCubicKey = ""
     private var cachedCubicInterp: android.view.animation.PathInterpolator? = null
     private fun getCubicInterpolator(): android.view.animation.PathInterpolator {
@@ -4826,8 +4830,15 @@ class IslandView(ctx: Context) : View(ctx) {
         val subDt = frameDt / subSteps
 
         val useCubic = cfg.animCurveTemplate != "ios_spring"
+        if (useCubic && cubicLastTarget != targetK) {
+            cubicLastTarget = targetK
+            cubicStartK = k
+            cubicStartKW = kW
+            cubicStartKH = kH
+            cubicProgress = 0f
+        }
         val activeAnim = if (useCubic) {
-            abs(targetK - cubicProgress) > 0.001f || abs(targetK - k) > 0.001f
+            cubicProgress < 0.999f || abs(targetK - k) > 0.001f || abs(targetK - kW) > 0.001f || abs(targetK - kH) > 0.001f
         } else {
             abs(targetK - k) > 0.0005f ||
                 abs(targetK - kW) > 0.0005f ||
@@ -4840,26 +4851,18 @@ class IslandView(ctx: Context) : View(ctx) {
         if (activeAnim && useCubic) {
             val baseSnap = (if (expanded) cfg.animExpandSnap else cfg.animAppearSnap).coerceIn(160, 700).toFloat()
             val durSec = (480f / baseSnap).coerceIn(0.18f, 0.55f)
-            val step = frameDt / durSec
-            cubicProgress = if (targetK > cubicProgress) {
-                min(1f, cubicProgress + step)
-            } else {
-                max(0f, cubicProgress - step)
-            }
+            cubicProgress = min(1f, cubicProgress + frameDt / durSec)
             val interp = getCubicInterpolator()
+            val e = interp.getInterpolation(cubicProgress).coerceIn(0f, 1.02f)
+            val eLead = interp.getInterpolation(min(1f, cubicProgress * 1.12f)).coerceIn(0f, 1.02f)
             if (expanded) {
-                val pW = min(1f, cubicProgress * 1.12f)
-                val pH = cubicProgress
-                k = interp.getInterpolation(cubicProgress).coerceIn(0f, 1.02f)
-                kW = interp.getInterpolation(pW).coerceIn(0f, 1.02f)
-                kH = interp.getInterpolation(pH).coerceIn(0f, 1.02f)
+                k = lerp(cubicStartK, targetK, e).coerceIn(0f, 1.02f)
+                kW = lerp(cubicStartKW, targetK, eLead).coerceIn(0f, 1.02f)
+                kH = lerp(cubicStartKH, targetK, e).coerceIn(0f, 1.02f)
             } else {
-                val inv = 1f - cubicProgress
-                val pW = inv
-                val pH = min(1f, inv * 1.10f)
-                k = (1f - interp.getInterpolation(inv)).coerceIn(0f, 1.02f)
-                kW = (1f - interp.getInterpolation(pW)).coerceIn(0f, 1.02f)
-                kH = (1f - interp.getInterpolation(pH)).coerceIn(0f, 1.02f)
+                k = lerp(cubicStartK, targetK, e).coerceIn(0f, 1.02f)
+                kW = lerp(cubicStartKW, targetK, e).coerceIn(0f, 1.02f)
+                kH = lerp(cubicStartKH, targetK, eLead).coerceIn(0f, 1.02f)
             }
             springVelK = 0f; velKW = 0f; velKH = 0f
             val nowBig = isExpandedLayoutBounds()
@@ -4931,7 +4934,8 @@ class IslandView(ctx: Context) : View(ctx) {
             }
             postInvalidateOnAnimation()
         } else {
-            cubicProgress = targetK
+            cubicProgress = 1f
+            cubicLastTarget = targetK
             k = targetK
             kW = targetK
             kH = targetK
