@@ -5593,38 +5593,82 @@ class IslandView(ctx: Context) : View(ctx) {
 
                 val trackL = dp(16f)
                 val trackR = w - dp(16f)
-                val trackT = o + stackOffset + dp(62f)
+                val trackT = o + stackOffset + dp(60f)
                 val trackB = h - dp(14f)
-                val trackRad = (trackB - trackT) / 2f
+                val trackRad = dp(18f)
+                val midY = (trackT + trackB) * 0.5f
 
-                p.color = Color.argb((42f * contentA).toInt(), 255, 255, 255)
+                // Dark glass capsule housing the flashlight + expanding cone beam
+                p.color = Color.argb((190f * contentA).toInt(), 14, 17, 24)
                 c.drawRoundRect(trackL, trackT, trackR, trackB, trackRad, trackRad, p)
 
-                val fillW = ((trackR - trackL) * torchFrac.coerceIn(0.06f, 1f)).coerceAtLeast(trackRad * 2f)
+                c.save()
+                val beamClip = android.graphics.Path().apply {
+                    addRoundRect(trackL, trackT, trackR, trackB, trackRad, trackRad, android.graphics.Path.Direction.CW)
+                }
+                c.clipPath(beamClip)
+
+                // Flashlight silhouette on the left
+                val bodyL = trackL + dp(14f)
+                val bodyW = dp(24f)
+                val bodyH = dp(12f)
+                p.color = Color.argb(alphaInt, 240, 244, 250)
+                c.drawRoundRect(bodyL, midY - bodyH * 0.5f, bodyL + bodyW, midY + bodyH * 0.5f, dp(3f), dp(3f), p)
+                val headL = bodyL + bodyW - dp(2f)
+                val headPath = android.graphics.Path().apply {
+                    moveTo(headL, midY - bodyH * 0.5f)
+                    lineTo(headL + dp(9f), midY - bodyH * 0.85f)
+                    lineTo(headL + dp(9f), midY + bodyH * 0.85f)
+                    lineTo(headL, midY + bodyH * 0.5f)
+                    close()
+                }
+                c.drawPath(headPath, p)
+
+                // Expanding light cone + curved wavefront arc matching drag intensity
+                val coneStartX = headL + dp(10f)
+                val maxConeW = (trackR - coneStartX - dp(10f)).coerceAtLeast(dp(24f))
+                val coneLen = maxConeW * torchFrac.coerceIn(0.08f, 1f)
+                val coneEndX = coneStartX + coneLen
+                val spreadY = dp(9f) + (trackB - trackT) * 0.34f * torchFrac.coerceIn(0.1f, 1f)
+                val conePath = android.graphics.Path().apply {
+                    moveTo(coneStartX, midY - dp(8f))
+                    lineTo(coneEndX, midY - spreadY)
+                    lineTo(coneEndX, midY + spreadY)
+                    lineTo(coneStartX, midY + dp(8f))
+                    close()
+                }
                 p.shader = LinearGradient(
-                    trackL, trackT, trackL + fillW, trackT,
-                    Color.argb((210f * contentA).toInt(), 255, 196, 46),
-                    Color.argb((245f * contentA).toInt(), 255, 244, 190),
+                    coneStartX, midY, coneEndX, midY,
+                    intArrayOf(
+                        Color.argb((235f * contentA).toInt(), 255, 248, 220),
+                        Color.argb((145f * contentA).toInt(), 255, 226, 140),
+                        Color.argb(0, 255, 212, 59)
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
                     Shader.TileMode.CLAMP
                 )
-                c.drawRoundRect(trackL, trackT, trackL + fillW, trackB, trackRad, trackRad, p)
+                c.drawPath(conePath, p)
                 p.shader = null
 
-                if (torchMaxLevel in 2..15) {
-                    p.color = Color.argb((85f * contentA).toInt(), 18, 22, 32)
-                    for (step in 1 until torchMaxLevel) {
-                        val nx = trackL + (trackR - trackL) * (step.toFloat() / torchMaxLevel.toFloat())
-                        c.drawCircle(nx, (trackT + trackB) * 0.5f, dp(1.6f), p)
-                    }
-                }
-
-                val thumbX = (trackL + fillW - dp(8f)).coerceIn(trackL + dp(8f), trackR - dp(8f))
-                p.color = Color.argb(alphaInt, 255, 255, 255)
-                c.drawRoundRect(
-                    thumbX - dp(2.2f), trackT + dp(6f),
-                    thumbX + dp(2.2f), trackB - dp(6f),
-                    dp(2.2f), dp(2.2f), p
+                // Crisp curved wavefront arc at beam tip
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(2.2f)
+                p.strokeCap = Paint.Cap.ROUND
+                p.color = Color.argb((210f * contentA).toInt(), 255, 250, 230)
+                c.drawArc(
+                    coneEndX - dp(12f), midY - spreadY * 0.82f,
+                    coneEndX + dp(4f), midY + spreadY * 0.82f,
+                    -58f, 116f, false, p
                 )
+                p.style = Paint.Style.FILL
+                c.restore()
+
+                // Subtle rim around capsule
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = dp(1f)
+                p.color = Color.argb((52f * contentA).toInt(), 255, 255, 255)
+                c.drawRoundRect(trackL, trackT, trackR, trackB, trackRad, trackRad, p)
+                p.style = Paint.Style.FILL
             }
             c.restore(); c.restore()
             if (cfg.movingGradient || cfg.borderBeam || timerRunning || hasActiveTimer || localStopwatchRunning) postInvalidateOnAnimation()
