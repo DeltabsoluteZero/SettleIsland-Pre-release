@@ -411,6 +411,16 @@ class IslandView(ctx: Context) : View(ctx) {
         return hasMedia && navActive && !notifActive && !callActive && !torchActive && !sysAlertActive
     }
 
+    fun currentTouchBoxSize(): Pair<Int, Int> {
+        val activeBig = isExpandedLayoutBounds()
+        return if (activeBig) {
+            (wE() + dp(12f)).roundToInt() to (hE() + dp(12f)).roundToInt()
+        } else {
+            val splitPad = if (hasSplitBubble()) (hC() + dp(10f)).roundToInt() else 0
+            ((wC() + dp(12f)).roundToInt() + splitPad) to (hC() + dp(12f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt()
+        }
+    }
+
     private fun isExpandedLayoutBounds(): Boolean {
         return expanded || k > 0.01f || kW > 0.01f || kH > 0.01f
     }
@@ -1640,14 +1650,14 @@ class IslandView(ctx: Context) : View(ctx) {
 
     override fun onMeasure(w: Int, h: Int) {
         val activeBig = isExpandedLayoutBounds()
+        val fixedW = (wE() + dp(24f)).roundToInt()
         if (activeBig) {
             val targetH = hE()
-            setMeasuredDimension((wE() + dp(24f)).roundToInt(), (targetH + dp(20f)).roundToInt())
+            setMeasuredDimension(fixedW, (targetH + dp(20f)).roundToInt())
         } else {
-            val splitPad = if (hasSplitBubble()) (hC() + dp(10f)).roundToInt() else 0
             setMeasuredDimension(
-                (wC() + dp(4f)).roundToInt() + splitPad,
-                (hC() + dp(4f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt()
+                fixedW,
+                (hC() + dp(6f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt()
             )
         }
     }

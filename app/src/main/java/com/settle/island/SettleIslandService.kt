@@ -197,6 +197,9 @@ class SettleIslandService : NotificationListenerService() {
     private lateinit var cfg: Prefs.Cfg
     private var rootView: FrameLayout? = null
     private var island: IslandView? = null
+    private var touchProxyView: View? = null
+    private lateinit var touchLp: LP
+    private var lastTouchSig: Int = Int.MIN_VALUE
     private var replyBar: LinearLayout? = null
     private var replyInput: EditText? = null
     private var pendingReplyItem: NotifActionItem? = null
@@ -716,7 +719,7 @@ class SettleIslandService : NotificationListenerService() {
         bar.visibility = View.VISIBLE
         island?.setReplyInputOpen(true)
 
-        lp.flags = lp.flags and LP.FLAG_NOT_FOCUSABLE.inv()
+        lp.flags = (lp.flags and LP.FLAG_NOT_FOCUSABLE.inv()) and LP.FLAG_NOT_TOUCHABLE.inv()
         lp.softInputMode = LP.SOFT_INPUT_STATE_VISIBLE
         try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
 
@@ -756,7 +759,7 @@ class SettleIslandService : NotificationListenerService() {
             } catch (_: Exception) {}
         }
         bar.visibility = View.GONE
-        lp.flags = lp.flags or LP.FLAG_NOT_FOCUSABLE
+        lp.flags = lp.flags or LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE
         try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
         if (dismissNotif) {
             island?.dismissNotification()
@@ -961,6 +964,15 @@ class SettleIslandService : NotificationListenerService() {
 
         lp = LP(
             LP.WRAP_CONTENT, LP.WRAP_CONTENT, LP.TYPE_APPLICATION_OVERLAY,
+            LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCHABLE or LP.FLAG_NOT_TOUCH_MODAL or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        val (initTw, initTh) = v.currentTouchBoxSize()
+        touchLp = LP(
+            initTw, initTh, LP.TYPE_APPLICATION_OVERLAY,
             LP.FLAG_NOT_FOCUSABLE or LP.FLAG_NOT_TOUCH_MODAL or LP.FLAG_WATCH_OUTSIDE_TOUCH or LP.FLAG_LAYOUT_IN_SCREEN or LP.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -968,8 +980,23 @@ class SettleIslandService : NotificationListenerService() {
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         place()
-        // WRAP_CONTENT window resizes automatically via ViewRootImpl; avoid redundant wm.updateViewLayout twitching.
+        val proxy = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnTouchListener { pv, ev ->
+                val copy = android.view.MotionEvent.obtain(ev)
+                val dx = (v.width - pv.width) * 0.5f
+                copy.offsetLocation(dx, 0f)
+                val handled = v.dispatchTouchEvent(copy)
+                copy.recycle()
+                handled
+            }
+        }
         wm.addView(container, lp)
+        wm.addView(proxy, touchLp)
+        touchProxyView = proxy
+        v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            syncTouchProxyBounds()
+        }
             isOverlayActive = true
         rootView = container
         island = v
@@ -1019,10 +1046,28 @@ class SettleIslandService : NotificationListenerService() {
         v.setDeviceTelemetry(DeviceTelemetry.currentRoute(this), DeviceTelemetry.batteryInfo(this))
     }
 
+    private fun syncTouchProxyBounds() {
+        val v = island ?: return
+        val pv = touchProxyView ?: return
+        if (!::wm.isInitialized || !::touchLp.isInitialized || !pv.isAttachedToWindow) return
+        val (tw, th) = v.currentTouchBoxSize()
+        val sig = tw * 31 + th * 17 + touchLp.x * 7 + touchLp.y
+        if (sig != lastTouchSig) {
+            lastTouchSig = sig
+            touchLp.width = tw
+            touchLp.height = th
+            try { wm.updateViewLayout(pv, touchLp) } catch (_: Exception) {}
+        }
+    }
+
     private fun place() {
         val d = resources.displayMetrics.density
         lp.x = (cfg.x * d).toInt()
         lp.y = if (cfg.shape.attached) 0 else (cfg.y * d).toInt()
+        if (::touchLp.isInitialized) {
+            touchLp.x = lp.x
+            touchLp.y = lp.y
+        }
         val isGlass = (cfg.bg == "glass" || cfg.bg == "frosted" || Prefs.sp(this).getBoolean("liquidGlass", false))
         val blurPx = if (isGlass && cfg.glassBlurRadius > 0) {
             (cfg.glassBlurRadius * d * 1.45f).toInt().coerceIn(8, 180)
@@ -1269,7 +1314,11 @@ class SettleIslandService : NotificationListenerService() {
                 if (rvNow != null && ::wm.isInitialized && ::lp.isInitialized) {
                     lp.format = PixelFormat.TRANSLUCENT
                     lp.dimAmount = 0f
-                    lp.flags = lp.flags and LP.FLAG_NOT_TOUCHABLE.inv()
+                    if (replyBar?.visibility != View.VISIBLE) {
+                        lp.flags = lp.flags or LP.FLAG_NOT_TOUCHABLE
+                    } else {
+                        lp.flags = lp.flags and LP.FLAG_NOT_TOUCHABLE.inv()
+                    }
                     val isGlass = (latestCfg.bg == "glass" || latestCfg.bg == "frosted" || Prefs.sp(this).getBoolean("liquidGlass", false))
                     val blurPx = if (isGlass && latestCfg.glassBlurRadius > 0) {
                         (latestCfg.glassBlurRadius * resources.displayMetrics.density * 1.45f).toInt().coerceIn(4, 180)
@@ -1305,6 +1354,8 @@ class SettleIslandService : NotificationListenerService() {
         val show = (cfg.enabled && allowedOrientation && !lockedHidden &&
             (cfg.preview || v.notifActive || v.callActive || v.navActive || hasTorch || hasPrivacy || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || v.localStopwatchRunning || cfg.showFpsPill || cfg.showNetSpeed || hasMedia)) || cfg.dragMode
         rv.visibility = if (show) View.VISIBLE else View.GONE
+        touchProxyView?.visibility = rv.visibility
+        if (show) syncTouchProxyBounds()
     }
 
     private fun validSessions(l: List<MediaController>? = null): List<MediaController> {
@@ -1499,8 +1550,13 @@ class SettleIslandService : NotificationListenerService() {
         if (rv != null) {
             try { wm.removeView(rv) } catch (_: Throwable) {}
         }
+        val pv = touchProxyView
+        if (pv != null) {
+            try { wm.removeView(pv) } catch (_: Throwable) {}
+        }
         isOverlayActive = false
         rootView = null
+        touchProxyView = null
         island = null
         replyBar = null
         replyInput = null
