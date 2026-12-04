@@ -1629,8 +1629,9 @@ class IslandView(ctx: Context) : View(ctx) {
             val targetH = hE()
             setMeasuredDimension((wE() + dp(24f)).roundToInt(), (targetH + dp(20f)).roundToInt())
         } else {
+            val splitPad = if (hasSplitBubble()) (hC() + dp(10f)).roundToInt() else 0
             setMeasuredDimension(
-                (wE() + dp(24f)).roundToInt(),
+                (wC() + dp(4f)).roundToInt() + splitPad,
                 (hC() + dp(4f) + (if (cfg.dragMode) dp(26f) else 0f)).roundToInt()
             )
         }
