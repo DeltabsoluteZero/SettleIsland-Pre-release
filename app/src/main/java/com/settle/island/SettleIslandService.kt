@@ -220,6 +220,31 @@ class SettleIslandService : NotificationListenerService() {
 
 
 
+    private fun resolveBestTorchCameraId(manager: CameraManager?): String? {
+        if (manager == null) return null
+        return try {
+            var bestId: String? = null
+            var bestScore = -1
+            for (cid in manager.cameraIdList) {
+                val chars = manager.getCameraCharacteristics(cid)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                if (!hasFlash) continue
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                val maxLvl = if (Build.VERSION.SDK_INT >= 33) {
+                    chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                } else 1
+                val score = (if (facing == CameraCharacteristics.LENS_FACING_BACK) 1000 else 0) + maxLvl
+                if (score > bestScore) {
+                    bestScore = score
+                    bestId = cid
+                }
+            }
+            bestId ?: manager.cameraIdList.firstOrNull()
+        } catch (_: Throwable) {
+            manager.cameraIdList.firstOrNull()
+        }
+    }
+
     private fun resolveTorchMaxLevel(manager: CameraManager?, id: String?): Int {
         if (manager == null || id == null || Build.VERSION.SDK_INT < 33) return 1
         return try {
