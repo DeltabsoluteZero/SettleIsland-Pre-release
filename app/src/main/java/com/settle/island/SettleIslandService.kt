@@ -440,8 +440,14 @@ class SettleIslandService : NotificationListenerService() {
             IslandView.isLandscapeMode = isLand
             val rv = rootView
             if (rv != null && ::wm.isInitialized && ::lp.isInitialized) {
-                lp.x = if (isLand) -(resources.displayMetrics.widthPixels / 4) else 0
+                val targetX = if (isLand) -(resources.displayMetrics.widthPixels / 4) else 0
+                lp.x = targetX
                 wm.updateViewLayout(rv, lp)
+                val pv = touchProxyView
+                if (pv != null && ::touchLp.isInitialized && pv.isAttachedToWindow) {
+                    touchLp.x = targetX
+                    wm.updateViewLayout(pv, touchLp)
+                }
             }
         } catch (_: Throwable) {}
         super.onConfigurationChanged(newConfig)
@@ -1130,22 +1136,7 @@ class SettleIslandService : NotificationListenerService() {
     }
 
 
-    private val sysEventsReceiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
-            val act = intent?.action ?: return
-            when (act) {
-                android.content.Intent.ACTION_BATTERY_CHANGED -> LiveActivityHub.onBatteryChanged(intent)
-                android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED -> {
-                    @Suppress("DEPRECATION")
-                    val dev = intent.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
-                    LiveActivityHub.onBluetoothConnected(this@SettleIslandService, dev)
-                }
-                android.content.Intent.ACTION_SCREEN_OFF,
-                android.content.Intent.ACTION_USER_PRESENT,
-                android.content.Intent.ACTION_CONFIGURATION_CHANGED -> refresh()
-            }
-        }
-    }
+// sysEventsReceiver consolidated into sysReceiver
 
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {
         super.onTaskRemoved(rootIntent)
