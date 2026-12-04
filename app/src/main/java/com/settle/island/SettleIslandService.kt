@@ -336,6 +336,12 @@ class SettleIslandService : NotificationListenerService() {
             pushTelemetry()
             if (!::cfg.isInitialized) return
             when (intent?.action) {
+                Intent.ACTION_BATTERY_CHANGED -> LiveActivityHub.onBatteryChanged(intent)
+                android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    @Suppress("DEPRECATION")
+                    val dev = intent.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                    LiveActivityHub.onBluetoothConnected(this@SettleIslandService, dev)
+                }
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT -> {
                     refresh()
                     return
@@ -1021,15 +1027,9 @@ class SettleIslandService : NotificationListenerService() {
                 addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
                 addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
                 addAction("android.media.VOLUME_CHANGED_ACTION")
-            }
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(sysReceiver, sysFilter, Context.RECEIVER_EXPORTED) else registerReceiver(sysReceiver, sysFilter)
-        } catch (_: Exception) {}
-        try {
-            val evFilter = IntentFilter().apply {
-                addAction(Intent.ACTION_BATTERY_CHANGED)
                 addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
             }
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(sysEventsReceiver, evFilter, Context.RECEIVER_EXPORTED) else registerReceiver(sysEventsReceiver, evFilter)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(sysReceiver, sysFilter, Context.RECEIVER_EXPORTED) else registerReceiver(sysReceiver, sysFilter)
         } catch (_: Exception) {}
         lastAirplaneModeState = try {
             android.provider.Settings.Global.getInt(contentResolver, android.provider.Settings.Global.AIRPLANE_MODE_ON, 0)
@@ -1525,7 +1525,7 @@ class SettleIslandService : NotificationListenerService() {
                             IslandView.fftMid = (midSum / 960f).coerceIn(0f, 1f)
                             IslandView.fftTreble = (trebSum / 1200f).coerceIn(0f, 1f)
                         }
-                    }, Visualizer.getMaxCaptureRate() / 2, false, true)
+                    }, Visualizer.getMaxCaptureRate(), false, true)
                     enabled = true
                 }
                 viz = v
@@ -1553,7 +1553,7 @@ class SettleIslandService : NotificationListenerService() {
         try { cm?.unregisterTorchCallback(torchCb) } catch (_: Throwable) {}
         try { cm?.unregisterAvailabilityCallback(camAvailCb) } catch (_: Throwable) {}
         try { unregisterReceiver(sysReceiver) } catch (_: Throwable) {}
-        try { unregisterReceiver(sysEventsReceiver) } catch (_: Throwable) {}
+        // sysEventsReceiver merged into sysReceiver
         val rv = rootView
         if (rv != null) {
             try { wm.removeView(rv) } catch (_: Throwable) {}

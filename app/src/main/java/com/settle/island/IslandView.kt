@@ -661,6 +661,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private val agcPeak = FloatArray(4) { 28f }
     private val bars = FloatArray(4); private var bass = 0f
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
+    private val tmpTextPaint = android.text.TextPaint()
     private val clip = Path(); private val edge = Path(); private val icon = Path(); private val gooPath = Path()
     private val gradMatrix = Matrix()
     private val collapse = Runnable { if (!demo && !notifActive && !sysAlertActive && !torchActive && !cfg.dragMode) setExpanded(false) }
@@ -1543,10 +1544,10 @@ class IslandView(ctx: Context) : View(ctx) {
                 }
             }
             val raw = if (c == 0) 0f else (peak * 0.65f + (sum / c) * 0.35f)
-            if (raw > 1.2f) anySignal = true
-            agcPeak[b] = max(raw, max(16f, agcPeak[b] * 0.992f))
+            if (raw > 0.25f) anySignal = true
+            agcPeak[b] = max(raw, max(4f, agcPeak[b] * 0.955f))
             val norm = ((raw / agcPeak[b]) * cfg.vizGain).coerceIn(0f, 1f)
-            out[b] = norm.pow(0.78f)
+            out[b] = norm.pow(0.68f)
         }
         if (anySignal) {
             ext = out
@@ -3063,9 +3064,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val springDt = if (lastSpringFrameMs == 0L) 0.016f else ((nowSpringMs - lastSpringFrameMs).coerceIn(1L, 48L) / 1000f)
         lastSpringFrameMs = nowSpringMs
         val smoothK = (1f - kotlin.math.exp(-22f * springDt)).coerceIn(0.08f, 0.65f)
-        if (playing) {
-            AudioSyncEngine.ensureRunning(context)
-        }
+        // Single Visualizer owned by SettleIslandService.ensureViz()
         if (kotlin.math.abs(pageSlideOffset) > 0.5f) {
             pageSlideOffset *= 0.72f
         } else {
@@ -4618,7 +4617,7 @@ class IslandView(ctx: Context) : View(ctx) {
         p.color = Color.WHITE
         val label = if (dlPercent >= 100) "Downloaded" else dlTitle
         val maxW = (w - dp(92f)).coerceAtLeast(dp(40f))
-        val trimmed = android.text.TextUtils.ellipsize(label, android.text.TextPaint(p), maxW, android.text.TextUtils.TruncateAt.END).toString()
+        val trimmed = android.text.TextUtils.ellipsize(label, tmpTextPaint.apply { set(p) }, maxW, android.text.TextUtils.TruncateAt.END).toString()
         c.drawText(trimmed, dp(35f), cy + dp(3.8f), p)
 
         val pctTxt = "${dlPercent}%"
@@ -4701,7 +4700,7 @@ class IslandView(ctx: Context) : View(ctx) {
             p.color = Color.WHITE
             val maxW = (w - dp(95f)).coerceAtLeast(dp(40f))
             val trimmed = android.text.TextUtils.ellipsize(
-                callCaller, android.text.TextPaint(p), maxW, android.text.TextUtils.TruncateAt.END
+                callCaller, tmpTextPaint.apply { set(p) }, maxW, android.text.TextUtils.TruncateAt.END
             ).toString()
             c.drawText(trimmed, dp(34f), cy + dp(4f), p)
 
@@ -4822,7 +4821,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 c.drawRoundRect(clipSlotRects[0], dp(10f), dp(10f), p)
                 p.color = Color.argb((235f * alphaFrac).toInt(), 248, 250, 252)
                 val label = android.text.TextUtils.ellipsize(
-                    "CLIP: $latest", android.text.TextPaint(p), maxChipW - dp(10f), android.text.TextUtils.TruncateAt.END
+                    "CLIP: $latest", tmpTextPaint.apply { set(p) }, maxChipW - dp(10f), android.text.TextUtils.TruncateAt.END
                 ).toString()
                 c.drawText(label, dp(21f), dockTop + dp(13f), p)
             }

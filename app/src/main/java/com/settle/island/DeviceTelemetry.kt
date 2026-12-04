@@ -143,32 +143,37 @@ object DeviceTelemetry {
         }
     }
 
-    @Suppress("MissingPermission")
-    private fun readA2dpCodec(c: Context, adapter: BluetoothAdapter, dev: BluetoothDevice): String {
-        var result = ""
-        try {
-            adapter.getProfileProxy(c, object : BluetoothProfile.ServiceListener {
-                override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
-                    try {
-                        if (proxy != null) {
-                            val status = proxy.javaClass.getMethod("getCodecStatus", BluetoothDevice::class.java).invoke(proxy, dev)
-                            val cfg = status?.javaClass?.getMethod("getCodecConfig")?.invoke(status)
-                            val type = cfg?.javaClass?.getMethod("getCodecType")?.invoke(cfg) as? Int ?: -1
-                            cachedCodec = mapCodecType(type)
-                            cachedCodecDev = dev.address
-                        }
-                    } catch (_: Throwable) {}
-                    try { adapter.closeProfileProxy(profile, proxy) } catch (_: Throwable) {}
-                }
-                override fun onServiceDisconnected(profile: Int) {}
-            }, BluetoothProfile.A2DP)
-            if (cachedCodecDev == dev.address) result = cachedCodec
-        } catch (_: Throwable) {}
-        return result
-    }
-
+    @Volatile private var a2dpProxy: BluetoothProfile? = null
+    @Volatile private var a2dpProxyRequested = false
     @Volatile private var cachedCodec: String = ""
     @Volatile private var cachedCodecDev: String = ""
+
+    @Suppress("MissingPermission")
+    private fun readA2dpCodec(c: Context, adapter: BluetoothAdapter, dev: BluetoothDevice): String {
+        try {
+            val existing = a2dpProxy
+            if (existing != null) {
+                val status = existing.javaClass.getMethod("getCodecStatus", BluetoothDevice::class.java).invoke(existing, dev)
+                val cfg = status?.javaClass?.getMethod("getCodecConfig")?.invoke(status)
+                val type = cfg?.javaClass?.getMethod("getCodecType")?.invoke(cfg) as? Int ?: -1
+                cachedCodec = mapCodecType(type)
+                cachedCodecDev = dev.address
+            } else if (!a2dpProxyRequested) {
+                a2dpProxyRequested = true
+                adapter.getProfileProxy(c.applicationContext, object : BluetoothProfile.ServiceListener {
+                    override fun onServiceConnected(profile: Int, proxy: BluetoothProfile?) {
+                        a2dpProxy = proxy
+                    }
+                    override fun onServiceDisconnected(profile: Int) {
+                        a2dpProxy = null
+                        a2dpProxyRequested = false
+                    }
+                }, BluetoothProfile.A2DP)
+            }
+            if (cachedCodecDev == dev.address) return cachedCodec
+        } catch (_: Throwable) {}
+        return ""
+    }
 
     private fun mapCodecType(type: Int): String = when (type) {
         0 -> "SBC"

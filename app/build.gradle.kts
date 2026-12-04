@@ -58,9 +58,6 @@ android {
     buildFeatures {
         compose = false
     }
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
 }
 
 dependencies {
