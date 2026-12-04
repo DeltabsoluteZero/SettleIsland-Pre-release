@@ -772,6 +772,7 @@ class IslandView(ctx: Context) : View(ctx) {
         } catch (_: Throwable) {}
         fpsRunning = false
         removeCallbacks(fpsPulseRunnable)
+        removeCallbacks(pendingPillExpand)
         Choreographer.getInstance().removeFrameCallback(frameCb)
         super.onDetachedFromWindow()
     }
