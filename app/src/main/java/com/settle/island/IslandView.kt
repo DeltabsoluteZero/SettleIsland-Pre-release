@@ -412,12 +412,13 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun isExpandedLayoutBounds(): Boolean {
-        return expanded || k > 0.18f || kW > 0.18f || kH > 0.18f
+        return expanded || k > 0.01f || kW > 0.01f || kH > 0.01f
     }
 
     private fun wC(): Float {
-        val fpsExtra = if (((cfg.showFpsPill && !expanded && !playing) && !playing) && !hasGap()) 34f else 0f
-        val netExtra = if ((cfg.showNetSpeed && !playing) && !hasGap()) 44f else 0f
+        val mediaShown = playing || demo || title.isNotEmpty()
+        val fpsExtra = if (cfg.showFpsPill && !expanded && !mediaShown && !hasGap()) 34f else 0f
+        val netExtra = if (cfg.showNetSpeed && !mediaShown && !hasGap()) 44f else 0f
         val base = if (hasGap()) cfg.gap + (cfg.shape.cw - cfg.shape.gap) else cfg.shape.cw + fpsExtra + netExtra
         return min(dp(base), resources.displayMetrics.widthPixels - 24 * resources.displayMetrics.density)
     }
@@ -5983,6 +5984,18 @@ class IslandView(ctx: Context) : View(ctx) {
         }
 
         // ---- SWAPPED SPLIT-BUBBLE PRIMARY SLOT (Timer/Stopwatch/Download in main pill) ------
+        if ((hasSplitBubble() || LiveActivityHub.getSwipeableCards().size > 1) && kc < 0.25f) {
+            val brA = ((1f - kc / 0.25f) * 145f).toInt().coerceIn(0, 145)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(1.5f)
+            p.strokeCap = Paint.Cap.ROUND
+            p.color = Color.argb(brA, 220, 232, 248)
+            val brH = h * 0.42f
+            val brTop = (h - brH) * 0.5f
+            c.drawArc(dp(2.5f), brTop, dp(8.5f), brTop + brH, 125f, 110f, false, p)
+            c.drawArc(w - dp(8.5f), brTop, w - dp(2.5f), brTop + brH, -55f, 110f, false, p)
+            p.style = Paint.Style.FILL
+        }
         if (hasSplitBubble() && splitSwapped && kc < 0.35f) {
             val swapCol = when {
                 IslandView.timerMode == 1 -> Color.rgb(251, 146, 60)
@@ -6126,8 +6139,10 @@ class IslandView(ctx: Context) : View(ctx) {
 
         var compactTagW = 0f
         val compactTag = buildString {
-            if ((cfg.showNetSpeed && !playing) && kc < 0.35f) append("↓$netSpeedLabel ")
-            if (((cfg.showFpsPill && !expanded && !playing) && !playing) && kc < 0.35f) append("${currentFps}fps")
+            if (title.isEmpty() && !playing && !demo && kc < 0.35f) {
+                if (cfg.showNetSpeed) append("↓$netSpeedLabel ")
+                if (cfg.showFpsPill && !expanded) append("${currentFps}fps")
+            }
         }.trim()
         if (compactTag.isNotEmpty() && kc < 0.35f) {
             p.typeface = boldTypeface; p.textSize = dp(10f)

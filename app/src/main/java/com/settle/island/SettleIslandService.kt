@@ -318,8 +318,8 @@ class SettleIslandService : NotificationListenerService() {
                 Intent.ACTION_POWER_CONNECTED -> {
                     val (pct, _) = DeviceTelemetry.batteryInfo(this@SettleIslandService)
                     val watts = DeviceTelemetry.chargingWatts(this@SettleIslandService)
-                    val titleTxt = if (watts > 0) "${watts}W Charging" else "Charging"
-                    island?.showSystemAlert(titleTxt, "$pct%", Color.rgb(61, 220, 151), "bolt", 2800L)
+                    val titleTxt = if (watts > 0) "${watts}W" else "Charging"
+                    island?.showSystemAlert(titleTxt, "$pct%", Color.rgb(52, 211, 153), "bolt", 3200L)
                     refresh()
                 }
                 Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
