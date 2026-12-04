@@ -1999,7 +1999,8 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Throwable) {}
             }
 
-            targetContainer.addView(card, 0)
+            val insertIdx = (0 until targetContainer.childCount).firstOrNull { targetContainer.getChildAt(it) is ScrollView } ?: targetContainer.childCount
+            targetContainer.addView(card, insertIdx)
         } catch (_: Throwable) {}
     }
 
@@ -2167,7 +2168,8 @@ class MainActivity : AppCompatActivity() {
             }
             row.addView(shareBtn)
             row.addView(otaBtn)
-            container.addView(row, minOf(1, container.childCount))
+            val insertIdx = (0 until container.childCount).firstOrNull { container.getChildAt(it) is ScrollView } ?: container.childCount
+            container.addView(row, insertIdx)
         } catch (_: Throwable) {}
     }
 

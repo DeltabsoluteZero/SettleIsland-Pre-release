@@ -1781,6 +1781,8 @@ class IslandView(ctx: Context) : View(ctx) {
             if (touchHeld) triggerTouchReleaseWobble()
             touchHeld = false
             scrubbingTrack = false
+            scrubbingTorch = false
+            lastTorchStep = -1
             scrubbingVolume = false
             lastVolStep = -1
             scrubFrac = -1f
@@ -2068,6 +2070,25 @@ class IslandView(ctx: Context) : View(ctx) {
                 touchHeld = true
                 swipeDownX = ev.x
                 swipeDownY = ev.y
+                val torchStackOff = if (isStackedTimerTorch()) dp(58f) else 0f
+                val torchTrackTop = o + torchStackOff + dp(56f)
+                if (torchActive && cfg.flashlightPill && !notifActive && !callActive && !sysAlertActive &&
+                    ev.y in torchTrackTop..(bh - dp(8f)) && localX in dp(12f)..(bw - dp(12f))) {
+                    scrubbingTorch = true
+                    val trackL = bLeft + dp(16f)
+                    val trackR = (bLeft + bw - dp(16f)).coerceAtLeast(trackL + dp(20f))
+                    val frac = ((ev.x - trackL) / (trackR - trackL)).coerceIn(0f, 1f)
+                    torchFrac = frac
+                    if (torchMaxLevel > 1) {
+                        val step = (frac * torchMaxLevel).roundToInt().coerceIn(1, torchMaxLevel)
+                        lastTorchStep = step
+                        torchLevel = step
+                        onSetTorchLevel(step)
+                    }
+                    if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    invalidate()
+                    return true
+                }
                 val volTop = o + dp(122f)
                 val volBot = o + dp(132f)
                 if (hasMediaTrack && !quickDockOpen && ev.y in volTop..volBot && localX in dp(18f)..(bw - dp(18f))) {
@@ -2245,6 +2266,13 @@ class IslandView(ctx: Context) : View(ctx) {
                                 return true
                             }
                         }
+                    }
+                    val torchStackOff = if (isStackedTimerTorch()) dp(58f) else 0f
+                    if (localX >= bw - dp(54f) && ev.y in (o + torchStackOff)..(o + torchStackOff + dp(56f))) {
+                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                        onToggleTorchOff()
+                        invalidate()
+                        return true
                     }
                     if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
                     collapseNow()
