@@ -222,10 +222,13 @@ object LiquidGlassAppTheme {
                     view.cardElevation = 0f
                     view.background = LiquidGlassCardDrawable(
                         cornerRadiusPx = dpF(ctx, 22f),
-                        tintColor = Color.argb(46, 215, 238, 255),
-                        rimAlpha = 215
+                        tintColor = Color.argb(52, 210, 235, 255),
+                        rimAlpha = 220
                     )
-                    applyCardBlurEffect(view, true)
+                    view.setTag(TAG_STYLED, true)
+                } else if (view is com.google.android.material.bottomnavigation.BottomNavigationView) {
+                    saveOriginalState(view)
+                    view.setBackgroundColor(Color.argb(95, 14, 18, 30))
                     view.setTag(TAG_STYLED, true)
                 } else if (bg is ColorDrawable && depth in 1..4 && Color.alpha(bg.color) > 160) {
                     saveOriginalState(view)
