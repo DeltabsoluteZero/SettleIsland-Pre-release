@@ -112,7 +112,8 @@ object Prefs {
         val cubicY1: Float = 1.00f,
         val cubicX2: Float = 0.36f,
         val cubicY2: Float = 1.00f,
-        val pillLongPressAction: String = "open"
+        val pillLongPressAction: String = "open",
+        val pillDoubleTapAction: String = "none"
     )
 
     fun readContactRules(s: SharedPreferences): List<ContactRule> {
@@ -282,7 +283,8 @@ object Prefs {
             cubicY1 = readFloat(s, "cubicY1", 1.00f).coerceIn(0f, 1.5f),
             cubicX2 = readFloat(s, "cubicX2", 0.36f).coerceIn(0.01f, 0.99f),
             cubicY2 = readFloat(s, "cubicY2", 1.00f).coerceIn(0f, 1.5f),
-            pillLongPressAction = readStr(s, "pillLongPressAction", "open")
+            pillLongPressAction = readStr(s, "pillLongPressAction", "open"),
+            pillDoubleTapAction = readStr(s, "pillDoubleTapAction", "none")
         )
     }
 

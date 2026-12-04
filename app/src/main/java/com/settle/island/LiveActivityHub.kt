@@ -555,6 +555,41 @@ object LiveActivityHub {
     // ---------------------------------------------------------------------
     // 4. Lockscreen, Fullscreen Landscape & Blacklisted App Visibility Guard
     // ---------------------------------------------------------------------
+    @Volatile private var cachedFgPkg: String? = null
+    @Volatile private var cachedFgAtMs: Long = 0L
+
+    private fun resolveForegroundPackage(ctx: Context): String? {
+        val elapsed = SystemClock.uptimeMillis()
+        if (elapsed - cachedFgAtMs < 400L) return cachedFgPkg
+        cachedFgAtMs = elapsed
+        return try {
+            val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return cachedFgPkg
+            val now = System.currentTimeMillis()
+            val events = usm.queryEvents(now - 12_000L, now)
+            val ev = android.app.usage.UsageEvents.Event()
+            var latestPkg: String? = null
+            var latestTs = 0L
+            val resumedType = if (Build.VERSION.SDK_INT >= 29) android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED
+            else @Suppress("DEPRECATION") android.app.usage.UsageEvents.Event.MOVE_TO_FOREGROUND
+            while (events.hasNextEvent()) {
+                events.getNextEvent(ev)
+                if (ev.eventType == resumedType && ev.timeStamp >= latestTs) {
+                    latestTs = ev.timeStamp
+                    latestPkg = ev.packageName
+                }
+            }
+            if (latestPkg != null) {
+                cachedFgPkg = latestPkg
+            } else {
+                val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 15_000L, now)
+                cachedFgPkg = stats?.maxByOrNull { it.lastTimeUsed }?.packageName ?: cachedFgPkg
+            }
+            cachedFgPkg
+        } catch (_: Throwable) {
+            cachedFgPkg
+        }
+    }
+
     fun shouldHideIsland(ctx: Context, cfg: Prefs.Cfg): Boolean {
         // A. Hide on Lockscreen if enabled
         if (cfg.hideLockscreen) {
@@ -568,15 +603,10 @@ object LiveActivityHub {
             if (orient == Configuration.ORIENTATION_LANDSCAPE) return true
         }
 
-        // C. Foreground Blacklisted App check (via UsageStatsManager when granted)
+        // C. Foreground Blacklisted App check (via UsageEvents ACTIVITY_RESUMED with 400ms cache)
         if (cfg.blockedApps.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            try {
-                val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-                val now = System.currentTimeMillis()
-                val stats = usm?.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 15_000L, now)
-                val topPkg = stats?.maxByOrNull { it.lastTimeUsed }?.packageName
-                if (topPkg != null && topPkg in cfg.blockedApps) return true
-            } catch (_: Throwable) {}
+            val topPkg = resolveForegroundPackage(ctx)
+            if (topPkg != null && topPkg in cfg.blockedApps) return true
         }
         return false
     }

@@ -450,6 +450,32 @@ class MainActivity : AppCompatActivity() {
             put("glassOpacity", v)
             put("bg", "glass")
         }
+        val crossBlurSupported = if (Build.VERSION.SDK_INT >= 31) {
+            (getSystemService(android.view.WindowManager::class.java)?.isCrossWindowBlurEnabled == true)
+        } else false
+        lgCard.addView(TextView(this).apply {
+            text = if (crossBlurSupported) {
+                "Hardware Cross-Window Blur: Supported & Active"
+            } else {
+                "Hardware Cross-Window Blur: Blocked by ROM / Battery Saver (using optical frost)"
+            }
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+            setTextColor(if (crossBlurSupported) android.graphics.Color.rgb(52, 211, 153) else android.graphics.Color.rgb(251, 191, 36))
+            setPadding(0, dp(6), 0, dp(4))
+        })
+        if (!crossBlurSupported && Build.VERSION.SDK_INT >= 31) {
+            lgCard.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = "Open Developer Options (Check Window Blurs)"
+                isAllCaps = false
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                    } catch (_: Throwable) {
+                        toast("Enable Developer Options in Android Settings first")
+                    }
+                }
+            })
+        }
 
         // ── APP THEME & MATERIAL YOU ON/OFF CARD ───────────────────────────
         val spTheme = getSharedPreferences("island", Context.MODE_PRIVATE)
@@ -830,6 +856,22 @@ class MainActivity : AppCompatActivity() {
             c.pillLongPressAction
         ) { act ->
             put("pillLongPressAction", act)
+            renderActiveTab()
+        }
+
+        val dblTapCard = addM3Card("Double-Tap Gesture", "Optional shortcut when double-tapping the compact pill")
+        addM3ChipGroup(
+            dblTapCard,
+            listOf(
+                "Off (Instant Expand)" to "none",
+                "Play/Pause" to "play_pause",
+                "Next Track" to "next",
+                "Screenshot" to "screenshot",
+                "Lock Screen" to "lock"
+            ),
+            c.pillDoubleTapAction
+        ) { act ->
+            put("pillDoubleTapAction", act)
             renderActiveTab()
         }
 

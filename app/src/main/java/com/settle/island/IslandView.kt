@@ -664,6 +664,25 @@ class IslandView(ctx: Context) : View(ctx) {
     private val tmpTextPaint = android.text.TextPaint()
     private val clip = Path(); private val edge = Path(); private val icon = Path(); private val gooPath = Path()
     private val gradMatrix = Matrix()
+    private var cachedBorderLg: LinearGradient? = null
+    private var cachedBorderLgSig = 0L
+    private var cachedBorderSg: SweepGradient? = null
+    private var cachedBorderSgSig = 0L
+    private var cachedBeamSg: SweepGradient? = null
+    private var cachedBeamSgSig = 0L
+    private var lastPillTapMs = 0L
+    private val pendingPillExpand = Runnable {
+        if (!expanded && !cfg.dragMode) {
+            expanded = true
+            springVelK = 1.75f; velKW = 2.15f; velKH = 1.35f
+            jellyY = 0.045f
+            jellyX = -0.022f
+            if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            wasExpandedLayout = true
+            post { requestLayout() }
+            postInvalidateOnAnimation()
+        }
+    }
     private val collapse = Runnable { if (!demo && !notifActive && !sysAlertActive && !torchActive && !cfg.dragMode) setExpanded(false) }
     private val pendingSingleBodyTap = Runnable { if (expanded && !demo && !notifActive && !sysAlertActive && !torchActive && !cfg.dragMode) setExpanded(false) }
     private var x0 = 0f; private var y0 = 0f; private var longFired = false; private var zone = Z_BODY
@@ -2086,14 +2105,26 @@ class IslandView(ctx: Context) : View(ctx) {
                     carouselDragX = 0f
                     dismissDragY = 0f
                     if (abs(dx) < dp(16f) && abs(dy) < dp(16f)) {
-                        expanded = true
-                        springVelK = 1.75f; velKW = 2.15f; velKH = 1.35f
-                        jellyY = 0.045f
-                        jellyX = -0.022f
-                        if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                        wasExpandedLayout = true
-                        requestLayout()
-                        postInvalidateOnAnimation()
+                        if (cfg.pillDoubleTapAction == "none") {
+                            pendingPillExpand.run()
+                        } else {
+                            val tapNow = android.os.SystemClock.uptimeMillis()
+                            if (tapNow - lastPillTapMs <= 260L) {
+                                removeCallbacks(pendingPillExpand)
+                                lastPillTapMs = 0L
+                                if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                                when (cfg.pillDoubleTapAction) {
+                                    "play_pause" -> onAction("play")
+                                    "next" -> onAction("next")
+                                    "screenshot" -> SettleIslandService.instance?.performShizukuQuickAction("screenshot")
+                                    "lock" -> SettleIslandService.instance?.performShizukuQuickAction("lock")
+                                }
+                            } else {
+                                lastPillTapMs = tapNow
+                                removeCallbacks(pendingPillExpand)
+                                postDelayed(pendingPillExpand, 260L)
+                            }
+                        }
                     }
                     invalidate()
                     return true
@@ -5247,14 +5278,20 @@ class IslandView(ctx: Context) : View(ctx) {
                     val ux = w / diagLen
                     val uy = h / diagLen
                     val slide = (t * dp(46f)) % (diagLen * 2f)
-                    val lg = LinearGradient(0f, 0f, w, h, intArrayOf(c1, c2, c1), null, Shader.TileMode.REPEAT)
+                    val lgSig = (w.toBits().toLong() shl 32) xor h.toBits().toLong() xor (c1.toLong() * 31L + c2.toLong())
+                    val lg = cachedBorderLg?.takeIf { cachedBorderLgSig == lgSig } ?: LinearGradient(0f, 0f, w, h, intArrayOf(c1, c2, c1), null, Shader.TileMode.REPEAT).also {
+                        cachedBorderLg = it; cachedBorderLgSig = lgSig
+                    }
                     gradMatrix.setTranslate(ux * slide, uy * slide)
                     lg.setLocalMatrix(gradMatrix)
                     p.shader = lg
                     c.drawPath(edge, p)
                     p.shader = null
                 } else if (cfg.bg == "neon" || cfg.bg == "glass") {
-                    val sg = SweepGradient(w / 2f, h / 2f, intArrayOf(c1, c2, c1), null)
+                    val sgSig = (w.toBits().toLong() shl 32) xor h.toBits().toLong() xor (c1.toLong() * 31L + c2.toLong())
+                    val sg = cachedBorderSg?.takeIf { cachedBorderSgSig == sgSig } ?: SweepGradient(w / 2f, h / 2f, intArrayOf(c1, c2, c1), null).also {
+                        cachedBorderSg = it; cachedBorderSgSig = sgSig
+                    }
                     p.shader = sg
                     c.drawPath(edge, p)
                     p.shader = null
@@ -5278,11 +5315,12 @@ class IslandView(ctx: Context) : View(ctx) {
             val beamTail = Color.argb(0, Color.red(acc), Color.green(acc), Color.blue(acc))
             val beamMid = Color.argb((210 * dim).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
             val beamHead = Color.argb((255 * dim).toInt(), 255, 255, 255)
-            val sg = SweepGradient(
+            val beamSig = (w.toBits().toLong() shl 32) xor h.toBits().toLong() xor (beamMid.toLong() * 31L + beamHead.toLong())
+            val sg = cachedBeamSg?.takeIf { cachedBeamSgSig == beamSig } ?: SweepGradient(
                 w / 2f, h / 2f,
                 intArrayOf(beamTail, beamTail, beamMid, beamHead, beamTail),
                 floatArrayOf(0f, 0.72f, 0.90f, 0.98f, 1f)
-            )
+            ).also { cachedBeamSg = it; cachedBeamSgSig = beamSig }
             gradMatrix.setRotate((t * 145f) % 360f, w / 2f, h / 2f)
             sg.setLocalMatrix(gradMatrix)
             p.shader = sg
