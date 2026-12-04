@@ -259,7 +259,7 @@ object LiveActivityHub {
         val combined = "$title $text $sub".lowercase()
 
         // A. System Clock Timer & Stopwatch Sync
-        val isClockPkg = pkg in clockPackages || pkg.contains("clock") || pkg.contains("deskclock")
+        val isClockPkg = pkg in clockPackages || pkg.contains("deskclock")
         val usesChrono = ex.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
         val isCountdown = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             ex.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
@@ -359,12 +359,12 @@ object LiveActivityHub {
     }
 
     fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        val pkg = sbn?.packageName ?: return
+        val key = sbn?.key ?: return
         var changed = false
-        if (timerItem?.pkg == pkg) { timerItem = null; changed = true }
-        if (navItem?.pkg == pkg) { navItem = null; changed = true }
-        if (callItem?.pkg == pkg) { callItem = null; changed = true }
-        if (notificationItem?.pkg == pkg) { notificationItem = null; changed = true }
+        if (timerItem?.sbnKey == key) { timerItem = null; changed = true }
+        if (navItem?.sbnKey == key) { navItem = null; changed = true }
+        if (callItem?.sbnKey == key) { callItem = null; changed = true }
+        if (notificationItem?.sbnKey == key) { notificationItem = null; changed = true }
         if (changed) SettleIslandService.instance?.refresh()
     }
 
@@ -505,10 +505,8 @@ object LiveActivityHub {
     fun cycleAudioOutput(ctx: Context): String {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return currentOutputLabel
         try {
-            // Open Android System Media Output panel if available (Android 11+), while also toggling speaker routing
-            val nextSpeaker = !am.isSpeakerphoneOn
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = nextSpeaker
+            // Open Android System Media Output panel on Android 11+; fall back to speaker toggle otherwise
+            var openedPanel = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val panelIntent = Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").apply {
                     setPackage("com.android.systemui")
@@ -516,7 +514,12 @@ object LiveActivityHub {
                 }
                 if (ctx.packageManager.resolveActivity(panelIntent, 0) != null) {
                     ctx.startActivity(panelIntent)
+                    openedPanel = true
                 }
+            }
+            if (!openedPanel) {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = !am.isSpeakerphoneOn
             }
         } catch (_: Throwable) {}
         return refreshOutputLabel(ctx)

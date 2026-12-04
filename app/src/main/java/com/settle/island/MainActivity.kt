@@ -46,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQ_PICK_FONT = 4102
         private const val REQ_PICK_SFX = 4103
+        @Volatile private var crashHandlerInstalled = false
     }
 
     private var activeTab = 0
@@ -61,14 +62,23 @@ class MainActivity : AppCompatActivity() {
 
     private val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuGrantHelper.REQ_CODE_SHIZUKU) {
-            runOnUiThread {
-                if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                    val (_, msg) = ShizukuGrantHelper.grantAllPermissions(this)
-                    toast(msg)
-                } else {
-                    toast("Shizuku permission denied")
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                Thread {
+                    val (_, msg) = ShizukuGrantHelper.grantAllPermissions(applicationContext)
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            toast(msg)
+                            if (activeTab == 4) renderActiveTab()
+                        }
+                    }
+                }.start()
+            } else {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        toast("Shizuku permission denied")
+                        if (activeTab == 4) renderActiveTab()
+                    }
                 }
-                if (activeTab == 4) renderActiveTab()
             }
         }
     }
@@ -82,14 +92,18 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // STARTUP_CRASH_GUARD
         // GLOBAL_CRASH_RECORDER
-        val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            try {
-                getSharedPreferences("island_crash", Context.MODE_PRIVATE).edit()
-                    .putString("last_crash", android.util.Log.getStackTraceString(throwable))
-                    .apply()
-            } catch (_: Throwable) {}
-            prevHandler?.uncaughtException(thread, throwable)
+        if (!crashHandlerInstalled) {
+            crashHandlerInstalled = true
+            val appCtx = applicationContext
+            val prevHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                try {
+                    appCtx.getSharedPreferences("island_crash", Context.MODE_PRIVATE).edit()
+                        .putString("last_crash", android.util.Log.getStackTraceString(throwable))
+                        .apply()
+                } catch (_: Throwable) {}
+                prevHandler?.uncaughtException(thread, throwable)
+            }
         }
         super.onCreate(savedInstanceState)
         LiquidGlassAppTheme.apply(this)
@@ -2019,6 +2033,11 @@ class MainActivity : AppCompatActivity() {
                     is Long -> ed.putLong(k, v)
                     is Double -> ed.putFloat(k, v.toFloat())
                     is String -> ed.putString(k, v)
+                    is org.json.JSONArray -> {
+                        val set = LinkedHashSet<String>()
+                        for (i in 0 until v.length()) set.add(v.getString(i))
+                        ed.putStringSet(k, set)
+                    }
                 }
             }
             ed.apply()
@@ -2069,7 +2088,11 @@ class MainActivity : AppCompatActivity() {
                     readTimeout = 8000
                     setRequestProperty("Accept", "application/vnd.github+json")
                 }
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val body = try {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
                 val json = org.json.JSONObject(body)
                 val tag = json.optString("tag_name", "Latest")
                 val notes = json.optString("body", "No changelog notes provided.").ifBlank { "Bug fixes and visual improvements." }
@@ -2086,6 +2109,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     android.app.AlertDialog.Builder(this)
                         .setTitle("Release $tag")
                         .setMessage(notes)

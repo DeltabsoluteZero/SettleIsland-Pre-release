@@ -438,7 +438,6 @@ class SettleIslandService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (sbn?.notification?.category == android.app.Notification.CATEGORY_CALL) IslandView.clearActiveCall()
         LiveActivityHub.onNotificationRemoved(sbn)
-        SettleIslandService.instance?.clearLive()
         if (sbn == null) return
         if (sbn.key == activeTimerKey) {
             activeTimerKey = null
@@ -778,7 +777,7 @@ class SettleIslandService : NotificationListenerService() {
             setOnClickListener { submitInlineReply() }
         }
         val closeBtn = TextView(this).apply {
-            text = ""
+            text = "✕"
             setTextColor(Color.argb(190, 255, 255, 255))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(dpI(6f), dpI(6f), dpI(6f), dpI(6f))
@@ -1085,17 +1084,7 @@ class SettleIslandService : NotificationListenerService() {
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {
         super.onTaskRemoved(rootIntent)
         try {
-            val restartIntent = android.content.Intent(applicationContext, SettleIslandService::class.java)
-            val pi = android.app.PendingIntent.getService(
-                applicationContext, 991, restartIntent,
-                android.app.PendingIntent.FLAG_ONE_SHOT or android.app.PendingIntent.FLAG_IMMUTABLE
-            )
-            val am = getSystemService(android.content.Context.ALARM_SERVICE) as? android.app.AlarmManager
-            am?.set(
-                android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                android.os.SystemClock.elapsedRealtime() + 800L,
-                pi
-            )
+            requestRebind(ComponentName(applicationContext, SettleIslandService::class.java))
         } catch (_: Throwable) {}
     }
 
@@ -1236,6 +1225,10 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun refresh() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            h.post { refresh() }
+            return
+        }
         updateBatteryTemperature()
         updateForegroundGameState()
         cfg = Prefs.read(this); val latestCfg = cfg

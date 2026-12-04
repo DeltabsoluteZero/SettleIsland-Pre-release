@@ -99,15 +99,10 @@ object UpdateChecker {
 
         val currentDisplay = if (savedSha.isNotEmpty()) "$appVer ($savedSha)" else appVer
 
-        // Initialize baseline on first scan if never recorded, or compare
         val hasUpdate = when {
-            releaseTag.isNotEmpty() && !releaseTag.trimStart('v').equals(appVer.trimStart('v'), ignoreCase = true) -> true
+            releaseTag.isNotEmpty() && isNewerVersion(releaseTag, appVer) -> true
             latestSha.isNotEmpty() && savedSha.isNotEmpty() && latestSha != savedSha -> true
             else -> false
-        }
-
-        if (savedSha.isEmpty() && latestSha.isNotEmpty()) {
-            sp.edit().putString("installed_sha", latestSha).apply()
         }
 
         val notes = buildString {
@@ -128,6 +123,18 @@ object UpdateChecker {
             htmlUrl = if (apkUrl != null) releaseHtml else if (releaseTag.isNotEmpty()) releaseHtml else ACTIONS_URL,
             latestSha = latestSha
         )
+    }
+
+    private fun isNewerVersion(remote: String, current: String): Boolean {
+        val rParts = remote.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val cParts = current.trimStart('v', 'V').split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val len = maxOf(rParts.size, cParts.size)
+        for (i in 0 until len) {
+            val r = rParts.getOrElse(i) { 0 }
+            val c = cParts.getOrElse(i) { 0 }
+            if (r != c) return r > c
+        }
+        return false
     }
 
     fun markInstalled(ctx: Context, sha: String) {
@@ -152,7 +159,8 @@ object UpdateChecker {
             }
             val code = c.responseCode
             if (code in 301..308) {
-                val loc = c.getHeaderField("Location") ?: break
+                val loc = c.getHeaderField("Location")
+                if (loc == null) { c.disconnect(); break }
                 currentUrl = URL(URL(currentUrl), loc).toString()
                 c.disconnect()
             } else {

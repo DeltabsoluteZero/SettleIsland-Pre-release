@@ -277,7 +277,7 @@ object Prefs {
     fun applyPreset(c: Context, preset: String) {
         val e = sp(c).edit()
         when (preset) {
-            "apple" -> e
+            "apple", "album" -> e
                 .putString("bg", "black")
                 .putString("accent", "art")
                 .putString("viz", "bars")
@@ -299,7 +299,7 @@ object Prefs {
                 .putBoolean("showAlbumArt", true)
                 .putBoolean("spinArt", false)
                 .putBoolean("showVizCompact", true)
-            "cyber" -> e
+            "cyber", "neon" -> e
                 .putString("bg", "neon")
                 .putString("accent", "violet")
                 .putString("viz", "ring")
@@ -321,6 +321,17 @@ object Prefs {
                 .putBoolean("showAlbumArt", false)
                 .putBoolean("spinArt", false)
                 .putBoolean("showVizCompact", false)
+            "rgb" -> e
+                .putString("bg", "black")
+                .putString("accent", "art")
+                .putString("viz", "bars")
+                .putString("notifParticles", "sparks")
+                .putFloat("glow", 120f)
+                .putBoolean("movingGradient", true)
+                .putBoolean("borderBeam", true)
+                .putBoolean("showAlbumArt", true)
+                .putBoolean("spinArt", false)
+                .putBoolean("showVizCompact", true)
         }
         e.apply()
     }
@@ -403,6 +414,11 @@ object Prefs {
                     is Long -> e.putLong(k, v)
                     is Double -> e.putFloat(k, v.toFloat())
                     is String -> e.putString(k, v)
+                    is JSONArray -> {
+                        val set = LinkedHashSet<String>()
+                        for (i in 0 until v.length()) set.add(v.getString(i))
+                        e.putStringSet(k, set)
+                    }
                 }
             }
             e.apply()
