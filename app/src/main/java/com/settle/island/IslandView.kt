@@ -1605,8 +1605,8 @@ class IslandView(ctx: Context) : View(ctx) {
     override fun onMeasure(w: Int, h: Int) {
         val activeBig = isExpandedLayoutBounds()
         if (activeBig) {
-            val targetH = max(hE(), smoothHE)
-            setMeasuredDimension((wE() + dp(6f)).roundToInt(), (targetH + dp(6f)).roundToInt())
+            val targetH = hE()
+            setMeasuredDimension((wE() + dp(6f)).roundToInt(), (targetH + dp(10f)).roundToInt())
         } else {
             val splitPad = if (hasSplitBubble()) (hC() + dp(10f)).roundToInt() else 0
             setMeasuredDimension(
@@ -2979,9 +2979,12 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     fun applyConfig(newCfg: Prefs.Cfg) {
+        val prevCfg = cfg
         cfg = newCfg
-        cachedFontKey = ""
-        p.typeface = resolveActiveTypeface()
+        if (prevCfg.font != newCfg.font || prevCfg.customFontRev != newCfg.customFontRev) {
+            cachedFontKey = ""
+            p.typeface = resolveActiveTypeface()
+        }
         val nowSpringMs = android.os.SystemClock.uptimeMillis()
         val springDt = if (lastSpringFrameMs == 0L) 0.016f else ((nowSpringMs - lastSpringFrameMs).coerceIn(1L, 48L) / 1000f)
         lastSpringFrameMs = nowSpringMs
@@ -4856,7 +4859,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     wobblyVelX = 0f
                     wobblyVelY = 0f
                 }
-                requestLayout()
+                post { requestLayout() }
             }
             postInvalidateOnAnimation()
         } else {
@@ -4879,7 +4882,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     wobblyVelX = 0f
                     wobblyVelY = 0f
                 }
-                requestLayout()
+                post { requestLayout() }
             }
         }
 
@@ -4907,14 +4910,18 @@ class IslandView(ctx: Context) : View(ctx) {
             if (abs(targetHE - smoothHE) < 0.5f && abs(velHE) < 1.5f) {
                 smoothHE = targetHE
                 velHE = 0f
-                if (expanded) requestLayout()
+                if (expanded) post { requestLayout() }
             }
             postInvalidateOnAnimation()
         } else {
             smoothHE = targetHE
             velHE = 0f
         }
-        syncAutoLayoutBounds()
+        val sigNow = computeLayoutSig()
+        if (sigNow != lastMeasuredLayoutSig) {
+            lastMeasuredLayoutSig = sigNow
+            post { requestLayout() }
+        }
 
         // Notification arrival spring (smooth drop-in + scale settle)
         if (notifActive && !prevNotifActive) {

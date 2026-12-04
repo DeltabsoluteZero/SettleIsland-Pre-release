@@ -943,13 +943,7 @@ class SettleIslandService : NotificationListenerService() {
             if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = LP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
         place()
-        v.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or_, ob ->
-            if ((r - l) != (or_ - ol) || (b - t) != (ob - ot)) {
-                try {
-                    if (container.isAttachedToWindow) wm.updateViewLayout(container, lp)
-                } catch (_: Exception) {}
-            }
-        }
+        // WRAP_CONTENT window resizes automatically via ViewRootImpl; avoid redundant wm.updateViewLayout twitching.
         wm.addView(container, lp)
             isOverlayActive = true
         rootView = container
@@ -1028,7 +1022,9 @@ class SettleIslandService : NotificationListenerService() {
         IslandView.forceReloadConfig(this)
         place()
         refresh()
-        try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
+        if (cfg.x != old.x || cfg.y != old.y || cfg.shape != old.shape || cfg.bg != old.bg || cfg.glassBlurRadius != old.glassBlurRadius) {
+            try { wm.updateViewLayout(rv, lp) } catch (_: Exception) {}
+        }
         if (cfg.dragMode != old.dragMode) {
             v.setDragAlignmentMode(cfg.dragMode)
         }
