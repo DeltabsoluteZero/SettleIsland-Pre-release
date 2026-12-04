@@ -161,10 +161,11 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val isOpiumStyle = spInit.getString("appDesignStyle", "opium") == "opium"
         val titleTv = TextView(this).apply {
-            text = "SettleIsland • Opium"
+            text = if (isOpiumStyle) "SettleIsland • Opium" else "SettleIsland"
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(if (isOpiumStyle) android.graphics.Color.WHITE else resolveAttrColor(com.google.android.material.R.attr.colorOnSurface))
         }
         statusSubtitle = TextView(this).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
@@ -470,6 +471,16 @@ class MainActivity : AppCompatActivity() {
         }
         addM3Switch(appThemeCard, "Material You Dynamic Colors", "Tint app surfaces from your wallpaper palette", dynEnabled) { dynOn ->
             spTheme.edit().putBoolean("appDynamicColors", dynOn).apply()
+            recreate()
+        }
+        val designStyle = spTheme.getString("appDesignStyle", "opium") ?: "opium"
+        addSectionHeader(appThemeCard, "App Design Style")
+        addM3ChipGroup(
+            appThemeCard,
+            listOf("Opium Obsidian" to "opium", "Default Material 3" to "default"),
+            designStyle
+        ) { sel ->
+            spTheme.edit().putString("appDesignStyle", sel).apply()
             recreate()
         }
         addSectionHeader(appThemeCard, "Theme Mode")
@@ -1658,12 +1669,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addM3Card(title: String, subtitle: String): LinearLayout {
+        val isOpium = getSharedPreferences("island", Context.MODE_PRIVATE).getString("appDesignStyle", "opium") == "opium"
         val card = MaterialCardView(this).apply {
-            radius = dp(22).toFloat()
-            cardElevation = 0f
-            strokeWidth = dp(1)
-            strokeColor = android.graphics.Color.argb(72, 148, 163, 184)
-            setCardBackgroundColor(android.graphics.Color.rgb(18, 21, 30))
+            if (isOpium) {
+                radius = dp(22).toFloat()
+                cardElevation = 0f
+                strokeWidth = dp(1)
+                strokeColor = android.graphics.Color.argb(72, 148, 163, 184)
+                setCardBackgroundColor(android.graphics.Color.rgb(18, 21, 30))
+            } else {
+                radius = dp(20).toFloat()
+                cardElevation = dp(1).toFloat()
+                strokeWidth = dp(1)
+                strokeColor = resolveAttrColor(com.google.android.material.R.attr.colorOutlineVariant)
+                setCardBackgroundColor(resolveAttrColor(com.google.android.material.R.attr.colorSurfaceContainer))
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(14) }

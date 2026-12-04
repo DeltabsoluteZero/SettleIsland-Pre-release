@@ -213,7 +213,21 @@ object LiquidGlassAppTheme {
 
         if (enabled) {
             if (!isStyled) {
-                if (bg is ColorDrawable && depth in 1..4 && Color.alpha(bg.color) > 160) {
+                if (view is com.google.android.material.card.MaterialCardView) {
+                    saveOriginalState(view)
+                    view.setTag(0x53494C4A, view.cardBackgroundColor)
+                    view.setTag(0x53494C4B, view.strokeWidth)
+                    view.setCardBackgroundColor(Color.TRANSPARENT)
+                    view.strokeWidth = 0
+                    view.cardElevation = 0f
+                    view.background = LiquidGlassCardDrawable(
+                        cornerRadiusPx = dpF(ctx, 22f),
+                        tintColor = Color.argb(46, 215, 238, 255),
+                        rimAlpha = 215
+                    )
+                    applyCardBlurEffect(view, true)
+                    view.setTag(TAG_STYLED, true)
+                } else if (bg is ColorDrawable && depth in 1..4 && Color.alpha(bg.color) > 160) {
                     saveOriginalState(view)
                     view.setBackgroundColor(Color.TRANSPARENT)
                     view.setTag(TAG_STYLED, true)
@@ -242,6 +256,14 @@ object LiquidGlassAppTheme {
                 }
             }
         } else if (isStyled) {
+            if (view is com.google.android.material.card.MaterialCardView) {
+                val origCsl = view.getTag(0x53494C4A) as? android.content.res.ColorStateList
+                val origStroke = view.getTag(0x53494C4B) as? Int
+                if (origCsl != null) view.setCardBackgroundColor(origCsl)
+                if (origStroke != null) view.strokeWidth = origStroke
+                view.setTag(0x53494C4A, null)
+                view.setTag(0x53494C4B, null)
+            }
             restoreOriginalState(view)
             applyCardBlurEffect(view, false)
             view.setTag(TAG_STYLED, false)
