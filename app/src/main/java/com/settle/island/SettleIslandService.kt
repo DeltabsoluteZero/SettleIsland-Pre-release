@@ -1051,7 +1051,8 @@ class SettleIslandService : NotificationListenerService() {
         val pv = touchProxyView ?: return
         if (!::wm.isInitialized || !::touchLp.isInitialized || !pv.isAttachedToWindow) return
         val (tw, th) = v.currentTouchBoxSize()
-        val sig = tw * 31 + th * 17 + touchLp.x * 7 + touchLp.y
+        val blurSig = if (Build.VERSION.SDK_INT >= 31) touchLp.blurBehindRadius else 0
+        val sig = tw * 31 + th * 17 + touchLp.x * 7 + touchLp.y + blurSig * 13 + touchLp.flags
         if (sig != lastTouchSig) {
             lastTouchSig = sig
             touchLp.width = tw
@@ -1072,14 +1073,19 @@ class SettleIslandService : NotificationListenerService() {
         val blurPx = if (isGlass && cfg.glassBlurRadius > 0) {
             (cfg.glassBlurRadius * d * 1.45f).toInt().coerceIn(8, 180)
         } else 0
-        if (blurPx > 0) {
-            lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
-            lp.dimAmount = 0f
-            if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = blurPx
-        } else {
-            lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
-            lp.dimAmount = 0f
-            if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+        lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
+        lp.dimAmount = 0f
+        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+        if (::touchLp.isInitialized) {
+            if (blurPx > 0) {
+                touchLp.flags = touchLp.flags or LP.FLAG_BLUR_BEHIND
+                touchLp.dimAmount = 0f
+                if (Build.VERSION.SDK_INT >= 31) touchLp.blurBehindRadius = blurPx
+            } else {
+                touchLp.flags = touchLp.flags and LP.FLAG_BLUR_BEHIND.inv()
+                touchLp.dimAmount = 0f
+                if (Build.VERSION.SDK_INT >= 31) touchLp.blurBehindRadius = 0
+            }
         }
     }
 
@@ -1323,16 +1329,18 @@ class SettleIslandService : NotificationListenerService() {
                     val blurPx = if (isGlass && latestCfg.glassBlurRadius > 0) {
                         (latestCfg.glassBlurRadius * resources.displayMetrics.density * 1.45f).toInt().coerceIn(4, 180)
                     } else 0
-                    if (blurPx > 0) {
-                        lp.flags = lp.flags or LP.FLAG_BLUR_BEHIND
-                        lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = blurPx
-                        rvNow.background = null
-                    } else {
-                        lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
-                        lp.dimAmount = 0f
-                        if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius =0
-                        rvNow.background = null
+                    lp.flags = lp.flags and LP.FLAG_BLUR_BEHIND.inv()
+                    lp.dimAmount = 0f
+                    if (Build.VERSION.SDK_INT >= 31) lp.blurBehindRadius = 0
+                    rvNow.background = null
+                    if (::touchLp.isInitialized) {
+                        if (blurPx > 0) {
+                            touchLp.flags = touchLp.flags or LP.FLAG_BLUR_BEHIND
+                            if (Build.VERSION.SDK_INT >= 31) touchLp.blurBehindRadius = blurPx
+                        } else {
+                            touchLp.flags = touchLp.flags and LP.FLAG_BLUR_BEHIND.inv()
+                            if (Build.VERSION.SDK_INT >= 31) touchLp.blurBehindRadius = 0
+                        }
                     }
                     val lpSig = lp.flags * 31 + blurPx
                     if (lpSig != lastLpSig) { lastLpSig = lpSig; wm.updateViewLayout(rvNow, lp) }

@@ -52,6 +52,7 @@ object LiveActivityHub {
 
     @Volatile var notificationItem: LiveItem? = null
     @Volatile var notificationUntilMs: Long = 0L
+    private val notificationHistory = java.util.concurrent.CopyOnWriteArrayList<LiveItem>()
     @Volatile var timerItem: LiveItem? = null
     @Volatile var navItem: LiveItem? = null
     @Volatile var callItem: LiveItem? = null
@@ -90,10 +91,14 @@ object LiveActivityHub {
         if (notificationItem != null && now >= notificationUntilMs) {
             notificationItem = null
         }
-        val list = ArrayList<LiveItem>(6)
+        val list = ArrayList<LiveItem>(10)
         systemAlertItem?.let { list.add(it) }
         callItem?.let { list.add(it) }
-        notificationItem?.let { list.add(it) }
+        if (notificationHistory.isNotEmpty()) {
+            list.addAll(notificationHistory)
+        } else {
+            notificationItem?.let { list.add(it) }
+        }
         timerItem?.let { list.add(it) }
         navItem?.let { list.add(it) }
         if (NearbyDeviceScanner.hasActiveBanner()) {
@@ -122,8 +127,13 @@ object LiveActivityHub {
                 NearbyDeviceScanner.dismissBanner()
             }
             ActivityKind.NOTIFICATION -> {
-                notificationItem = null
-                notificationUntilMs = 0L
+                if (item.sbnKey != null) {
+                    notificationHistory.removeAll { it.sbnKey == item.sbnKey }
+                } else {
+                    notificationHistory.remove(item)
+                }
+                notificationItem = notificationHistory.firstOrNull()
+                if (notificationItem == null) notificationUntilMs = 0L
             }
             ActivityKind.TIMER, ActivityKind.STOPWATCH -> {
                 timerItem = null
@@ -203,9 +213,10 @@ object LiveActivityHub {
         if (item.kind == ActivityKind.NOTIFICATION) {
             item.sbnKey?.let { key ->
                 SettleIslandService.instance?.cancelNotificationByKey(key)
+                notificationHistory.removeAll { it.sbnKey == key }
             }
-            notificationItem = null
-            notificationUntilMs = 0L
+            notificationItem = notificationHistory.firstOrNull()
+            if (notificationItem == null) notificationUntilMs = 0L
             SettleIslandService.instance?.refresh()
         } else if (item.kind == ActivityKind.SYSTEM_ALERT) {
             systemAlertItem = null
@@ -343,7 +354,7 @@ object LiveActivityHub {
             } catch (_: Throwable) {
                 "NOTIF"
             }
-            notificationItem = LiveItem(
+            val newCard = LiveItem(
                 kind = ActivityKind.NOTIFICATION,
                 title = title.ifEmpty { appName },
                 subtitle = text.ifEmpty { sub.ifEmpty { appName } },
@@ -353,7 +364,11 @@ object LiveActivityHub {
                 contentIntent = n.contentIntent,
                 sbnKey = sbn.key
             )
-            notificationUntilMs = SystemClock.uptimeMillis() + 12_000L
+            notificationHistory.removeAll { it.sbnKey == sbn.key || (it.pkg == pkg && it.title == newCard.title) }
+            notificationHistory.add(0, newCard)
+            while (notificationHistory.size > 6) notificationHistory.removeAt(notificationHistory.lastIndex)
+            notificationItem = newCard
+            notificationUntilMs = SystemClock.uptimeMillis() + 18_000L
             SettleIslandService.instance?.refresh()
         }
     }
@@ -364,7 +379,8 @@ object LiveActivityHub {
         if (timerItem?.sbnKey == key) { timerItem = null; changed = true }
         if (navItem?.sbnKey == key) { navItem = null; changed = true }
         if (callItem?.sbnKey == key) { callItem = null; changed = true }
-        if (notificationItem?.sbnKey == key) { notificationItem = null; changed = true }
+        if (notificationHistory.removeAll { it.sbnKey == key }) changed = true
+        if (notificationItem?.sbnKey == key) { notificationItem = notificationHistory.firstOrNull(); changed = true }
         if (changed) SettleIslandService.instance?.refresh()
     }
 

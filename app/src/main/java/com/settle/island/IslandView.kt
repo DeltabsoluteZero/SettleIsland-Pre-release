@@ -6551,8 +6551,13 @@ class IslandView(ctx: Context) : View(ctx) {
             val cardT = h - dp(86f)
             val cardB = h - dp(10f)
             p.style = Paint.Style.FILL
-            p.color = Color.argb((42f * na).toInt(), 255, 255, 255)
+            p.color = Color.argb((150f * na).toInt(), 12, 15, 24)
             c.drawRoundRect(cardL, cardT, cardR, cardB, dp(20f), dp(20f), p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(1f)
+            p.color = Color.argb((54f * na).toInt(), 255, 255, 255)
+            c.drawRoundRect(cardL, cardT, cardR, cardB, dp(20f), dp(20f), p)
+            p.style = Paint.Style.FILL
 
             p.color = Color.argb((64f * na).toInt(), 77, 171, 247)
             c.drawCircle(cardL + dp(22f), cardT + dp(22f), dp(14f), p)
@@ -6590,8 +6595,13 @@ class IslandView(ctx: Context) : View(ctx) {
             val stripT = baseO + dp(8f)
             val stripB = baseO + dp(40f)
             p.style = Paint.Style.FILL
-            p.color = Color.argb((46f * sa).toInt(), 255, 255, 255)
+            p.color = Color.argb((150f * sa).toInt(), 12, 15, 24)
             c.drawRoundRect(stripL, stripT, stripR, stripB, dp(16f), dp(16f), p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dp(1f)
+            p.color = Color.argb((54f * sa).toInt(), 255, 255, 255)
+            c.drawRoundRect(stripL, stripT, stripR, stripB, dp(16f), dp(16f), p)
+            p.style = Paint.Style.FILL
 
             val rCx = dp(28f)
             val rCy = (stripT + stripB) * 0.5f
