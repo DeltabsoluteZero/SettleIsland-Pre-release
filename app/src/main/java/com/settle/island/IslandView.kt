@@ -1617,6 +1617,12 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     // ---- touch: drag-to-position, zones, scrubbing, double-tap seek, volume drag ------------
+    /** Button rects are stored in the island's drawing space (shifted by bodyLeft + burn-in); map the touch into it. */
+    private var touchBurnX = 0f
+    private var touchBurnY = 0f
+    private fun inRect(r: android.graphics.RectF, ev: MotionEvent): Boolean =
+        r.contains(ev.x - bodyLeft() - touchBurnX, ev.y - touchBurnY)
+
     private fun zoneAt(x: Float, y: Float): Int {
         if (!expanded || notifActive || sysAlertActive || callActive || navActive || torchActive) return Z_BODY
         val o = off()
@@ -1713,7 +1719,7 @@ class IslandView(ctx: Context) : View(ctx) {
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (expanded && ev.actionMasked == MotionEvent.ACTION_DOWN) {
             if (callActive) {
-                if (callMuteRect.contains(ev.x, ev.y)) {
+                if (inRect(callMuteRect, ev)) {
                     callMuted = !callMuted
                     try { callMuteIntent?.send() } catch (_: Throwable) {}
                     try {
@@ -1723,7 +1729,7 @@ class IslandView(ctx: Context) : View(ctx) {
                     invalidate()
                     return true
                 }
-                if (callSpeakerRect.contains(ev.x, ev.y)) {
+                if (inRect(callSpeakerRect, ev)) {
                     callSpeaker = !callSpeaker
                     try { callSpeakerIntent?.send() } catch (_: Throwable) {}
                     try {
@@ -1733,21 +1739,21 @@ class IslandView(ctx: Context) : View(ctx) {
                     invalidate()
                     return true
                 }
-                if (callEndRect.contains(ev.x, ev.y)) {
+                if (inRect(callEndRect, ev)) {
                     try { callEndIntent?.send() } catch (_: Throwable) {}
                     clearActiveCall()
                     return true
                 }
             }
-            if (lockBtnRect.contains(ev.x, ev.y)) {
+            if (inRect(lockBtnRect, ev)) {
                 SettleIslandService.instance?.performShizukuQuickAction("lock")
                 return true
             }
-            if (shotBtnRect.contains(ev.x, ev.y)) {
+            if (inRect(shotBtnRect, ev)) {
                 SettleIslandService.instance?.performShizukuQuickAction("screenshot")
                 return true
             }
-            if (clipSlotRects[0].contains(ev.x, ev.y) && clipStash.isNotEmpty()) {
+            if (inRect(clipSlotRects[0], ev) && clipStash.isNotEmpty()) {
                 val txt = clipStash[0]
                 try {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
@@ -1757,7 +1763,7 @@ class IslandView(ctx: Context) : View(ctx) {
                 return true
             }
         }
-        if (expanded && ev.actionMasked == MotionEvent.ACTION_DOWN && keepAwakeBtnRect.contains(ev.x, ev.y)) {
+        if (expanded && ev.actionMasked == MotionEvent.ACTION_DOWN && inRect(keepAwakeBtnRect, ev)) {
             keepScreenOnActive = !keepScreenOnActive
             SettleIslandService.instance?.setKeepScreenOn(keepScreenOnActive)
             if (cfg.haptics) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
@@ -4571,7 +4577,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun drawKeepScreenOnChip(c: Canvas, w: Float, h: Float, kc: Float) {
-        if (kc < 0.78f) return
+        if (kc < 0.78f) { keepAwakeBtnRect.setEmpty(); return }
         val alphaFrac = ((kc - 0.78f) / 0.22f).coerceIn(0f, 1f)
         val chipW = dp(64f)
         val chipH = dp(20f)
@@ -4710,7 +4716,7 @@ class IslandView(ctx: Context) : View(ctx) {
     }
 
     private fun drawClipboardStashAndShizukuDock(c: Canvas, w: Float, h: Float, kc: Float) {
-        if (kc < 0.78f || callActive) return
+        if (kc < 0.78f || callActive) { shotBtnRect.setEmpty(); lockBtnRect.setEmpty(); for (r in clipSlotRects) r.setEmpty(); return }
         val alphaFrac = ((kc - 0.78f) / 0.22f).coerceIn(0f, 1f)
         val prevStyle = p.style
         p.style = Paint.Style.FILL
@@ -5020,6 +5026,7 @@ class IslandView(ctx: Context) : View(ctx) {
             c.scale(sx, sy, bodyLeft() + w * 0.5f, h * 0.5f)
             if (wobblyActive) postInvalidateOnAnimation()
         }
+        touchBurnX = burnShiftX; touchBurnY = burnShiftY
         c.translate(burnShiftX, burnShiftY)
         val nSc = if (notifActive) notifSpring else 1f
         c.scale(scX * nSc, scY * nSc, width / 2f, 0f)

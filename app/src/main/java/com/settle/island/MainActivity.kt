@@ -321,8 +321,8 @@ class MainActivity : AppCompatActivity() {
                 put("customNotifSfxEnabled", true)
                 put("customNotifSfxName", displayName)
                 renderActiveTab()
-                SettleIslandService.playCustomNotifSfx(this, forcePreview = true)
-                toast("Loaded SFX: $displayName")
+                val sfxErr = SettleIslandService.playCustomNotifSfx(this, forcePreview = true)
+                toast(if (sfxErr == null) "Loaded SFX: $displayName" else "Loaded $displayName, but: $sfxErr")
             } catch (t: Throwable) {
                 toast("Audio import failed: ${t.message}")
             }
@@ -1299,6 +1299,7 @@ class MainActivity : AppCompatActivity() {
             c.customNotifSfxEnabled
         ) { put("customNotifSfxEnabled", it) }
         addM3Slider(behaviorCard, "Custom SFX Volume", c.customNotifSfxVol, 10, 100, "%") { put("customNotifSfxVol", it) }
+        addM3Switch(behaviorCard, "Play SFX in silent / vibrate mode", "Plays at media volume even when the phone is muted", Prefs.sp(this).getBoolean("customNotifSfxWhenSilent", false)) { put("customNotifSfxWhenSilent", it) }
 
         val sfxRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1326,7 +1327,8 @@ class MainActivity : AppCompatActivity() {
                 if (!f.exists() || f.length() <= 0L) {
                     toast("Pick an audio file first")
                 } else {
-                    SettleIslandService.playCustomNotifSfx(this@MainActivity, forcePreview = true)
+                    val sfxErr = SettleIslandService.playCustomNotifSfx(this@MainActivity, forcePreview = true)
+                    toast(sfxErr ?: "Playing your SFX...")
                 }
             }
         }
@@ -1351,7 +1353,7 @@ class MainActivity : AppCompatActivity() {
         addM3Slider(behaviorCard, "Auto-Hide Idle Pill After", c.hideAfter, 0, 60, "s") { put("hideAfter", it) }
         addM3Switch(behaviorCard, "Tap Outside to Collapse", "Close expanded island when tapping outside", c.outsideCollapse) { put("outsideCollapse", it) }
         addM3Switch(behaviorCard, "Haptic Feedback", "Vibrate subtly on island taps and actions", c.haptics) { put("haptics", it) }
-        addM3Switch(behaviorCard, "Show Paused Media", "Keep compact music pill visible when paused", c.showPaused) { put("showPaused", it) }
+        addM3Switch(behaviorCard, "Show Paused Media", "Keep compact music pill visible when paused", c.showPaused) { put("paused", it) }
         addM3Switch(behaviorCard, "Hide in Fullscreen Landscape", "Auto-hide island while watching videos or gaming", c.hideLandscape) { put("hideLandscape", it) }
         addM3Switch(behaviorCard, "Hide on Lockscreen", "Hide floating island completely when device is locked", c.hideLockscreen) { put("hideLockscreen", it) }
         addM3Switch(behaviorCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
