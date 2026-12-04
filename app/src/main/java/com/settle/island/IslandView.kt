@@ -6305,10 +6305,11 @@ class IslandView(ctx: Context) : View(ctx) {
                 val boltW = if (cfg.showBattery && charging) dp(8f) else 0f
                 val batW = if (batTxt.isNotEmpty()) boltW + p.measureText(batTxt) + dp(8f) else 0f
 
-                val fpsTxt = if (((cfg.showFpsPill && !expanded && !playing) && !playing)) "$currentFps FPS" else ""
+                val showIdleTel = title.isEmpty() && !playing && !demo
+                val fpsTxt = if (showIdleTel && cfg.showFpsPill && !expanded) "$currentFps FPS" else ""
                 val fpsW = if (fpsTxt.isNotEmpty()) p.measureText(fpsTxt) + dp(8f) else 0f
 
-                val netTxt = if ((cfg.showNetSpeed && !playing)) "↓$netSpeedLabel" else ""
+                val netTxt = if (showIdleTel && cfg.showNetSpeed) "↓$netSpeedLabel" else ""
                 val netW = if (netTxt.isNotEmpty()) p.measureText(netTxt) + dp(8f) else 0f
 
                 var bx = tx
@@ -6322,17 +6323,17 @@ class IslandView(ctx: Context) : View(ctx) {
                     p.color = Color.argb((aa * 240).toInt(), Color.red(acc), Color.green(acc), Color.blue(acc))
                     drawDeviceIcon(c, bx + dp(5f), badgeY - dp(3.5f), dp(4.5f), deviceKind)
                     bx += dp(13f)
-                    val fittedDev = if (availForName > dp(16f)) fitText(deviceName, availForName) else deviceName.take(6)
-                    val devLabel = "$fittedDev$volSuffix"
+                    val fittedDev = if (availForName > dp(12f)) fitText(deviceName, availForName) else ""
+                    val devLabel = if (fittedDev.isNotEmpty()) "$fittedDev$volSuffix" else volSuffix.trimStart(' ', '-')
                     drawShadowedText(c, devLabel, bx, badgeY, p)
                     bx += p.measureText(devLabel) + dp(8f)
                 }
-                if ((cfg.showNetSpeed && !playing) && bx + netW - dp(8f) <= rightLimit) {
+                if (netTxt.isNotEmpty() && bx + netW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 77, 171, 247)
                     drawShadowedText(c, netTxt, bx, badgeY, p)
                     bx += netW
                 }
-                if (((cfg.showFpsPill && !expanded && !playing) && !playing) && bx + fpsW - dp(8f) <= rightLimit) {
+                if (fpsTxt.isNotEmpty() && bx + fpsW - dp(8f) <= rightLimit) {
                     p.color = Color.argb((aa * 230).toInt(), 80, 235, 160)
                     drawShadowedText(c, fpsTxt, bx, badgeY, p)
                     bx += fpsW
