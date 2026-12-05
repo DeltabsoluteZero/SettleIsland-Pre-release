@@ -20,6 +20,9 @@
 - Improved camera torch selection (`resolveBestTorchCameraId`) to target the primary rear flash with the highest hardware brightness levels, while preserving smooth visual beam scrubbing on On/Off-only camera HALs.
 
 ### New Features & Core Bug Fixes
+- **Compact-Only App Rules & Live Preview Chips:** Added `Compact-Only Apps` picker using real-time `UsageEvents` foreground detection, plus quick state trigger chips inside Studio's Live Preview card.
+- **Double-Tap Gesture, Persistent Charging Pill & Night Dim Slider:** Added configurable compact pill double-tap actions, an optional persistent charging/temperature pill, a `40%–95%` Night Dim Brightness slider, and `.json` file backup/restore.
+- **Quick Settings Tile Sync & TWS Battery Pop-Ins:** Synced `IslandTileService` immediately on Start/Stop and surfaced `L / R / Case` earbud battery percentages in Bluetooth connected alerts.
 - **Long-Press Gesture Customizer:** Configure compact pill long-press to *Open App*, *Toggle Quick Dock*, *Play / Pause*, *Skip Next*, *Screenshot (Shizuku)*, or *Lock Screen (Shizuku)*.
 - **Multi-Activity Side Brackets & Badge Guard:** Added `(  )` side-bracket indicators for multi-activity pills and fixed `FPS` / `NetSpeed` overlapping device/battery labels.
 - **Reliability Fixes:** Fixed invisible inline-reply close button (`✕`), marshaled `refresh()` to the main Looper thread, matched `LiveActivityHub` removals by `sbn.key`, fixed `Prefs` preset/backup `JSONArray` handling, added semver OTA comparison, moved Shizuku permission grants off the UI thread, and removed dead duplicate files.

@@ -1683,9 +1683,20 @@ class SettleIslandService : NotificationListenerService() {
                             "Bluetooth Device"
                         }
                         val connected = act == android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED
+                        var subLine = devName
+                        if (connected) {
+                            val route = DeviceTelemetry.currentRoute(this@SettleIslandService)
+                            val batParts = buildList {
+                                if (route.leftBatPct >= 0) add("L ${route.leftBatPct}%")
+                                if (route.rightBatPct >= 0) add("R ${route.rightBatPct}%")
+                                if (route.caseBatPct >= 0) add("C ${route.caseBatPct}%")
+                                if (isEmpty() && route.btBatteryPct >= 0) add("${route.btBatteryPct}%")
+                            }
+                            if (batParts.isNotEmpty()) subLine = "$devName • ${batParts.joinToString(" ")}"
+                        }
                         IslandView.triggerHardwarePopIn(
                             if (connected) "BT CONNECTED" else "BT DISCONNECTED",
-                            devName,
+                            subLine,
                             if (connected) android.graphics.Color.rgb(96, 165, 250) else android.graphics.Color.rgb(148, 163, 184),
                             -1f
                         )

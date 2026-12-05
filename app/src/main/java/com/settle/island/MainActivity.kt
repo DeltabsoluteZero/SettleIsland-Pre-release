@@ -193,6 +193,12 @@ class MainActivity : AppCompatActivity() {
                     Prefs.sp(this@MainActivity).edit().putBoolean("enabled", true).apply()
                     startIslandService(true)
                 }
+                try {
+                    android.service.quicksettings.TileService.requestListeningState(
+                        this@MainActivity,
+                        android.content.ComponentName(this@MainActivity, IslandTileService::class.java)
+                    )
+                } catch (_: Throwable) {}
                 refreshHeaderState()
                 root.postDelayed({ refreshHeaderState() }, 200L)
                 root.postDelayed({ refreshHeaderState() }, 600L)
