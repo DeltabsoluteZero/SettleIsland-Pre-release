@@ -1492,6 +1492,16 @@ class IslandView(ctx: Context) : View(ctx) {
         invalidate()
     }
 
+    /** Called when no media session is left, so a stale title / play button never shows up again. */
+    fun clearMedia() {
+        demo = false
+        playing = false
+        title = ""; artist = ""; albumName = ""; art = null; duration = 0L
+        basePos = 0L
+        liveLyricLine = ""; currentLyricLine = ""
+        invalidate()
+    }
+
     fun setPlayback(s: PlaybackState?) {
         if (s == null) return
         demo = false

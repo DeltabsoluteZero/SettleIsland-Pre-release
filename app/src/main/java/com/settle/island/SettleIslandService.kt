@@ -209,6 +209,8 @@ class SettleIslandService : NotificationListenerService() {
     private var vizSessionId = -1
     private var lastVizAttemptMs = 0L
     private var pausedHide = false
+    private var pinnedToken: android.media.session.MediaSession.Token? = null
+    private var pinnedUntilMs = 0L
     private var lastLpSig = Int.MIN_VALUE
     private var lastNotifIntent: PendingIntent? = null
     private var lastNotifActions: List<NotifActionItem> = emptyList()
@@ -411,6 +413,7 @@ class SettleIslandService : NotificationListenerService() {
             ensureViz()
             pushTelemetry()
             updateNetSpeed()
+            resyncMedia()
             refresh()
             val nextDelay = if (
                 ctl?.playbackState?.state == PlaybackState.STATE_PLAYING ||
@@ -1146,6 +1149,17 @@ class SettleIslandService : NotificationListenerService() {
     }
 
     fun switchMediaSession(delta: Int = 1) {
+        // The swipe / "Switch Media App" button used to change a counter only; the island never rebound.
+        try {
+            val list = validSessions()
+            if (list.size > 1) {
+                val cur = list.indexOfFirst { it.sessionToken == ctl?.sessionToken }.coerceAtLeast(0)
+                val next = list[((cur + delta) % list.size + list.size) % list.size]
+                pinnedToken = next.sessionToken
+                pinnedUntilMs = SystemClock.elapsedRealtime() + 60_000L
+                bindController(next, list.size)
+            }
+        } catch (_: Throwable) {}
         LiveActivityHub.cycleMediaSession(this, delta)
         refresh()
     }
@@ -1347,6 +1361,18 @@ class SettleIslandService : NotificationListenerService() {
         if (show) syncTouchProxyBounds()
     }
 
+    /** The bound session is the only one we get callbacks from, so re-check what is really playing. */
+    private fun resyncMedia() {
+        if (island == null || !::cfg.isInitialized || cfg.preview) return
+        try {
+            val st = ctl?.playbackState?.state
+            val playingNow = st == PlaybackState.STATE_PLAYING || st == PlaybackState.STATE_BUFFERING
+            if (!playingNow) pick()
+            val c = ctl ?: return
+            island?.setPlayback(c.playbackState)
+        } catch (_: Throwable) {}
+    }
+
     private fun validSessions(l: List<MediaController>? = null): List<MediaController> {
         val s = l ?: msm.getActiveSessions(cn)
         return s.filter {
@@ -1368,7 +1394,8 @@ class SettleIslandService : NotificationListenerService() {
     private fun pick(l: List<MediaController>? = null) {
         if (island == null) return
         val s = validSessions(l)
-        val n = s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+        val pinned = if (SystemClock.elapsedRealtime() < pinnedUntilMs) s.firstOrNull { it.sessionToken == pinnedToken } else null
+        val n = pinned ?: s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: s.firstOrNull { it.playbackState?.state == PlaybackState.STATE_BUFFERING }
             ?: s.firstOrNull { it.sessionToken == ctl?.sessionToken && !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty() }
             ?: s.firstOrNull { !it.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE).isNullOrEmpty() }
@@ -1386,6 +1413,7 @@ class SettleIslandService : NotificationListenerService() {
         pausedHide = false
         if (n == null) {
             island?.setPlayerMeta("", "", null, 1)
+            if (!cfg.preview) island?.clearMedia()
             releaseViz()
             refresh()
             return
@@ -1435,6 +1463,7 @@ class SettleIslandService : NotificationListenerService() {
             if (cfg.hideAfter > 0) {
                 h.postDelayed(hideRun, cfg.hideAfter * 1000L)
             }
+            pick()
         }
         refresh()
     }
