@@ -4023,16 +4023,19 @@ class IslandView(ctx: Context) : View(ctx) {
 
     private fun triggerTouchReleaseWobble() {
         if (!expanded && (k > 0.002f || kW > 0.002f || kH > 0.002f)) return
-        wobblyVelX = 0.28f
-        wobblyVelY = -0.32f
+        val mult = (cfg.wobbleStrengthPct.coerceIn(0, 220) / 100f)
+        if (mult <= 0.01f) return
+        wobblyVelX = 0.42f * mult
+        wobblyVelY = -0.48f * mult
         postInvalidateOnAnimation()
     }
 
     private fun stepWobblySpring(dt: Float): Boolean {
         val sub = 6
         val hDt = (dt.coerceIn(0.001f, 0.05f)) / sub.toFloat()
-        val stiffness = 460f
-        val damping = 36.0f
+        val mult = (cfg.wobbleStrengthPct.coerceIn(0, 220) / 100f)
+        val stiffness = 420f
+        val damping = (34.0f - (mult - 1f).coerceAtLeast(0f) * 11f).coerceIn(16f, 38f)
         for (i in 0 until sub) {
             val ax = -stiffness * wobblyX - damping * wobblyVelX
             val ay = -stiffness * wobblyY - damping * wobblyVelY
@@ -5161,8 +5164,9 @@ class IslandView(ctx: Context) : View(ctx) {
         val scY = sc * (1f + jellyY - jellyX * 0.35f - liquidStretch * 0.65f)
         c.save()
         if (touchHeld || wobblyActive) {
-            val pressSquashX = if (touchHeld) 0.014f else 0f
-            val pressSquashY = if (touchHeld) -0.020f else 0f
+            val wMult = (cfg.wobbleStrengthPct.coerceIn(0, 220) / 100f)
+            val pressSquashX = if (touchHeld) 0.016f * wMult else 0f
+            val pressSquashY = if (touchHeld) -0.022f * wMult else 0f
             val sx = (1f + wobblyX + pressSquashX).coerceIn(0.86f, 1.16f)
             val sy = (1f + wobblyY + pressSquashY).coerceIn(0.84f, 1.18f)
             c.scale(sx, sy, bodyLeft() + w * 0.5f, h * 0.5f)

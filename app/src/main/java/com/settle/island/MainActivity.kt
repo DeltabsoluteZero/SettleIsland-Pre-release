@@ -876,6 +876,9 @@ class MainActivity : AppCompatActivity() {
                 put(sKey as String, v)
                 curveGraph.invalidate()
             }
+            addM3Slider(curveSlidersHost, "Wobble Strength", cur.wobbleStrengthPct, 0, 220, "%") { v ->
+                put("wobbleStrengthPct", v)
+            }
             if (cur.animCurveTemplate == "custom_cubic") {
                 addM3Slider(curveSlidersHost, "Cubic P1 X", (cur.cubicX1 * 100).toInt(), 1, 99, "%") { v ->
                     put("cubicX1", v / 100f); curveGraph.invalidate()
