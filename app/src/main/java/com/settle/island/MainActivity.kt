@@ -163,11 +163,40 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val isOpiumStyle = spInit.getString("appDesignStyle", "opium") == "opium"
+        val curStyle = spInit.getString("appDesignStyle", "opium") ?: "opium"
         val titleTv = TextView(this).apply {
-            text = if (isOpiumStyle) "SettleIsland • Opium" else "SettleIsland"
+            text = when (curStyle) {
+                "opium" -> "SettleIsland • Opium"
+                "miui" -> "SettleIsland • HyperOS"
+                "frosted" -> "SettleIsland • Frosted"
+                "oneplus" -> "SettleIsland • Never Settle"
+                else -> "SettleIsland"
+            }
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
-            setTextColor(if (isOpiumStyle) android.graphics.Color.WHITE else resolveAttrColor(com.google.android.material.R.attr.colorOnSurface))
+            setTextColor(when (curStyle) {
+                "oneplus" -> android.graphics.Color.rgb(235, 0, 40)
+                "opium", "miui", "frosted" -> android.graphics.Color.WHITE
+                else -> resolveAttrColor(com.google.android.material.R.attr.colorOnSurface)
+            })
+            setOnClickListener {
+                val (badge, msg, col) = when (curStyle) {
+                    "oneplus" -> Triple("NEVER SETTLE", "OxygenOS / ColorOS Mode", android.graphics.Color.rgb(235, 0, 40))
+                    "miui" -> Triple("HYPEROS", "MIUI / HyperOS Control Style", android.graphics.Color.rgb(56, 189, 248))
+                    "frosted" -> Triple("FROSTED", "Matte Frosted Glass UI", android.graphics.Color.rgb(226, 232, 240))
+                    "opium" -> Triple("OPIUM", "The Opium Obsidian Edition", android.graphics.Color.rgb(168, 85, 247))
+                    else -> Triple("MATERIAL 3", "Material You Dynamic", android.graphics.Color.rgb(96, 165, 250))
+                }
+                IslandView.triggerHardwarePopIn(badge, msg, col, -1f)
+                toast("$badge — $msg (Hold title to switch style)")
+            }
+            setOnLongClickListener {
+                val order = listOf("opium", "miui", "default", "frosted", "oneplus")
+                val next = order[(order.indexOf(curStyle) + 1) % order.size]
+                spInit.edit().putString("appDesignStyle", next).apply()
+                toast("Switched UI style to ${next.uppercase()}")
+                recreate()
+                true
+            }
         }
         statusSubtitle = TextView(this).apply {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
@@ -547,7 +576,13 @@ class MainActivity : AppCompatActivity() {
         addSectionHeader(appThemeCard, "App Design Style")
         addM3ChipGroup(
             appThemeCard,
-            listOf("Opium Obsidian" to "opium", "Default Material 3" to "default"),
+            listOf(
+                "1. Opium" to "opium",
+                "2. MIUI / HyperOS" to "miui",
+                "3. Material 3" to "default",
+                "4. Frosted Glass" to "frosted",
+                "5. Oppo / OnePlus" to "oneplus"
+            ),
             designStyle
         ) { sel ->
             spTheme.edit().putString("appDesignStyle", sel).apply()
@@ -1816,20 +1851,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addM3Card(title: String, subtitle: String): LinearLayout {
-        val isOpium = getSharedPreferences("island", Context.MODE_PRIVATE).getString("appDesignStyle", "opium") == "opium"
+        val styleKey = getSharedPreferences("island", Context.MODE_PRIVATE).getString("appDesignStyle", "opium") ?: "opium"
         val card = MaterialCardView(this).apply {
-            if (isOpium) {
-                radius = dp(22).toFloat()
-                cardElevation = 0f
-                strokeWidth = dp(1)
-                strokeColor = android.graphics.Color.argb(72, 148, 163, 184)
-                setCardBackgroundColor(android.graphics.Color.rgb(18, 21, 30))
-            } else {
-                radius = dp(20).toFloat()
-                cardElevation = dp(1).toFloat()
-                strokeWidth = dp(1)
-                strokeColor = resolveAttrColor(com.google.android.material.R.attr.colorOutlineVariant)
-                setCardBackgroundColor(resolveAttrColor(com.google.android.material.R.attr.colorSurfaceContainer))
+            when (styleKey) {
+                "opium" -> {
+                    radius = dp(22).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    strokeColor = android.graphics.Color.argb(72, 148, 163, 184)
+                    setCardBackgroundColor(android.graphics.Color.rgb(18, 21, 30))
+                }
+                "miui" -> {
+                    radius = dp(24).toFloat()
+                    cardElevation = dp(2).toFloat()
+                    strokeWidth = dp(1)
+                    strokeColor = android.graphics.Color.argb(85, 56, 189, 248)
+                    setCardBackgroundColor(android.graphics.Color.rgb(24, 28, 38))
+                }
+                "frosted" -> {
+                    radius = dp(20).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    strokeColor = android.graphics.Color.argb(95, 255, 255, 255)
+                    setCardBackgroundColor(android.graphics.Color.argb(115, 30, 38, 54))
+                }
+                "oneplus" -> {
+                    radius = dp(16).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    strokeColor = android.graphics.Color.argb(145, 235, 0, 40)
+                    setCardBackgroundColor(android.graphics.Color.rgb(20, 20, 22))
+                }
+                else -> {
+                    radius = dp(20).toFloat()
+                    cardElevation = dp(1).toFloat()
+                    strokeWidth = dp(1)
+                    strokeColor = resolveAttrColor(com.google.android.material.R.attr.colorOutlineVariant)
+                    setCardBackgroundColor(resolveAttrColor(com.google.android.material.R.attr.colorSurfaceContainer))
+                }
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
