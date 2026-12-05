@@ -131,9 +131,24 @@ class MainActivity : AppCompatActivity() {
             Shizuku.addBinderReceivedListener(shizukuBinderListener)
         } catch (_: Throwable) {}
 
+        val activeUiStyle = spInit.getString("appDesignStyle", "opium") ?: "opium"
+        if (activeUiStyle == "frosted") {
+            try {
+                window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+                if (Build.VERSION.SDK_INT >= 30) setTranslucent(true)
+            } catch (_: Throwable) {}
+        }
+        val rootBgColor = when (activeUiStyle) {
+            "opium" -> android.graphics.Color.rgb(8, 9, 13)
+            "miui" -> android.graphics.Color.rgb(11, 15, 24)
+            "frosted" -> android.graphics.Color.argb(95, 14, 18, 28)
+            "oneplus" -> android.graphics.Color.rgb(10, 10, 12)
+            else -> resolveAttrColor(com.google.android.material.R.attr.colorSurface)
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(resolveAttrColor(com.google.android.material.R.attr.colorSurface))
+            setBackgroundColor(rootBgColor)
         }
 
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -206,6 +221,17 @@ class MainActivity : AppCompatActivity() {
         titleCol.addView(statusSubtitle)
 
         powerButton = MaterialButton(this).apply {
+            val btnTint = when (activeUiStyle) {
+                "opium" -> android.graphics.Color.rgb(124, 58, 237)
+                "miui" -> android.graphics.Color.rgb(14, 165, 233)
+                "frosted" -> android.graphics.Color.argb(170, 226, 232, 240)
+                "oneplus" -> android.graphics.Color.rgb(235, 0, 40)
+                else -> null
+            }
+            if (btnTint != null) {
+                backgroundTintList = android.content.res.ColorStateList.valueOf(btnTint)
+                setTextColor(if (activeUiStyle == "frosted") android.graphics.Color.rgb(15, 23, 42) else android.graphics.Color.WHITE)
+            }
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     toast("Grant 'Display over other apps' first")
@@ -280,6 +306,12 @@ class MainActivity : AppCompatActivity() {
 
         // ── 3. MATERIAL 3 BOTTOM NAVIGATION (5 TABS) ───────────────────────
         val bottomNav = BottomNavigationView(this).apply {
+            when (activeUiStyle) {
+                "opium" -> setBackgroundColor(android.graphics.Color.rgb(14, 16, 23))
+                "miui" -> setBackgroundColor(android.graphics.Color.rgb(16, 21, 32))
+                "frosted" -> setBackgroundColor(android.graphics.Color.argb(125, 18, 24, 38))
+                "oneplus" -> setBackgroundColor(android.graphics.Color.rgb(16, 16, 18))
+            }
             labelVisibilityMode = BottomNavigationView.LABEL_VISIBILITY_LABELED
             menu.add(Menu.NONE, 0, 0, "Studio").setIcon(android.R.drawable.ic_menu_edit)
             menu.add(Menu.NONE, 1, 1, "Effects").setIcon(android.R.drawable.ic_menu_compass)
@@ -586,6 +618,7 @@ class MainActivity : AppCompatActivity() {
             designStyle
         ) { sel ->
             spTheme.edit().putString("appDesignStyle", sel).apply()
+            LiquidGlassAppTheme.setEnabled(this@MainActivity, false)
             recreate()
         }
         addSectionHeader(appThemeCard, "Theme Mode")
