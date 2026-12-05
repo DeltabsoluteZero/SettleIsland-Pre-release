@@ -836,7 +836,7 @@ class IslandView(ctx: Context) : View(ctx) {
         val powerSave = pm?.isPowerSaveMode == true
         return when {
             powerSave -> 0.62f
-            night -> 0.80f
+            night -> (cfg.nightDimPct.coerceIn(40, 95) / 100f)
             else -> 1f
         }
     }
@@ -6228,6 +6228,25 @@ class IslandView(ctx: Context) : View(ctx) {
             applyTextShadow(false)
             c.restore(); c.restore()
             postInvalidateOnAnimation()
+            return
+        }
+
+        // ---- PERSISTENT CHARGING TELEMETRY PILL (when plugged in & idle) --------------------
+        if (cfg.persistentChargingPill && charging && !playing && !demo && title.isEmpty() && !notifActive && !callActive && !navActive && !torchActive && kc < 0.35f) {
+            applyTextShadow(true)
+            p.color = Color.rgb(52, 211, 153)
+            drawBoltIcon(c, contentStartX + dp(4f), h / 2f, dp(6.5f))
+            p.typeface = boldTypeface; p.textSize = dp(12f)
+            drawShadowedText(c, "$batteryPct%", contentStartX + dp(14f), h / 2f + dp(4.2f), p)
+            if (batteryTempC > 0f) {
+                p.typeface = baseTypeface; p.textSize = dp(11f); p.color = Color.argb(210, 226, 232, 240)
+                p.textAlign = Paint.Align.RIGHT
+                drawShadowedText(c, String.format("%.1f°C", batteryTempC), w - dp(12f), h / 2f + dp(4f), p)
+                p.textAlign = Paint.Align.LEFT
+            }
+            applyTextShadow(false)
+            c.restore(); c.restore()
+            if (cfg.movingGradient || cfg.borderBeam) postInvalidateOnAnimation()
             return
         }
 

@@ -46,6 +46,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val REQ_PICK_FONT = 4102
         private const val REQ_PICK_SFX = 4103
+        private const val REQ_EXPORT_JSON = 4104
+        private const val REQ_IMPORT_JSON = 4105
         @Volatile private var crashHandlerInstalled = false
     }
 
@@ -343,6 +345,30 @@ class MainActivity : AppCompatActivity() {
                 toast(if (sfxErr == null) "Loaded SFX: $displayName" else "Loaded $displayName, but: $sfxErr")
             } catch (t: Throwable) {
                 toast("Audio import failed: ${t.message}")
+            }
+        } else if (requestCode == REQ_EXPORT_JSON && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(Prefs.exportJson(this).toByteArray(Charsets.UTF_8))
+                }
+                toast("Saved config JSON file")
+            } catch (t: Throwable) {
+                toast("Export failed: ${t.message}")
+            }
+        } else if (requestCode == REQ_IMPORT_JSON && resultCode == Activity.RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (Prefs.importJson(this, raw)) {
+                    syncOverlay()
+                    renderActiveTab()
+                    toast("Restored config from JSON file")
+                } else {
+                    toast("Invalid JSON config file")
+                }
+            } catch (t: Throwable) {
+                toast("Import failed: ${t.message}")
             }
         }
     }
@@ -1510,7 +1536,9 @@ class MainActivity : AppCompatActivity() {
         addM3Switch(behaviorCard, "Hide on Lockscreen", "Hide floating island completely when device is locked", c.hideLockscreen) { put("hideLockscreen", it) }
         addM3Switch(behaviorCard, "Lock-Screen Stealth Outline", "Minimal low-glow outline on lock screen", c.lockDimMode) { put("lockDimMode", it) }
         addM3Switch(behaviorCard, "OLED Burn-In Pixel Shift", "Subtly shift idle pill position to protect screen", c.burnInShift) { put("burnInShift", it) }
+        addM3Switch(behaviorCard, "Persistent Charging Pill", "Keep battery & temp pill visible while plugged in", c.persistentChargingPill) { put("persistentChargingPill", it) }
         addM3Switch(behaviorCard, "Auto-Dim at Night", "Lower island brightness late at night", c.autoDimNight) { put("autoDimNight", it) }
+        addM3Slider(behaviorCard, "Night Dim Brightness", c.nightDimPct, 40, 95, "%") { put("nightDimPct", it) }
 
         val oemCard = addM3Card(
             "OEM Battery & Performance Safeguards",
@@ -1564,6 +1592,33 @@ class MainActivity : AppCompatActivity() {
         bRow.addView(exportBtn)
         bRow.addView(importBtn)
         backupCard.addView(bRow)
+        val fileRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8), 0, 0) }
+        fileRow.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Save .json File"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "settleisland-backup.json")
+                }
+                @Suppress("DEPRECATION") startActivityForResult(i, REQ_EXPORT_JSON)
+            }
+        })
+        fileRow.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Load .json File"
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+            setOnClickListener {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                @Suppress("DEPRECATION") startActivityForResult(i, REQ_IMPORT_JSON)
+            }
+        })
+        backupCard.addView(fileRow)
     }
 
     // ═══════════════════════════════════════════════════════════════════════

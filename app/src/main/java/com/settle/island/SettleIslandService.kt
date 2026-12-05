@@ -1339,8 +1339,9 @@ class SettleIslandService : NotificationListenerService() {
         val hasMedia = ctl != null && !pausedHide && (playing || cfg.showPaused)
         val hasPrivacy = cfg.privacyDots && (v.micInUse || v.camInUse)
         val hasTorch = cfg.flashlightPill && v.torchActive
+        val isPlugged = cfg.persistentChargingPill && DeviceTelemetry.batteryInfo(this).second
         val show = (cfg.enabled && allowedOrientation && !lockedHidden &&
-            (cfg.preview || v.notifActive || v.callActive || v.navActive || hasTorch || hasPrivacy || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || v.localStopwatchRunning || cfg.showFpsPill || cfg.showNetSpeed || hasMedia)) || cfg.dragMode
+            (cfg.preview || v.notifActive || v.callActive || v.navActive || hasTorch || hasPrivacy || v.sysAlertActive || v.hasActiveTimer || v.hasDownloadProgress || v.localStopwatchRunning || cfg.showFpsPill || cfg.showNetSpeed || isPlugged || hasMedia)) || cfg.dragMode
         rv.visibility = if (show) View.VISIBLE else View.GONE
         touchProxyView?.visibility = rv.visibility
         if (show) syncTouchProxyBounds()
