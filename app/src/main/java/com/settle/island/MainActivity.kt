@@ -371,7 +371,19 @@ class MainActivity : AppCompatActivity() {
     // ═══════════════════════════════════════════════════════════════════════
     private fun renderStudioTab(c: Prefs.Cfg) {
         // ── INTERACTIVE LIVE STUDIO PREVIEW CARD ───────────────────────────
-        val previewCard = addM3Card("Live Island Preview", "Tap preview pill to test expand/collapse, font & glass tint")
+        val previewCard = addM3Card("Live Island Preview", "Tap preview pill or test a live state right below")
+        addM3ChipGroup(
+            previewCard,
+            listOf("Demo Media" to "demo", "Timer" to "timer", "OTP" to "otp", "Boom" to "boom"),
+            ""
+        ) { trigger ->
+            if (trigger == "demo") {
+                val next = !Prefs.read(this).preview
+                put("preview", next)
+            } else {
+                runTestTrigger(trigger)
+            }
+        }
         var previewOpen = false
         val previewPill = MaterialCardView(this).apply {
             radius = dp(24).toFloat()
@@ -1116,6 +1128,11 @@ class MainActivity : AppCompatActivity() {
         filterRow.addView(saveVipBtn)
         filterRow.addView(blockAppsBtn)
         filterCard.addView(filterRow)
+        filterCard.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Compact-Only Apps (${c.compactOnlyApps.size})"
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            setOnClickListener { showCompactOnlyAppsDialog() }
+        })
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1676,6 +1693,33 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
         } else if (verbose) toast("Starting SettleIsland...")
+    }
+
+    private fun showCompactOnlyAppsDialog() {
+        val pm = packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply { addCategory(Intent.CATEGORY_LAUNCHER) }
+        val apps = pm.queryIntentActivities(mainIntent, 0)
+            .map { ri -> ri.activityInfo.packageName to ri.loadLabel(pm).toString() }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase() }
+        val sp = getSharedPreferences("island", Context.MODE_PRIVATE)
+        val compactSet = sp.getStringSet("compactOnlyApps", emptySet()).orEmpty().toMutableSet()
+        val labels = apps.map { "${it.second} (${it.first})" }.toTypedArray()
+        val checked = BooleanArray(apps.size) { i -> apps[i].first in compactSet }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Compact-Only Apps")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val pkg = apps[which].first
+                if (isChecked) compactSet.add(pkg) else compactSet.remove(pkg)
+            }
+            .setPositiveButton("Save") { _, _ ->
+                sp.edit().putStringSet("compactOnlyApps", compactSet).apply()
+                syncOverlay()
+                renderActiveTab()
+                toast("Updated compact-only apps (${compactSet.size})")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showBlockedAppsDialog() {

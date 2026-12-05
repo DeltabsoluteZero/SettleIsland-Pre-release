@@ -672,7 +672,7 @@ class IslandView(ctx: Context) : View(ctx) {
     private var cachedBeamSgSig = 0L
     private var lastPillTapMs = 0L
     private val pendingPillExpand = Runnable {
-        if (!expanded && !cfg.dragMode) {
+        if (!expanded && !cfg.dragMode && !LiveActivityHub.isCompactOnlyApp(context, cfg)) {
             expanded = true
             springVelK = 1.75f; velKW = 2.15f; velKH = 1.35f
             jellyY = 0.045f

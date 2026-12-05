@@ -590,6 +590,12 @@ object LiveActivityHub {
         }
     }
 
+    fun isCompactOnlyApp(ctx: Context, cfg: Prefs.Cfg): Boolean {
+        if (cfg.compactOnlyApps.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return false
+        val topPkg = resolveForegroundPackage(ctx)
+        return topPkg != null && topPkg in cfg.compactOnlyApps
+    }
+
     fun shouldHideIsland(ctx: Context, cfg: Prefs.Cfg): Boolean {
         // A. Hide on Lockscreen if enabled
         if (cfg.hideLockscreen) {

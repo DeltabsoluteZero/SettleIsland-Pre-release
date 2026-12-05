@@ -19,12 +19,13 @@ android {
 
     signingConfigs {
         create("release") {
-            val ks = file("signing.p12")
+            val envKs = System.getenv("SIGNING_STORE_FILE")?.let { file(it) }
+            val ks = if (envKs != null && envKs.exists()) envKs else file("signing.p12")
             if (ks.exists()) {
                 storeFile = ks
-                storePassword = "settleisland"
-                keyAlias = "settleisland"
-                keyPassword = "settleisland"
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD") ?: "settleisland"
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "settleisland"
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD") ?: "settleisland"
             }
         }
     }
