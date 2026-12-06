@@ -137,13 +137,14 @@ class MainActivity : AppCompatActivity() {
                 window.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
                 window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
                 if (Build.VERSION.SDK_INT >= 30) setTranslucent(true)
+                if (Build.VERSION.SDK_INT >= 31) window.setBackgroundBlurRadius(120)
             } catch (_: Throwable) {}
         }
         val rootBgColor = when (activeUiStyle) {
-            "opium" -> android.graphics.Color.rgb(8, 9, 13)
-            "miui" -> android.graphics.Color.rgb(11, 15, 24)
-            "frosted" -> android.graphics.Color.argb(95, 14, 18, 28)
-            "oneplus" -> android.graphics.Color.rgb(10, 10, 12)
+            "opium" -> android.graphics.Color.rgb(6, 7, 11)
+            "miui" -> android.graphics.Color.rgb(10, 14, 23)
+            "frosted" -> android.graphics.Color.argb(90, 14, 18, 28)
+            "oneplus" -> android.graphics.Color.rgb(9, 9, 11)
             else -> resolveAttrColor(com.google.android.material.R.attr.colorSurface)
         }
         val root = LinearLayout(this).apply {
@@ -167,7 +168,7 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        // ── 1. MATERIAL 3 HEADER BAR ───────────────────────────────────────
+        // ── 1. STYLE-AWARE HERO HEADER ─────────────────────────────────────
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -178,27 +179,35 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val curStyle = spInit.getString("appDesignStyle", "opium") ?: "opium"
-        val titleTv = TextView(this).apply {
-            text = when (curStyle) {
-                "opium" -> "SettleIsland • Opium"
-                "miui" -> "SettleIsland • HyperOS"
-                "frosted" -> "SettleIsland • Frosted"
-                "oneplus" -> "SettleIsland • Never Settle"
-                else -> "SettleIsland"
+        val eyebrowBadge = TextView(this).apply {
+            text = when (activeUiStyle) {
+                "oneplus" -> "NEVER SETTLE • OXYGEN"
+                "miui" -> "HYPEROS • CONTROL"
+                "frosted" -> "MATTE FROSTED UI"
+                "opium" -> "THE OPIUM EDITION"
+                else -> "MATERIAL YOU"
             }
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
-            setTextColor(when (curStyle) {
+            textSize = 10.5f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            letterSpacing = 0.14f
+            setTextColor(when (activeUiStyle) {
                 "oneplus" -> android.graphics.Color.rgb(235, 0, 40)
-                "opium", "miui", "frosted" -> android.graphics.Color.WHITE
-                else -> resolveAttrColor(com.google.android.material.R.attr.colorOnSurface)
+                "miui" -> android.graphics.Color.rgb(56, 189, 248)
+                "frosted" -> android.graphics.Color.argb(215, 226, 232, 240)
+                "opium" -> android.graphics.Color.rgb(167, 139, 250)
+                else -> resolveAttrColor(com.google.android.material.R.attr.colorPrimary)
             })
+        }
+        val titleTv = TextView(this).apply {
+            text = "SettleIsland"
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
+            setTextColor(if (activeUiStyle == "default") resolveAttrColor(com.google.android.material.R.attr.colorOnSurface) else android.graphics.Color.WHITE)
             setOnClickListener {
-                val (badge, msg, col) = when (curStyle) {
+                val (badge, msg, col) = when (activeUiStyle) {
                     "oneplus" -> Triple("NEVER SETTLE", "OxygenOS / ColorOS Mode", android.graphics.Color.rgb(235, 0, 40))
                     "miui" -> Triple("HYPEROS", "MIUI / HyperOS Control Style", android.graphics.Color.rgb(56, 189, 248))
                     "frosted" -> Triple("FROSTED", "Matte Frosted Glass UI", android.graphics.Color.rgb(226, 232, 240))
-                    "opium" -> Triple("OPIUM", "The Opium Obsidian Edition", android.graphics.Color.rgb(168, 85, 247))
+                    "opium" -> Triple("OPIUM", "The Opium Obsidian Edition", android.graphics.Color.rgb(167, 139, 250))
                     else -> Triple("MATERIAL 3", "Material You Dynamic", android.graphics.Color.rgb(96, 165, 250))
                 }
                 IslandView.triggerHardwarePopIn(badge, msg, col, -1f)
@@ -206,9 +215,9 @@ class MainActivity : AppCompatActivity() {
             }
             setOnLongClickListener {
                 val order = listOf("opium", "miui", "default", "frosted", "oneplus")
-                val next = order[(order.indexOf(curStyle) + 1) % order.size]
+                val next = order[(order.indexOf(activeUiStyle) + 1) % order.size]
                 spInit.edit().putString("appDesignStyle", next).apply()
-                toast("Switched UI style to ${next.uppercase()}")
+                LiquidGlassAppTheme.setEnabled(this@MainActivity, false)
                 recreate()
                 true
             }
@@ -217,6 +226,7 @@ class MainActivity : AppCompatActivity() {
             setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
             setTextColor(resolveAttrColor(com.google.android.material.R.attr.colorOnSurfaceVariant))
         }
+        titleCol.addView(eyebrowBadge)
         titleCol.addView(titleTv)
         titleCol.addView(statusSubtitle)
 
@@ -224,13 +234,18 @@ class MainActivity : AppCompatActivity() {
             val btnTint = when (activeUiStyle) {
                 "opium" -> android.graphics.Color.rgb(124, 58, 237)
                 "miui" -> android.graphics.Color.rgb(14, 165, 233)
-                "frosted" -> android.graphics.Color.argb(170, 226, 232, 240)
+                "frosted" -> android.graphics.Color.argb(185, 226, 232, 240)
                 "oneplus" -> android.graphics.Color.rgb(235, 0, 40)
                 else -> null
             }
             if (btnTint != null) {
                 backgroundTintList = android.content.res.ColorStateList.valueOf(btnTint)
                 setTextColor(if (activeUiStyle == "frosted") android.graphics.Color.rgb(15, 23, 42) else android.graphics.Color.WHITE)
+            }
+            cornerRadius = when (activeUiStyle) {
+                "oneplus" -> dp(10)
+                "miui" -> dp(24)
+                else -> dp(18)
             }
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
@@ -263,32 +278,73 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(powerButton)
         root.addView(topBar)
 
-        // Quick Test Sandbox Strip
-        val testScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setPadding(dp(16), 0, dp(16), dp(8))
-        }
-        val testChips = ChipGroup(this).apply { isSingleLine = true }
-        val triggers = listOf(
-            "Scan Nearby" to "scan",
-            "Test Timer" to "timer",
-            "Test Nav" to "nav",
-            "Test Boom" to "boom",
-            "Test OTP" to "otp",
-            "Test Live App" to "live",
-            "Test Rec" to "rec",
-            "Focus 25m" to "focus"
-        )
-        for ((label, code) in triggers) {
-            val chip = Chip(this).apply {
-                text = label
-                isCheckable = false
-                setOnClickListener { runTestTrigger(code) }
+        // ── 1B. QUICK ACTION BENTO GRID (for Opium/MIUI/Frosted/OnePlus) or Strip (for Material 3) ──
+        if (activeUiStyle == "default") {
+            val testScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding(dp(16), 0, dp(16), dp(8))
             }
-            testChips.addView(chip)
+            val testChips = ChipGroup(this).apply { isSingleLine = true }
+            val triggers = listOf(
+                "Scan Nearby" to "scan", "Test Timer" to "timer", "Test Nav" to "nav",
+                "Test Boom" to "boom", "Test OTP" to "otp", "Test Live App" to "live",
+                "Test Rec" to "rec", "Focus 25m" to "focus"
+            )
+            for ((label, code) in triggers) {
+                testChips.addView(Chip(this).apply {
+                    text = label; isCheckable = false
+                    setOnClickListener { runTestTrigger(code) }
+                })
+            }
+            testScroll.addView(testChips)
+            root.addView(testScroll)
+        } else {
+            val bentoGrid = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(dp(16), 0, dp(16), dp(10))
+            }
+            val quickBento = listOf(
+                "Scan" to "scan",
+                "Timer" to "timer",
+                "OTP" to "otp",
+                "Focus" to "focus"
+            )
+            for ((idx, pair) in quickBento.withIndex()) {
+                val (lbl, code) = pair
+                val tile = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = lbl
+                    isAllCaps = false
+                    isSingleLine = true
+                    textSize = 12.5f
+                    insetTop = 0; insetBottom = 0
+                    cornerRadius = when (activeUiStyle) {
+                        "oneplus" -> dp(10)
+                        "miui" -> dp(20)
+                        else -> dp(16)
+                    }
+                    setTextColor(android.graphics.Color.WHITE)
+                    val tileBg = when (activeUiStyle) {
+                        "miui" -> android.graphics.Color.rgb(22, 30, 48)
+                        "frosted" -> android.graphics.Color.argb(110, 32, 42, 62)
+                        "oneplus" -> android.graphics.Color.rgb(22, 22, 26)
+                        else -> android.graphics.Color.rgb(18, 21, 32)
+                    }
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(tileBg)
+                    strokeColor = android.content.res.ColorStateList.valueOf(when (activeUiStyle) {
+                        "oneplus" -> android.graphics.Color.argb(130, 235, 0, 40)
+                        "miui" -> android.graphics.Color.argb(110, 56, 189, 248)
+                        "frosted" -> android.graphics.Color.argb(110, 255, 255, 255)
+                        else -> android.graphics.Color.argb(85, 167, 139, 250)
+                    })
+                    layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f).apply {
+                        if (idx < quickBento.lastIndex) marginEnd = dp(6)
+                    }
+                    setOnClickListener { runTestTrigger(code) }
+                }
+                bentoGrid.addView(tile)
+            }
+            root.addView(bentoGrid)
         }
-        testScroll.addView(testChips)
-        root.addView(testScroll)
 
         // ── 2. SCROLLABLE TAB CONTENT ──────────────────────────────────────
         val scroll = ScrollView(this).apply {
@@ -304,14 +360,8 @@ class MainActivity : AppCompatActivity() {
         scroll.addView(contentContainer)
         root.addView(scroll)
 
-        // ── 3. MATERIAL 3 BOTTOM NAVIGATION (5 TABS) ───────────────────────
+        // ── 3. FLOATING PILL NAV (for Opium/MIUI/Frosted/OnePlus) or Docked M3 Nav ──
         val bottomNav = BottomNavigationView(this).apply {
-            when (activeUiStyle) {
-                "opium" -> setBackgroundColor(android.graphics.Color.rgb(14, 16, 23))
-                "miui" -> setBackgroundColor(android.graphics.Color.rgb(16, 21, 32))
-                "frosted" -> setBackgroundColor(android.graphics.Color.argb(125, 18, 24, 38))
-                "oneplus" -> setBackgroundColor(android.graphics.Color.rgb(16, 16, 18))
-            }
             labelVisibilityMode = BottomNavigationView.LABEL_VISIBILITY_LABELED
             menu.add(Menu.NONE, 0, 0, "Studio").setIcon(android.R.drawable.ic_menu_edit)
             menu.add(Menu.NONE, 1, 1, "Effects").setIcon(android.R.drawable.ic_menu_compass)
@@ -322,6 +372,31 @@ class MainActivity : AppCompatActivity() {
                 activeTab = item.itemId
                 renderActiveTab()
                 true
+            }
+            if (activeUiStyle != "default") {
+                val pillBg = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(28).toFloat()
+                    setColor(when (activeUiStyle) {
+                        "miui" -> android.graphics.Color.rgb(18, 24, 38)
+                        "frosted" -> android.graphics.Color.argb(145, 22, 28, 44)
+                        "oneplus" -> android.graphics.Color.rgb(18, 18, 20)
+                        else -> android.graphics.Color.rgb(15, 17, 25)
+                    })
+                    setStroke(dp(1), when (activeUiStyle) {
+                        "oneplus" -> android.graphics.Color.argb(135, 235, 0, 40)
+                        "miui" -> android.graphics.Color.argb(95, 56, 189, 248)
+                        "frosted" -> android.graphics.Color.argb(110, 255, 255, 255)
+                        else -> android.graphics.Color.argb(75, 167, 139, 250)
+                    })
+                }
+                background = pillBg
+                clipToOutline = true
+                elevation = dp(8).toFloat()
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(dp(14), dp(4), dp(14), dp(10))
+                }
             }
         }
         root.addView(bottomNav)
